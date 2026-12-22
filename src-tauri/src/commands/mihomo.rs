@@ -3,17 +3,19 @@
 //! 当前提供：
 //! - 核心二进制信息查询（P1-001）；
 //! - 端口配置读取、端口冲突检查、运行配置准备（P1-002）；
-//! - Mihomo 进程启动、停止、状态查询（P1-003）。
+//! - Mihomo 进程启动、停止、状态查询（P1-003）；
+//! - Controller API 运行状态查询（P1-004，供前端在 P1-005 接入）。
 //!
-//! Controller API 等命令在后续任务加入。
+//! 所有返回值与错误信息均不包含 Controller Secret。
 
 use tauri::Manager;
 
 use crate::core::error::{AppError, AppResult};
 use crate::mihomo::process::MihomoProcessManager;
-use crate::mihomo::{binary, config, ports};
+use crate::mihomo::{binary, config, ports, runtime};
 use crate::models::mihomo::{
-    MihomoConfigInfo, MihomoCoreInfo, MihomoPorts, MihomoStatus, PortCheckReport,
+    MihomoConfigInfo, MihomoCoreInfo, MihomoPorts, MihomoRuntimeStatus, MihomoStatus,
+    PortCheckReport,
 };
 
 /// 返回 Mihomo Sidecar 二进制的真实信息：定位路径、SHA-256 校验、`-v` 版本探测。
@@ -99,4 +101,15 @@ pub fn stop_mihomo(manager: tauri::State<'_, MihomoProcessManager>) -> AppResult
 #[tauri::command]
 pub fn get_mihomo_status(manager: tauri::State<'_, MihomoProcessManager>) -> MihomoStatus {
     manager.status()
+}
+
+/// 查询核心真实运行状态：进程状态 + Controller API（`/version`、`/configs`）。
+///
+/// - 进程未运行时不会发起 HTTP 请求，`ready = false`，`message` 说明原因；
+/// - 运行中时由 Rust 侧携带 Secret 访问回环 Controller，返回值与错误均不含 Secret；
+/// - 任何失败都通过 `message` 返回，不向 IPC 抛出异常。
+#[tauri::command]
+pub async fn get_mihomo_runtime_status(app: tauri::AppHandle) -> MihomoRuntimeStatus {
+    let manager = app.state::<MihomoProcessManager>();
+    runtime::query_runtime(&manager).await
 }

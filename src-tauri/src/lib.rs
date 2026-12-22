@@ -5,8 +5,8 @@
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
 //! 当前阶段：P1 Mihomo 核心集成（进行中）。已提供应用信息 / 健康检查、核心二进制信息查询、
-//! 运行配置准备、端口检查，以及进程启动 / 停止 / 状态查询；Controller API、日志持久化等
-//! 能力随后续 P1 任务接入。
+//! 运行配置准备、端口检查、进程启动 / 停止 / 状态查询，以及 Controller API 运行状态查询；
+//! 日志持久化等能力随后续 P1 任务接入。
 
 use tauri::Manager;
 
@@ -33,7 +33,8 @@ pub fn run() {
             commands::mihomo::prepare_mihomo_config,
             commands::mihomo::start_mihomo,
             commands::mihomo::stop_mihomo,
-            commands::mihomo::get_mihomo_status
+            commands::mihomo::get_mihomo_status,
+            commands::mihomo::get_mihomo_runtime_status
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");

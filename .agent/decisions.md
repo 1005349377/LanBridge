@@ -152,3 +152,20 @@
   - Mihomo Controller API 没有 shutdown 端点（P1-004 接入后仍无此能力）。
 - **决策**：P1-003 的 `stop_mihomo` 使用 `Child::kill()`（`TerminateProcess`）+ `wait()`，标记为手动停止；当前阶段未启用系统代理/TUN，强杀不会留下系统级残留。若后续需要优雅关闭（例如 P2 系统代理清理前），再单独设计（通用信号辅助进程或控制器扩展），记录为 I-009。
 - **接口影响**：`MihomoExitInfo.unexpected` 区分“谁结束的”；被强杀退出码可能为 1，界面应以 `unexpected` 而非退出码判断异常退出。
+
+## D-021 · 2026-12-23 · Controller API 客户端：固定回环基址、Bearer 头鉴权、白名单字段
+
+- **依赖**：恢复 `reqwest 0.12`（`default-features = false`，`json` + `rustls-tls`）；`cargo check` 0 warning；`Cargo.lock` 新增 34 个传递依赖（rustls / ring / hyper-rustls 等）。
+- **客户端（`mihomo/controller.rs`）**：
+  - 仅由 `controller_port` + Secret 构造，基址固定 `http://127.0.0.1:<port>`，不接受任意主机，避免把 Secret 发往非回环地址；
+  - Secret 通过 `Authorization: Bearer` 请求头传递（不拼进 URL / 查询参数）；`no_proxy()` 防止回环请求被系统代理或环境变量代理劫持；不跟随重定向；连接超时 800 ms、总超时 3 s；响应体上限 1 MiB；非 2xx 不读取响应体；
+  - `ControllerError` 分类：`Unreachable`（连接失败/超时/读失败）、`Unauthorized(401|403)`、`HttpStatus`、`InvalidResponse`、`ClientBuild`；错误信息不回显响应体，reqwest 错误经 `without_url()` 处理；`ControllerClient` 不实现 `Debug`；
+  - `/version` → `ControllerVersion { meta, version }`；`/configs` 仅反序列化白名单字段（`port`、`socks-port`、`mixed-port`、`allow-lan`、`bind-address`、`mode`、`log-level`、`ipv6`）并转为 camelCase 的 `MihomoRuntimeConfig`，核心即使返回额外字段（含敏感字段）也不会被读取或转发。
+- **Secret 来源**：`MihomoProcessManager::controller_credentials()`（`pub(crate)`）返回运行期监听地址与启动时实际使用的 Secret；进程未运行/已退出时 Secret 为 `None`。不从配置文件重复读取、不进入任何 IPC 返回值。
+- **运行状态编排（`mihomo/runtime.rs`）**：`query_runtime` 产出 `MihomoRuntimeStatus`：
+  - 进程未运行 → `ready=false`、`message="Mihomo 核心未运行"`，**不发起 HTTP 请求**；
+  - `ready = 进程存活 && /version 成功 && /configs 成功`；`controllerReachable = /version 成功`；`versionMatchesExpected = Controller 版本 == EXPECTED_VERSION`；
+  - `/version` 成功但 `/configs` 失败时 `controllerReachable=true`、`ready=false` 并通过 `message` 给出原因；
+  - 失败后复查一次进程状态，若核心已退出则以退出信息说明；任何失败都走 `message`，不向 IPC 抛错。
+- **命令**：`get_mihomo_runtime_status`（`async fn`，通过 `AppHandle` 取托管状态，已注册 `lib.rs`）；前端接入留待 P1-005，本轮 `src/` 未改动。
+- **验证**：`cargo test --lib` 24 passed（新增 5 项，含真实 Mihomo 的 `/version`、`/configs`、运行状态、错误 Secret → 401、停止后回到未运行，以及桩服务对 Bearer 头与错误分类的断言）；运行状态 JSON 与错误文本均断言不含 Secret。

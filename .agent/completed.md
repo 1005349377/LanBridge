@@ -4,6 +4,21 @@
 
 ---
 
+## P1-004 · 2026-12-23 · Controller API 客户端
+
+- **任务卡**：`.agent/tasks/P1-004-controller-api.md`
+- **范围**：恢复 `reqwest 0.12`（`json` + `rustls-tls`）；新增 `mihomo/controller.rs`（`ControllerClient`、`ControllerError`）、`mihomo/runtime.rs`（`query_runtime`）；`models/mihomo.rs` 新增 `ControllerVersion`、`MihomoRuntimeConfig`、`MihomoRuntimeStatus`；`process.rs` 新增 `controller_credentials()`；`AppError::Controller`；命令 `get_mihomo_runtime_status`（async）并注册；前端未改动。
+- **关键行为**：
+  - 客户端仅接受端口 + Secret，基址固定 `127.0.0.1`；Bearer 头鉴权、`no_proxy()`、不跟随重定向、超时、响应体上限 1 MiB；`/configs` 只解析白名单字段。
+  - 运行状态 `ready` = 进程存活 && `/version` 成功 && `/configs` 成功；进程未运行时不发 HTTP；失败后复查进程状态；返回值/错误/提示均不含 Secret。
+- **验证**：
+  - `cargo check`：通过，0 warning。
+  - `cargo test --lib`：**24 passed**（新增 5 项：真实 Mihomo 端到端读取 `/version`（`v1.19.35`）与 `/configs`（端口/allow-lan/bind-address/mode/log-level/ipv6）并断言运行状态与错误 Secret → 401 不泄密、停止后未运行；桩服务校验 Bearer 头与 HTTP 500/401/非法 JSON 分类；不可达与未运行场景；非法端口；回环地址解析）。
+  - `cargo build`：通过（24.28 s）；直接启动 `lanbridge.exe` 窗口 `LanBridge` 正常、`Responding=True`，验证后已清理且无残留进程。
+- **未做/遗留**：前端接入 `get_mihomo_runtime_status`（P1-005）；业务接口（`/proxies` 等）按 P2+ 扩展；运行配置 Secret 明文落盘记为 I-010。
+
+---
+
 ## P1-003 · 2026-12-22 · Mihomo 进程生命周期与异常退出处理
 
 - **任务卡**：`.agent/tasks/P1-003-process-lifecycle.md`

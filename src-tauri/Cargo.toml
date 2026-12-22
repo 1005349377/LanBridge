@@ -23,8 +23,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 sha2 = "0.10"
 # 生成 Controller 随机 Secret（操作系统 CSPRNG）
 getrandom = "0.2"
-# HTTP 客户端（Mihomo Controller API 等）在 P1 接入时再启用：
-# reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# HTTP 客户端：仅用于 Rust 侧访问 Mihomo Controller（回环 + Bearer Secret）
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

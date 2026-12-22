@@ -49,7 +49,8 @@ struct Inner {
     started_at_ms: Option<u64>,
     working_dir: Option<PathBuf>,
     config_path: Option<PathBuf>,
-    /// 运行期间持有的 Controller Secret，仅用于日志脱敏，退出即清空，不返回给前端
+    /// 运行期间持有的 Controller Secret：用于日志脱敏与 Rust 内部 Controller API 鉴权，
+    /// 退出即清空，不返回给前端
     secret: Option<String>,
     controller_listen: String,
     logs: Arc<Mutex<LogBuffer>>,
@@ -278,6 +279,14 @@ impl MihomoProcessManager {
         let mut inner = lock_inner(&self.inner);
         poll_exit(&mut inner);
         snapshot(&inner)
+    }
+
+    /// 供 Rust 内部 Controller 客户端使用：返回监听地址与运行期 Secret。
+    ///
+    /// 仅限本 crate 使用，**不得**放入任何 IPC 返回值；未运行或已退出时 Secret 为 `None`。
+    pub(crate) fn controller_credentials(&self) -> (String, Option<String>) {
+        let inner = lock_inner(&self.inner);
+        (inner.controller_listen.clone(), inner.secret.clone())
     }
 
     /// 应用退出时清理子进程（避免孤儿进程）。

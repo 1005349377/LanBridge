@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P1-003 完成时的真实代码结构；后续任务随实现更新。
+> 当前文档描述 P1-004 完成时的真实代码结构；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -65,7 +65,7 @@
 | `/logs` | 日志 | P1 |
 | `/settings` | 设置 | P2 起逐步开放 |
 
-## 3. Rust 桌面服务层（P1-003 实际）
+## 3. Rust 桌面服务层（P1-004 实际）
 
 ```text
 src-tauri/src/
@@ -74,22 +74,24 @@ src-tauri/src/
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  └─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config、start_mihomo、stop_mihomo、get_mihomo_status
+│  └─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status
 ├─ core/error.rs      AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串
 ├─ models/app_info.rs AppInfo、BackendHealth（camelCase 序列化）
-├─ models/mihomo.rs   MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo
+├─ models/mihomo.rs   MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo、ControllerVersion、MihomoRuntimeConfig、MihomoRuntimeStatus
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/config.rs   运行配置 YAML 生成、随机 Secret、复用与原子写入
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
-├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取与脱敏环形日志、退出监控（200ms 轮询）、退出清理
-├─ mihomo/mod.rs      P1 模块入口；Controller/日志持久化待后续任务实现
+├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取与脱敏环形日志、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`
+├─ mihomo/controller.rs  ControllerClient：固定回环基址 + Bearer Secret，`/version`、`/configs`（白名单字段）；`ControllerError` 分类与脱敏
+├─ mihomo/runtime.rs  query_runtime：进程状态 + Controller API → MihomoRuntimeStatus（就绪判定、失败复查）
+├─ mihomo/mod.rs      P1 模块入口；日志持久化待 P1-005 实现
 ├─ system/mod.rs      P2/P3 占位：系统代理、TUN、开机启动、托盘
 ├─ chain/mod.rs       P4 占位：链式代理（先验证 dialer-proxy）
 ├─ database/mod.rs    P1/P2 占位：SQLite + migrations
 └─ security/mod.rs    P1/P2 占位：DPAPI / 凭据 / 日志脱敏
 ```
 
-### IPC 契约（P1-003）
+### IPC 契约（P1-004）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -102,18 +104,26 @@ src-tauri/src/
 | `start_mihomo` | 无（`AppHandle` 解析数据目录） | `AppResult<MihomoStatus>` | 校验核心 → 写配置 → 检查端口 → 隐藏窗口启动；500 ms 内立即退出返回带脱敏日志的错误；已运行时返回错误 |
 | `stop_mihomo` | 无 | `AppResult<MihomoStatus>` | 强制终止并等待退出（幂等：未运行直接返回状态）；`lastExit.unexpected=false` |
 | `get_mihomo_status` | 无 | `MihomoStatus { running, pid, startedAtMs, uptimeSecs, workingDir, configPath, controllerListen, lastExit }` | 当前运行状态与最近一次退出信息（`lastExit { timestampMs, exitCode, unexpected, message, recentLogs }`）；不含 Secret |
+| `get_mihomo_runtime_status` | 无（`AppHandle` 解析托管状态） | `MihomoRuntimeStatus { processRunning, ready, controllerReachable, pid, uptimeSecs, controllerListen, version, meta, versionMatchesExpected, config, checkedAtMs, message }` | async；进程未运行时不发请求；仅 Rust 侧携带 Secret 访问回环 `/version`、`/configs`（config 为白名单字段子集）；`ready` 要求进程存活且两接口均成功；失败走 `message`，返回与错误均不含 Secret；前端接入见 P1-005 |
 
 ### 安全配置
 
 - `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
 - `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
-- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`。`reqwest 0.12`（rustls-tls，避免 OpenSSL 依赖）已在 `Cargo.toml` 中注释预留，P1 接入 Controller API / 端口检查时恢复（D-006、D-011）。
+- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls`，P1-004 起用于 Controller API，见 D-006、D-011、D-021）。
 
 ## 4. 数据流（P0 示例：后端状态展示）
 
 1. `TopBar` / `DashboardPage` 调用 `useAppInfo()` → `services/tauri.ts#getAppInfo()` → `invoke("get_app_info")`。
 2. Rust `commands::app::get_app_info` 返回 `AppInfo`。
 3. 浏览器环境（`pnpm dev` 直接打开）无 `__TAURI_INTERNALS__`，`services/tauri.ts` 抛出可读错误，UI 显示"后端未连接"，不做伪成功。
+
+### 运行状态查询（P1-004 后端已提供，前端 P1-005 接入）
+
+1. 前端调用 `get_mihomo_runtime_status` → Rust `runtime::query_runtime`。
+2. 进程未运行：直接返回 `processRunning=false, ready=false, message="Mihomo 核心未运行"`，不发 HTTP。
+3. 进程运行中：从进程管理器内部取监听地址与 Secret，向 `http://127.0.0.1:<controller>` 发送带 `Authorization: Bearer` 头的 `/version`、`/configs`；`/configs` 只解析白名单字段。
+4. 合并为不含 Secret 的 `MihomoRuntimeStatus`；失败后复查进程状态，避免核心刚退出时的误导提示。
 
 ## 5. 构建与打包
 

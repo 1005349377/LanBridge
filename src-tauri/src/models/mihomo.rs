@@ -1,6 +1,6 @@
 //! Mihomo 核心相关数据模型。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 核心二进制检测状态（对应 `get_mihomo_core_info` 返回值）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -178,4 +178,61 @@ pub struct MihomoStatus {
     pub controller_listen: String,
     /// 最近一次退出记录；从未退出过为 None
     pub last_exit: Option<MihomoExitInfo>,
+}
+
+/// Controller `GET /version` 的响应（字段与 Mihomo 返回一致）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControllerVersion {
+    /// 是否为 Meta 内核（Mihomo 固定返回 true）
+    #[serde(default)]
+    pub meta: bool,
+    /// 核心版本号，例如 `v1.19.35`
+    pub version: String,
+}
+
+/// Controller `GET /configs` 的关键运行设置白名单子集（**不包含 Secret**）。
+///
+/// 只挑选应用关心的字段：即便核心将来在响应中加入敏感字段，也不会被读取或转发给前端。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MihomoRuntimeConfig {
+    pub port: u16,
+    pub socks_port: u16,
+    pub mixed_port: u16,
+    pub allow_lan: bool,
+    pub bind_address: String,
+    pub mode: String,
+    pub log_level: String,
+    pub ipv6: bool,
+}
+
+/// 结合进程状态与 Controller API 的真实运行状态（`get_mihomo_runtime_status` 返回值）。
+///
+/// 不包含 Secret；`ready` 仅在进程存活且 `/version`、`/configs` 均成功时为 true。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MihomoRuntimeStatus {
+    /// 进程是否存活（来自进程管理器）
+    pub process_running: bool,
+    /// 核心是否真实就绪（进程存活 + Controller 可认证访问 + 版本与运行配置读取成功）
+    pub ready: bool,
+    /// 本次查询是否成功访问 Controller API（`/version` 成功即视为可达）
+    pub controller_reachable: bool,
+    pub pid: Option<u32>,
+    pub uptime_secs: Option<u64>,
+    /// Controller 监听地址（固定回环）
+    pub controller_listen: String,
+    /// Controller 报告的版本号
+    pub version: Option<String>,
+    /// 是否为 Meta 内核
+    pub meta: Option<bool>,
+    /// Controller 报告版本是否与项目固定版本（`EXPECTED_VERSION`）一致
+    pub version_matches_expected: Option<bool>,
+    /// Controller 返回的运行配置子集
+    pub config: Option<MihomoRuntimeConfig>,
+    /// 本次查询时间（Unix 毫秒）
+    pub checked_at_ms: u64,
+    /// 未就绪 / 失败时的可读说明（已脱敏）
+    pub message: Option<String>,
 }

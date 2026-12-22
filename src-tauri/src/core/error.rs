@@ -6,6 +6,8 @@
 
 use serde::ser::{Serialize, Serializer};
 
+use crate::mihomo::controller::ControllerError;
+
 #[allow(dead_code)] // NotImplemented / Internal 为 P1+ 预留，P0 阶段仅用到 Io
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -17,12 +19,22 @@ pub enum AppError {
     #[error("内部错误：{0}")]
     Internal(String),
 
+    /// Mihomo Controller API 请求失败（消息已脱敏，不包含 Secret）
+    #[error("Controller 错误：{0}")]
+    Controller(String),
+
     /// 标准 IO 错误
     #[error("IO 错误：{0}")]
     Io(#[from] std::io::Error),
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+impl From<ControllerError> for AppError {
+    fn from(err: ControllerError) -> Self {
+        AppError::Controller(err.to_string())
+    }
+}
 
 impl Serialize for AppError {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
