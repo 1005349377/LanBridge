@@ -141,3 +141,41 @@ pub struct MihomoConfigInfo {
     /// 未就绪时的可读说明
     pub message: Option<String>,
 }
+
+/// 最近一次 Mihomo 进程退出的记录（不含 Secret）。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MihomoExitInfo {
+    /// 退出被记录的时间（Unix 毫秒）
+    pub timestamp_ms: u64,
+    /// 进程退出码；被系统强制终止且无退出码时为 None
+    pub exit_code: Option<i32>,
+    /// true = 非用户停止导致的退出（崩溃、被杀等）；false = 用户通过 stop 停止
+    pub unexpected: bool,
+    /// 面向用户的可读说明（已脱敏）
+    pub message: String,
+    /// 退出前后若干条脱敏日志片段（最多 8 条）
+    pub recent_logs: Vec<String>,
+}
+
+/// Mihomo 进程当前状态（`get_mihomo_status` 返回值）。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MihomoStatus {
+    /// 进程当前是否存活
+    pub running: bool,
+    /// 当前进程 PID（仅在运行时存在）
+    pub pid: Option<u32>,
+    /// 本次启动时间（Unix 毫秒，仅在运行时存在）
+    pub started_at_ms: Option<u64>,
+    /// 已运行秒数（仅在运行时存在）
+    pub uptime_secs: Option<u64>,
+    /// 运行工作目录（`-d` 参数）；启动过至少一次后保留
+    pub working_dir: Option<String>,
+    /// 运行配置文件路径（`-f` 参数）；启动过至少一次后保留
+    pub config_path: Option<String>,
+    /// Controller 监听地址（固定回环）
+    pub controller_listen: String,
+    /// 最近一次退出记录；从未退出过为 None
+    pub last_exit: Option<MihomoExitInfo>,
+}

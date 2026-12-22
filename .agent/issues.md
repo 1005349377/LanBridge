@@ -54,6 +54,13 @@
 - **网络说明**：会话沙盒环境对 `github.com` 直连超时、会话代理（50423）报 502；改用本机常驻 Clash 代理 `http://127.0.0.1:7897`（`git -c http.proxy=... -c http.version=HTTP/1.1`）后推送成功（约 10 s）。该代理为一次性命令行参数，未写入仓库配置。
 - **凭据**：用户在浏览器完成 GitHub 认证（"Authentication Succeeded"），Git Credential Manager 已保存凭据。
 
+### I-009 · OPEN（低）· `stop_mihomo` 为强制终止，未实现优雅关闭
+
+- **现状**：`src-tauri/src/mihomo/process.rs` 的 `stop()` 使用 `Child::kill()`（Windows `TerminateProcess`）+ `wait()`，退出码通常为 1；通过 `unexpected=false` 标记为手动停止。
+- **原因**：Windows 无窗口控制台子进程缺少可靠关闭信号通道，详见 D-020。
+- **影响**：当前未启用系统代理/TUN，强杀无系统级残留；P1-004 Controller API 无 shutdown 端点。
+- **后续**：若 P2 启用系统代理后需要确保退出前恢复系统设置，应先在应用层恢复代理再终止子进程，或设计独立的优雅关闭通道。
+
 ## 已关闭
 
 | 编号 | 问题 | 处理 | 关闭日期 |
@@ -69,3 +76,4 @@
 | — | `TopBar` 未使用变量导致 TS6133 | 移除未使用的 `useAppInfo()` 调用 | 2026-12-22 |
 | I-007 | 61 MB Sidecar 二进制管理 | 最终方案：不入库，`scripts/fetch-mihomo.ps1` 按固定版本 + SHA-256 下载 | 2026-12-22 |
 | I-008 | 首次提交与推送 GitHub | 设置身份与 origin，提交 `fbaffba`/`67a83b2`，经本机 7897 代理推送成功 | 2026-12-22 |
+| I-007 | 61 MB Sidecar 二进制管理 | 二进制不入库，`pnpm fetch:mihomo`（脚本按固定版本 + SHA-256 下载） | 2026-12-22 |

@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P1-002 完成时的真实代码结构；后续任务随实现更新。
+> 当前文档描述 P1-003 完成时的真实代码结构；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -65,30 +65,31 @@
 | `/logs` | 日志 | P1 |
 | `/settings` | 设置 | P2 起逐步开放 |
 
-## 3. Rust 桌面服务层（P1-002 实际）
+## 3. Rust 桌面服务层（P1-003 实际）
 
 ```text
 src-tauri/src/
 ├─ main.rs            仅调用 lanbridge_lib::run()（release 隐藏控制台）
-├─ lib.rs             Builder + invoke_handler 注册（唯一命令注册点）
+├─ lib.rs             Builder + manage(MihomoProcessManager) + invoke_handler；RunEvent::Exit 清理子进程
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  └─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config
+│  └─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config、start_mihomo、stop_mihomo、get_mihomo_status
 ├─ core/error.rs      AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串
 ├─ models/app_info.rs AppInfo、BackendHealth（camelCase 序列化）
-├─ models/mihomo.rs   MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo
+├─ models/mihomo.rs   MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/config.rs   运行配置 YAML 生成、随机 Secret、复用与原子写入
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
-├─ mihomo/mod.rs      P1 模块入口；进程/Controller/日志待后续任务实现
+├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取与脱敏环形日志、退出监控（200ms 轮询）、退出清理
+├─ mihomo/mod.rs      P1 模块入口；Controller/日志持久化待后续任务实现
 ├─ system/mod.rs      P2/P3 占位：系统代理、TUN、开机启动、托盘
 ├─ chain/mod.rs       P4 占位：链式代理（先验证 dialer-proxy）
 ├─ database/mod.rs    P1/P2 占位：SQLite + migrations
 └─ security/mod.rs    P1/P2 占位：DPAPI / 凭据 / 日志脱敏
 ```
 
-### IPC 契约（P1-002）
+### IPC 契约（P1-003）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -98,6 +99,9 @@ src-tauri/src/
 | `get_mihomo_ports` | 无 | `MihomoPorts { http, socks, mixed, controller }` | 当前端口配置（P1 固定默认值） |
 | `check_mihomo_ports` | 无 | `PortCheckReport { allAvailable, items: [{ role, port, available, message }] }` | 对默认端口做真实 `127.0.0.1` bind 探测 |
 | `prepare_mihomo_config` | 无（后端用 `AppHandle` 解析数据目录） | `MihomoConfigInfo { configPath, workingDir, generated, ready, ports, controllerListen, mode, logLevel, portCheck, message }` | 生成/更新运行配置并检查端口；**不返回 Secret** |
+| `start_mihomo` | 无（`AppHandle` 解析数据目录） | `AppResult<MihomoStatus>` | 校验核心 → 写配置 → 检查端口 → 隐藏窗口启动；500 ms 内立即退出返回带脱敏日志的错误；已运行时返回错误 |
+| `stop_mihomo` | 无 | `AppResult<MihomoStatus>` | 强制终止并等待退出（幂等：未运行直接返回状态）；`lastExit.unexpected=false` |
+| `get_mihomo_status` | 无 | `MihomoStatus { running, pid, startedAtMs, uptimeSecs, workingDir, configPath, controllerListen, lastExit }` | 当前运行状态与最近一次退出信息（`lastExit { timestampMs, exitCode, unexpected, message, recentLogs }`）；不含 Secret |
 
 ### 安全配置
 

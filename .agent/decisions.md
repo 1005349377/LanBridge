@@ -133,3 +133,22 @@
 - **处置**：发现本机常驻 Clash 代理 `127.0.0.1:7897`（verge-mihomo），以一次性参数 `git -c http.proxy=http://127.0.0.1:7897 -c http.version=HTTP/1.1 push` 推送成功（约 10 s），并 `git push -u origin main` 建立跟踪。
 - **决策**：不把代理写入仓库或全局 git 配置，避免影响其他环境；凭据由 Git Credential Manager 保存（用户已完成浏览器认证）。
 - **结果**：`origin/main = 67a83b2`，I-008 关闭。
+
+## D-019 · 2026-12-22 · 进程管理器：单例托管状态 + 轮询监控 + 管道读取线程
+
+- **结构**：`MihomoProcessManager`（`Arc<Mutex<Inner>>`）通过 `tauri::Builder::manage` 注册为托管状态，命令通过 `AppHandle`/`State` 访问；`Mutex` 采用 `unwrap_or_else(|p| p.into_inner())`，避免监控线程 panic 导致整体不可用。
+- **启动顺序**：核心校验（`inspect_core` 缓存）→ `write_runtime_config` → `check_ports` → `hidden_command` + 管道 → 500 ms 存活确认。整个 `start` 持锁执行，避免并发启动竞争；端口检查失败或核心未就绪不会改变 `lastExit`。
+- **子进程监控**：不把 `Child` 移交给等待线程（否则无法 `kill`），而是由后台 `mihomo-monitor` 线程每 200 ms `try_wait()`（空闲 500 ms）；`get_mihomo_status` 也顺带 `try_wait` 一次降低状态滞后。检测到退出后 join 输出读取线程，确保日志摘要完整。
+- **输出采集**：stdout/stderr 各一个读取线程持续排空管道（防止子进程因管道写满阻塞），写入 500 行环形缓冲；`lastExit.recentLogs` 附带最近 8 条。日志脱敏：去 ANSI CSI/OSC 序列与控制字符、精确替换已知 Secret 为 `***`、单行截断 2000 字符；P1-005 再做持久化与更完整的脱敏规则。
+- **退出记录**：`lastExit` 包含 `timestampMs` / `exitCode` / `unexpected` / `message` / `recentLogs`；`stop`/应用退出为 `unexpected = false`，监控线程发现或启动确认失败为 `true`。新一次 `start` 成功后清空上一次记录（启动失败保留历史）。
+- **清理**：`RunEvent::Exit` 调用 `shutdown()`，并在 `Drop` 中兜底；`exit_code` 在被强制终止时通常为 1（Windows `TerminateProcess` 语义），不据此判断是否异常，而以 `unexpected` 为准。
+- **验证**：真实进程测试 5 项全部通过（含 taskkill 外部结束 → 200–500 ms 内状态更新）。
+
+## D-020 · 2026-12-22 · P1-003 停止策略：强制终止（优雅关闭延后）
+
+- **背景**：计划中 stop 为「优雅退出 + 超时强杀」，但 Windows 下 Mihomo 是 `CREATE_NO_WINDOW` 的独立控制台子进程，没有可用的关闭通道：
+  - `taskkill` 不加 `/F` 对无窗口控制台进程无效；
+  - `GenerateConsoleCtrlEvent` 需先 `AttachConsole`/`FreeConsole` 并临时屏蔽自身 Ctrl 处理，在 GUI 宿主与 `cargo test` 控制台环境下副作用大、易误伤自身进程；
+  - Mihomo Controller API 没有 shutdown 端点（P1-004 接入后仍无此能力）。
+- **决策**：P1-003 的 `stop_mihomo` 使用 `Child::kill()`（`TerminateProcess`）+ `wait()`，标记为手动停止；当前阶段未启用系统代理/TUN，强杀不会留下系统级残留。若后续需要优雅关闭（例如 P2 系统代理清理前），再单独设计（通用信号辅助进程或控制器扩展），记录为 I-009。
+- **接口影响**：`MihomoExitInfo.unexpected` 区分“谁结束的”；被强杀退出码可能为 1，界面应以 `unexpected` 而非退出码判断异常退出。

@@ -4,6 +4,23 @@
 
 ---
 
+## P1-003 · 2026-12-22 · Mihomo 进程生命周期与异常退出处理
+
+- **任务卡**：`.agent/tasks/P1-003-process-lifecycle.md`
+- **范围**：`models/mihomo.rs` 增加 `MihomoStatus`、`MihomoExitInfo`；新增 `mihomo/process.rs`（`MihomoProcessManager`：`start`/`stop`/`status`/`shutdown`，后台监控线程，stdout/stderr 读取线程，脱敏日志环形缓冲）；命令 `start_mihomo`、`stop_mihomo`、`get_mihomo_status`；`lib.rs` 托管状态与 `RunEvent::Exit` 清理。
+- **关键行为**：
+  - `start` 严格串行：核心校验 → 写配置（复用 Secret）→ 端口检查 → 隐藏窗口启动 `mihomo -d <dir> -f <config>` → 500 ms 存活确认（立即退出返回带脱敏日志的错误）；运行中重复启动被拒绝；新运行清空上次退出记录。
+  - 输出由独立线程读取并写入 500 行环形缓冲（去 ANSI、替换已知 Secret、单行截断 2000 字符），`lastExit.recentLogs` 返回最近 8 条。
+  - 后台监控线程每 200 ms 轮询子进程；外部结束/崩溃记录 `unexpected = true`、退出码与最后日志摘要；用户 `stop` 或应用退出记录 `unexpected = false`。
+  - 状态/错误/退出信息均不含 Secret（测试断言日志片段不含 Secret）。
+- **验证**：
+  - `cargo check`：通过，0 warning。
+  - `cargo test --lib`：**19 passed**（新增 5 项：真实启动/停止并验证 Controller 端口监听与释放、外部 taskkill 后意外退出记录与日志脱敏、端口占用拒绝启动、重复启动拒绝与停止后重启、脱敏函数）。
+  - `pnpm tauri dev`：应用重新编译并启动成功（窗口 `LanBridge`，`Responding=True`，Vite 1420 正常；未自动启动 Mihomo 子进程，验证后已关闭）。
+- **未做/遗留**：前端尚未接入启停与状态（P1-005）；`stop` 为强制终止，无优雅信号（见 I-009、D-020）；Controller API 请求属 P1-004。
+
+---
+
 ## P1-002 · 2026-12-22 · 运行配置生成与端口冲突检查
 
 - **任务卡**：`.agent/tasks/P1-002-config-ports.md`

@@ -2,16 +2,18 @@
 //!
 //! 当前提供：
 //! - 核心二进制信息查询（P1-001）；
-//! - 端口配置读取、端口冲突检查、运行配置准备（P1-002）。
+//! - 端口配置读取、端口冲突检查、运行配置准备（P1-002）；
+//! - Mihomo 进程启动、停止、状态查询（P1-003）。
 //!
-//! 启动/停止、Controller API 等命令在后续任务加入。
+//! Controller API 等命令在后续任务加入。
 
 use tauri::Manager;
 
 use crate::core::error::{AppError, AppResult};
+use crate::mihomo::process::MihomoProcessManager;
 use crate::mihomo::{binary, config, ports};
 use crate::models::mihomo::{
-    MihomoConfigInfo, MihomoCoreInfo, MihomoPorts, PortCheckReport,
+    MihomoConfigInfo, MihomoCoreInfo, MihomoPorts, MihomoStatus, PortCheckReport,
 };
 
 /// 返回 Mihomo Sidecar 二进制的真实信息：定位路径、SHA-256 校验、`-v` 版本探测。
@@ -69,4 +71,32 @@ pub fn prepare_mihomo_config(app: tauri::AppHandle) -> AppResult<MihomoConfigInf
         port_check,
         message,
     })
+}
+
+/// 启动 Mihomo 核心进程。
+///
+/// 使用应用数据目录下的 `mihomo/` 作为工作目录（`-d`）与运行配置位置（`-f`）。
+/// 依次校验核心二进制、写入运行配置、检查端口，再以隐藏窗口方式启动；
+/// 若进程在启动确认窗口内立即退出，返回包含脱敏日志片段的错误。
+#[tauri::command]
+pub fn start_mihomo(app: tauri::AppHandle) -> AppResult<MihomoStatus> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
+    let working_dir = data_dir.join(config::WORKING_DIR_NAME);
+    let manager = app.state::<MihomoProcessManager>();
+    manager.start(working_dir, &MihomoPorts::default())
+}
+
+/// 停止 Mihomo 核心进程（幂等：未运行时直接返回当前状态）。
+#[tauri::command]
+pub fn stop_mihomo(manager: tauri::State<'_, MihomoProcessManager>) -> AppResult<MihomoStatus> {
+    manager.stop()
+}
+
+/// 返回 Mihomo 进程当前状态与最近一次退出记录。
+#[tauri::command]
+pub fn get_mihomo_status(manager: tauri::State<'_, MihomoProcessManager>) -> MihomoStatus {
+    manager.status()
 }

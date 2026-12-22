@@ -4,8 +4,11 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P1 Mihomo 核心集成（进行中）。已提供应用信息 / 健康检查与核心二进制信息查询命令；
-//! 配置生成、进程生命周期、Controller API、日志等能力随后续 P1 任务接入。
+//! 当前阶段：P1 Mihomo 核心集成（进行中）。已提供应用信息 / 健康检查、核心二进制信息查询、
+//! 运行配置准备、端口检查，以及进程启动 / 停止 / 状态查询；Controller API、日志持久化等
+//! 能力随后续 P1 任务接入。
+
+use tauri::Manager;
 
 mod chain;
 mod commands;
@@ -16,16 +19,29 @@ mod models;
 mod security;
 mod system;
 
+use mihomo::process::MihomoProcessManager;
+
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .manage(MihomoProcessManager::new())
         .invoke_handler(tauri::generate_handler![
             commands::app::get_app_info,
             commands::app::get_backend_health,
             commands::mihomo::get_mihomo_core_info,
             commands::mihomo::get_mihomo_ports,
             commands::mihomo::check_mihomo_ports,
-            commands::mihomo::prepare_mihomo_config
+            commands::mihomo::prepare_mihomo_config,
+            commands::mihomo::start_mihomo,
+            commands::mihomo::stop_mihomo,
+            commands::mihomo::get_mihomo_status
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");
+
+    app.run(|app_handle, event| {
+        // 应用退出时确保不遗留 Mihomo 子进程
+        if let tauri::RunEvent::Exit = event {
+            app_handle.state::<MihomoProcessManager>().shutdown();
+        }
+    });
 }

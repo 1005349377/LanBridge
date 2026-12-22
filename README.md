@@ -6,8 +6,8 @@ Windows 10/11 x64 专业级网络代理客户端，基于 Tauri 2 + React 19 + R
 
 ## 当前状态
 
-- **阶段**：P0 完成，P1（Mihomo 核心集成）进行中：P1-001 核心二进制检测、P1-002 运行配置生成与端口检查已完成
-- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`）
+- **阶段**：P0 完成，P1（Mihomo 核心集成）进行中：P1-001 核心二进制检测、P1-002 运行配置生成与端口检查、P1-003 进程启停/状态/异常退出记录已完成
+- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`）
 - **尚未实现**：Mihomo 进程启停/Controller API/日志、代理/订阅/规则/链式代理/连接/设置等业务功能（按阶段接入真实能力）
 
 ## 环境要求（Windows）
