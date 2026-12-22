@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P1-004 完成时的真实代码结构；后续任务随实现更新。
+> 当前文档描述 P1-005 完成时的真实代码结构；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -22,7 +22,7 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-## 2. 前端结构（P0 实际）
+## 2. 前端结构（P1-005 实际）
 
 | 路径 | 职责 |
 |---|---|
@@ -38,12 +38,16 @@
 | `src/components/layout/nav-items.ts` | 导航配置（路径、标题、图标、计划阶段）——单一数据源 |
 | `src/components/common/PageHeader.tsx` | 页头（标题/描述/徽标/操作区） |
 | `src/components/common/ModulePlaceholder.tsx` | 未实现模块占位：仅展示计划能力，声明无演示数据 |
-| `src/features/<模块>/<Name>Page.tsx` | 8 个模块页面（Dashboard 已接入真实后端信息，其余为占位） |
-| `src/hooks/` | `use-theme`（主题同步）、`use-app-info`、`use-backend-health`、`use-mihomo-core`（核心二进制检测） |
+| `src/features/dashboard/DashboardPage.tsx` | 仪表盘：接入真实后端信息、核心二进制检测、核心控制与最近核心日志 |
+| `src/features/dashboard/CoreControlCard.tsx` | 核心启停：启动/停止按钮、运行状态横幅、PID/运行时长/Controller 可达/版本一致/配置摘要、上次退出记录（手动停止/异常） |
+| `src/features/dashboard/RecentLogsCard.tsx` | 最近 12 条真实核心日志、落盘错误提示、日志文件路径与大小、跳转日志页 |
+| `src/features/logs/LogsPage.tsx` | 核心日志页：最近 500 条、2s 自动刷新开关、关键词过滤、落盘路径/大小、加载/失败/空/无匹配状态 |
+| 其余 `src/features/<模块>/` | 仅占位（声明计划阶段，无演示数据） |
+| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop mutation，`onSettled` 刷新状态/运行状态/日志） |
 | `src/stores/app-store.ts` | Zustand + persist：`theme`、`sidebarCollapsed`（localStorage key `lanbridge-ui`） |
-| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()` |
-| `src/types/app.ts` / `src/types/mihomo.ts` | 与 Rust 返回结构对应的 TS 类型 |
-| `src/utils/cn.ts` | `clsx` + `tailwind-merge` |
+| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()` |
+| `src/types/app.ts` / `src/types/mihomo.ts` | 与 Rust 返回结构对应的 TS 类型（含 `MihomoLogEntry`、`MihomoLogsReport`、`MihomoRuntimeStatus` 等） |
+| `src/utils/cn.ts` / `error.ts` / `format.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化 |
 | `src/index.css` | Tailwind v4 入口、shadcn 语义变量（neutral + 蓝色强调、明暗双主题、状态色） |
 
 ### 状态分工
@@ -56,16 +60,16 @@
 
 | 路径 | 页面 | 计划阶段 |
 |---|---|---|
-| `/dashboard` | 仪表盘 | P1（已接入后端信息与核心二进制检测，进程/运行状态逐步接入） |
+| `/dashboard` | 仪表盘 | P1（真实后端信息、核心二进制检测、核心启停与运行状态、最近核心日志） |
 | `/proxies` | 代理 | P2 |
 | `/profiles` | 配置 | P2 |
 | `/rules` | 规则 | P3 |
 | `/chains` | 链式代理 | P4 |
 | `/connections` | 连接 | P4 |
-| `/logs` | 日志 | P1 |
+| `/logs` | 日志 | P1（核心日志已接入；应用/操作日志后续接入） |
 | `/settings` | 设置 | P2 起逐步开放 |
 
-## 3. Rust 桌面服务层（P1-004 实际）
+## 3. Rust 桌面服务层（P1-005 实际）
 
 ```text
 src-tauri/src/
@@ -74,24 +78,32 @@ src-tauri/src/
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  └─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status
+│  └─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs
 ├─ core/error.rs      AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串
 ├─ models/app_info.rs AppInfo、BackendHealth（camelCase 序列化）
-├─ models/mihomo.rs   MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo、ControllerVersion、MihomoRuntimeConfig、MihomoRuntimeStatus
+├─ models/mihomo.rs   MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo、ControllerVersion、MihomoRuntimeConfig、MihomoRuntimeStatus、MihomoLogStream、MihomoLogEntry、MihomoLogsReport
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/config.rs   运行配置 YAML 生成、随机 Secret、复用与原子写入
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
-├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取与脱敏环形日志、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`
+├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取 → 脱敏 → LogStore、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`、`logs(limit)`
 ├─ mihomo/controller.rs  ControllerClient：固定回环基址 + Bearer Secret，`/version`、`/configs`（白名单字段）；`ControllerError` 分类与脱敏
 ├─ mihomo/runtime.rs  query_runtime：进程状态 + Controller API → MihomoRuntimeStatus（就绪判定、失败复查）
-├─ mihomo/mod.rs      P1 模块入口；日志持久化待 P1-005 实现
+├─ mihomo/logs.rs     LogStore：内存环形缓冲（500 条，seq/timestampMs/stream/message）+ 追加落盘 `logs/core.log` + 2 MiB 轮转（`core.log.1`）；落盘失败记 `fileError` 不阻断内存缓冲；`prepare_for_run` 每次启动清空缓冲、保留文件；`report(limit)` 默认 200 / 上限 500
+├─ mihomo/mod.rs      P1 模块入口
 ├─ system/mod.rs      P2/P3 占位：系统代理、TUN、开机启动、托盘
 ├─ chain/mod.rs       P4 占位：链式代理（先验证 dialer-proxy）
 ├─ database/mod.rs    P1/P2 占位：SQLite + migrations
-└─ security/mod.rs    P1/P2 占位：DPAPI / 凭据 / 日志脱敏
+└─ security/mod.rs    P1/P2 入口；`redact.rs`：统一日志脱敏（ANSI/控制字符去除、已知 Secret 替换、URL 凭据、敏感键值/认证头/JSON、Bearer token，单行上限 2000 字符）
 ```
 
-### IPC 契约（P1-004）
+### 日志管道（P1-005）
+
+1. 核心 stdout/stderr 分别由读取线程按行读取。
+2. 每行先经 `security::redact::sanitize_log_line(raw, known_secrets)`：去除 ANSI/控制字符 → 替换当前 Secret 为 `***` → 脱敏 URL 用户信息、敏感键值（token/secret/password/authorization/cookie/...）、独立 Bearer token → 截断到 2000 字符。
+3. `LogStore::record`：追加写入 `<data_dir>/mihomo/logs/core.log`（UTF-8 文本，超 2 MiB 轮转为 `core.log.1`），同时进入内存环形缓冲；写失败记录 `fileError` 并继续保留内存数据。
+4. 前端通过 `get_mihomo_logs(limit)` 读取内存缓冲快照（`MihomoLogsReport`，含 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`）；只读内存，不解析历史文件（I-011）。
+
+### IPC 契约（P1-005）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -104,7 +116,8 @@ src-tauri/src/
 | `start_mihomo` | 无（`AppHandle` 解析数据目录） | `AppResult<MihomoStatus>` | 校验核心 → 写配置 → 检查端口 → 隐藏窗口启动；500 ms 内立即退出返回带脱敏日志的错误；已运行时返回错误 |
 | `stop_mihomo` | 无 | `AppResult<MihomoStatus>` | 强制终止并等待退出（幂等：未运行直接返回状态）；`lastExit.unexpected=false` |
 | `get_mihomo_status` | 无 | `MihomoStatus { running, pid, startedAtMs, uptimeSecs, workingDir, configPath, controllerListen, lastExit }` | 当前运行状态与最近一次退出信息（`lastExit { timestampMs, exitCode, unexpected, message, recentLogs }`）；不含 Secret |
-| `get_mihomo_runtime_status` | 无（`AppHandle` 解析托管状态） | `MihomoRuntimeStatus { processRunning, ready, controllerReachable, pid, uptimeSecs, controllerListen, version, meta, versionMatchesExpected, config, checkedAtMs, message }` | async；进程未运行时不发请求；仅 Rust 侧携带 Secret 访问回环 `/version`、`/configs`（config 为白名单字段子集）；`ready` 要求进程存活且两接口均成功；失败走 `message`，返回与错误均不含 Secret；前端接入见 P1-005 |
+| `get_mihomo_runtime_status` | 无（`AppHandle` 解析托管状态） | `MihomoRuntimeStatus { processRunning, ready, controllerReachable, pid, uptimeSecs, controllerListen, version, meta, versionMatchesExpected, config, checkedAtMs, message }` | async；进程未运行时不发请求；仅 Rust 侧携带 Secret 访问回环 `/version`、`/configs`（config 为白名单字段子集）；`ready` 要求进程存活且两接口均成功；失败走 `message`，返回与错误均不含 Secret |
+| `get_mihomo_logs` | `limit?: number`（缺省 200，0 取默认，上限 500） | `MihomoLogsReport { entries: [{ seq, timestampMs, stream: "stdout"\|"stderr", message }], totalBuffered, limit, logFilePath, logFileSizeBytes, logFileError, capturedAtMs }` | 同步返回内存环形缓冲最近 `limit` 条（已脱敏），并附带落盘文件路径/大小与落盘错误；不读取历史文件 |
 
 ### 安全配置
 
@@ -118,12 +131,18 @@ src-tauri/src/
 2. Rust `commands::app::get_app_info` 返回 `AppInfo`。
 3. 浏览器环境（`pnpm dev` 直接打开）无 `__TAURI_INTERNALS__`，`services/tauri.ts` 抛出可读错误，UI 显示"后端未连接"，不做伪成功。
 
-### 运行状态查询（P1-004 后端已提供，前端 P1-005 接入）
+### 运行状态查询（P1-004 后端 + P1-005 前端已接入）
 
 1. 前端调用 `get_mihomo_runtime_status` → Rust `runtime::query_runtime`。
 2. 进程未运行：直接返回 `processRunning=false, ready=false, message="Mihomo 核心未运行"`，不发 HTTP。
 3. 进程运行中：从进程管理器内部取监听地址与 Secret，向 `http://127.0.0.1:<controller>` 发送带 `Authorization: Bearer` 头的 `/version`、`/configs`；`/configs` 只解析白名单字段。
 4. 合并为不含 Secret 的 `MihomoRuntimeStatus`；失败后复查进程状态，避免核心刚退出时的误导提示。
+
+### 仪表盘控制与日志（P1-005 前端数据流）
+
+1. `CoreControlCard` 读取 `useMihomoStatus()`（2s）与 `useMihomoRuntime()`（2.5s）；启动/停止按钮调用 `useStartMihomo()` / `useStopMihomo()`，成功后 `onSettled` 只 invalidate `["mihomo","status"|"runtime-status"|"logs"]`，不触发核心二进制 SHA-256 重检。
+2. `RecentLogsCard`（仪表盘，12 条）与 `LogsPage`（500 条）读取 `useMihomoLogs()`（2s，可手动关闭自动刷新），数据直接来自 `get_mihomo_logs`。
+3. 所有失败通过 `getErrorMessage` 转为可读文案展示，不伪造成功状态。
 
 ## 5. 构建与打包
 
@@ -131,5 +150,5 @@ src-tauri/src/
 - 前端构建：`pnpm build` → `dist/`。
 - 打包配置：`bundle.active = true`，`targets = "all"`（P5 阶段细化 Windows 安装包配置）。
 - `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`：固定的 Mihomo v1.19.35 Sidecar（SHA-256 见 `mihomo/binary.rs`）；`bundle.externalBin = ["binaries/mihomo"]`；**不纳入 Git**（`.gitignore` 忽略 `*.exe`），克隆后用 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）按固定版本 + SHA-256 下载。
-- 运行时数据：`<app_data_dir>/mihomo/config.yaml`（`%APPDATA%\com.lanbridge.desktop\mihomo\config.yaml`），仅本机，不纳入 Git。
+- 运行时数据：`<app_data_dir>/mihomo/config.yaml`（仅本机，不纳入 Git）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及轮转文件 `core.log.1`，仅本机，不纳入 Git）。
 - `src-tauri/migrations/` 预留给 SQLite 迁移。

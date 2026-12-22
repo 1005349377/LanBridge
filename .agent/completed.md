@@ -4,6 +4,25 @@
 
 ---
 
+## P1-005 · 2026-12-23 · 核心日志采集与前端集成
+
+- **任务卡**：`.agent/tasks/P1-005-core-logs-frontend.md`
+- **范围**：
+  - `security/redact.rs`（新）：`sanitize_log_line` / `truncate_chars`，无新增依赖的手写脱敏（ANSI / 控制字符、已知 Secret、URL 用户信息与敏感查询参数、敏感键值 / JSON、Authorization / Bearer 令牌、单行 2000 字符截断）。
+  - `mihomo/logs.rs`（新）：`LogStore` 内存缓冲 500 条 + `mihomo/logs/core.log` 追加落盘、2 MiB 轮转 `core.log.1`、失败降级记录 `logFileError`。
+  - `models/mihomo.rs`：`MihomoLogStream`、`MihomoLogEntry`、`MihomoLogsReport`；`mihomo/process.rs`：读取线程接入 `security::redact` + `LogStore`，新增 `logs(limit)`；命令 `get_mihomo_logs(limit?)` 注册。
+  - 前端：类型 / 服务 / hooks（status、runtime、logs、control）；仪表盘新增「核心控制」「最近核心日志」；`LogsPage` 重写为真实核心日志页；TopBar / Sidebar / nav-items 文案更新。
+  - `.gitignore`：`logs` → `/logs`，修复 `src/features/logs/` 被误忽略导致日志页未入库的问题。
+- **验证**：
+  - `cargo check`：通过，0 warning。
+  - `cargo test --lib`：**34 passed**（新增 10 项：脱敏 7、日志存储 3；另有真实 Mihomo 日志采集与落盘测试）。
+  - `pnpm typecheck`、`pnpm build`：通过（JS 442.61 kB / CSS 45.73 kB）；`cargo build`：通过。
+  - 桌面会话 + WebView2 CDP 端到端：启动 → Controller 就绪 → 日志页真实日志（core.log 1001 B）→ 过滤 → 停止（手动退出记录）→ 外部 taskkill（异常退出记录）→ 最终启停正常；截图核对界面，无控制台异常（仅既有 favicon 404）。
+  - 环境说明：WorkBuddy 会话沙盒内由工具直接启动的 `lanbridge.exe` 所有子进程以退出码 5 退出；从桌面会话启动正常，非应用缺陷（I-012）。
+- **未做/遗留**：应用日志 / 操作日志、级别筛选、清空与导出（I-011）；历史日志仅落盘、界面只读当前会话缓冲。
+
+---
+
 ## P1-004 · 2026-12-23 · Controller API 客户端
 
 - **任务卡**：`.agent/tasks/P1-004-controller-api.md`

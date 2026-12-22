@@ -75,7 +75,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         path: "/logs",
         title: "日志",
-        description: "核心、应用与操作日志",
+        description: "核心日志（应用与操作日志后续接入）",
         icon: ScrollText,
         phase: "P1",
       },

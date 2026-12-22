@@ -4,18 +4,20 @@
 //! - 核心二进制信息查询（P1-001）；
 //! - 端口配置读取、端口冲突检查、运行配置准备（P1-002）；
 //! - Mihomo 进程启动、停止、状态查询（P1-003）；
-//! - Controller API 运行状态查询（P1-004，供前端在 P1-005 接入）。
+//! - Controller API 运行状态查询（P1-004）；
+//! - 核心日志查询（P1-005）。
 //!
 //! 所有返回值与错误信息均不包含 Controller Secret。
 
 use tauri::Manager;
 
 use crate::core::error::{AppError, AppResult};
+use crate::mihomo::logs;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::mihomo::{binary, config, ports, runtime};
 use crate::models::mihomo::{
-    MihomoConfigInfo, MihomoCoreInfo, MihomoPorts, MihomoRuntimeStatus, MihomoStatus,
-    PortCheckReport,
+    MihomoConfigInfo, MihomoCoreInfo, MihomoLogsReport, MihomoPorts, MihomoRuntimeStatus,
+    MihomoStatus, PortCheckReport,
 };
 
 /// 返回 Mihomo Sidecar 二进制的真实信息：定位路径、SHA-256 校验、`-v` 版本探测。
@@ -112,4 +114,17 @@ pub fn get_mihomo_status(manager: tauri::State<'_, MihomoProcessManager>) -> Mih
 pub async fn get_mihomo_runtime_status(app: tauri::AppHandle) -> MihomoRuntimeStatus {
     let manager = app.state::<MihomoProcessManager>();
     runtime::query_runtime(&manager).await
+}
+
+/// 查询本次会话采集到的核心日志（最近的 `limit` 条）与落盘信息。
+///
+/// - `limit` 省略或为 0 时返回默认 200 条，超过 500 条按 500 条截断；
+/// - 返回值均已在 Rust 侧完成脱敏，不包含 Controller Secret 或 ANSI 控制序列；
+/// - 未启动核心或尚无日志时返回空数组，落盘失败通过 `logFileError` 描述。
+#[tauri::command]
+pub fn get_mihomo_logs(
+    limit: Option<u32>,
+    manager: tauri::State<'_, MihomoProcessManager>,
+) -> MihomoLogsReport {
+    manager.logs(limit.unwrap_or(logs::DEFAULT_QUERY_LIMIT))
 }

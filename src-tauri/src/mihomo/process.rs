@@ -4,13 +4,13 @@
 //! - 进程以 `CREATE_NO_WINDOW` 启动（`binary::hidden_command`），不弹控制台；
 //! - 启动前依次校验二进制、写入运行配置、真实检查端口；
 //! - stdout / stderr 由独立读取线程持续排空（防止管道写满阻塞子进程），
-//!   脱敏后写入内存环形缓冲，最近日志随退出信息返回（完整日志能力见 P1-005）；
+//!   经 `security::redact` 统一脱敏后写入内存环形缓冲并落盘（`mihomo/logs/core.log`），
+//!   最近日志随退出信息返回；
 //! - 后台监控线程轮询子进程：非用户停止导致的退出记录为 `unexpected = true`，
 //!   附带退出码与脱敏日志片段；
 //! - 应用退出或管理器 Drop 时终止子进程，避免孤儿进程；
 //! - 任何返回值、错误信息均不包含 Controller Secret。
 
-use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus, Stdio};
@@ -19,8 +19,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::core::error::{AppError, AppResult};
+use crate::mihomo::logs::{self, LogStore};
 use crate::mihomo::{binary, config, ports};
-use crate::models::mihomo::{MihomoExitInfo, MihomoPorts, MihomoStatus};
+use crate::models::mihomo::{
+    MihomoExitInfo, MihomoLogStream, MihomoLogsReport, MihomoPorts, MihomoStatus,
+};
+use crate::security::redact;
 
 /// 运行中轮询间隔
 const RUNNING_POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -30,10 +34,6 @@ const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const STARTUP_GRACE: Duration = Duration::from_millis(500);
 /// 启动确认轮询步长
 const STARTUP_STEP: Duration = Duration::from_millis(50);
-/// 日志环形缓冲容量（行）
-const MAX_LOG_LINES: usize = 500;
-/// 单行日志最大字符数（超出截断）
-const MAX_LOG_LINE_CHARS: usize = 2000;
 /// 退出信息附带的最近日志条数
 const RECENT_LOG_LIMIT: usize = 8;
 
@@ -53,40 +53,18 @@ struct Inner {
     /// 退出即清空，不返回给前端
     secret: Option<String>,
     controller_listen: String,
-    logs: Arc<Mutex<LogBuffer>>,
+    /// 内存环形缓冲 + 落盘日志（两个读取线程共享）
+    logs: Arc<Mutex<LogStore>>,
     reader_threads: Vec<JoinHandle<()>>,
     last_exit: Option<MihomoExitInfo>,
     monitor_started: bool,
-}
-
-#[derive(Default)]
-struct LogBuffer {
-    lines: VecDeque<String>,
-}
-
-impl LogBuffer {
-    fn clear(&mut self) {
-        self.lines.clear();
-    }
-
-    fn push(&mut self, line: String) {
-        if self.lines.len() >= MAX_LOG_LINES {
-            self.lines.pop_front();
-        }
-        self.lines.push_back(line);
-    }
-
-    fn tail(&self, limit: usize) -> Vec<String> {
-        let skip = self.lines.len().saturating_sub(limit);
-        self.lines.iter().skip(skip).cloned().collect()
-    }
 }
 
 fn lock_inner(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
     inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn lock_logs(logs: &Mutex<LogBuffer>) -> MutexGuard<'_, LogBuffer> {
+fn lock_logs(logs: &Mutex<LogStore>) -> MutexGuard<'_, LogStore> {
     logs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -109,7 +87,10 @@ impl MihomoProcessManager {
                 config_path: None,
                 secret: None,
                 controller_listen: format!("127.0.0.1:{}", MihomoPorts::default().controller),
-                logs: Arc::new(Mutex::new(LogBuffer::default())),
+                logs: Arc::new(Mutex::new(LogStore::new(
+                    logs::MAX_BUFFER_LINES,
+                    logs::MAX_LOG_FILE_BYTES,
+                ))),
                 reader_threads: Vec::new(),
                 last_exit: None,
                 monitor_started: false,
@@ -179,13 +160,14 @@ impl MihomoProcessManager {
         })?;
         let pid = child.id();
 
-        // 5. 读取线程：持续排空管道并写入脱敏日志环形缓冲
-        lock_logs(&inner.logs).clear();
+        // 5. 读取线程：持续排空管道，脱敏后写入内存缓冲并落盘
+        lock_logs(&inner.logs).prepare_for_run(&working_dir);
         let mut reader_threads = Vec::new();
         if let Some(stdout) = child.stdout.take() {
             reader_threads.push(spawn_reader(
                 "mihomo-stdout",
                 stdout,
+                MihomoLogStream::Stdout,
                 Arc::clone(&inner.logs),
                 secret.clone(),
             ));
@@ -194,6 +176,7 @@ impl MihomoProcessManager {
             reader_threads.push(spawn_reader(
                 "mihomo-stderr",
                 stderr,
+                MihomoLogStream::Stderr,
                 Arc::clone(&inner.logs),
                 secret.clone(),
             ));
@@ -281,6 +264,16 @@ impl MihomoProcessManager {
         snapshot(&inner)
     }
 
+    /// 查询本次会话采集到的核心日志（最近的 `limit` 条）及落盘信息。
+    pub fn logs(&self, limit: u32) -> MihomoLogsReport {
+        let logs = {
+            let inner = lock_inner(&self.inner);
+            Arc::clone(&inner.logs)
+        };
+        let report = lock_logs(&logs).report(limit);
+        report
+    }
+
     /// 供 Rust 内部 Controller 客户端使用：返回监听地址与运行期 Secret。
     ///
     /// 仅限本 crate 使用，**不得**放入任何 IPC 返回值；未运行或已退出时 Secret 为 `None`。
@@ -349,20 +342,22 @@ fn snapshot(inner: &Inner) -> MihomoStatus {
 fn spawn_reader<R: Read + Send + 'static>(
     name: &str,
     reader: R,
-    logs: Arc<Mutex<LogBuffer>>,
+    stream: MihomoLogStream,
+    logs: Arc<Mutex<LogStore>>,
     secret: Option<String>,
 ) -> JoinHandle<()> {
     thread::Builder::new()
         .name(name.to_string())
         .spawn(move || {
+            let secrets: Vec<&str> = secret.as_deref().into_iter().collect();
             let buffered = BufReader::new(reader);
             for line in buffered.lines() {
                 let Ok(raw) = line else { break };
-                let clean = sanitize_log_line(&raw, secret.as_deref());
+                let clean = redact::sanitize_log_line(&raw, &secrets);
                 if clean.is_empty() {
                     continue;
                 }
-                lock_logs(&logs).push(clean);
+                lock_logs(&logs).record(stream, clean);
             }
         })
         .expect("启动 Mihomo 输出读取线程失败")
@@ -419,7 +414,7 @@ fn finish_process(
         let _ = handle.join();
     }
 
-    let recent_logs = lock_logs(&inner.logs).tail(RECENT_LOG_LIMIT);
+    let recent_logs = lock_logs(&inner.logs).tail_texts(RECENT_LOG_LIMIT);
     let exit_code = status.and_then(|status| status.code());
 
     let message = match message_override {
@@ -430,7 +425,7 @@ fn finish_process(
                 None => "Mihomo 进程意外退出（被系统强制终止）".to_string(),
             };
             match recent_logs.iter().rev().find(|line| !line.trim().is_empty()) {
-                Some(last) => format!("{base}；最后日志：{}", truncate_chars(last, 240)),
+                Some(last) => format!("{base}；最后日志：{}", redact::truncate_chars(last, 240)),
                 None => base,
             }
         }
@@ -450,70 +445,6 @@ fn finish_process(
     inner.secret = None;
     inner.last_exit = Some(info.clone());
     info
-}
-
-/// 日志脱敏与清理：去除 ANSI 控制序列、替换已知 Secret、截断过长行。
-pub fn sanitize_log_line(raw: &str, secret: Option<&str>) -> String {
-    let mut line = strip_ansi(raw);
-    line = line.trim_end().to_string();
-    if let Some(secret) = secret.filter(|value| !value.is_empty()) {
-        if line.contains(secret) {
-            line = line.replace(secret, "***");
-        }
-    }
-    truncate_chars(&line, MAX_LOG_LINE_CHARS)
-}
-
-/// 去除 ANSI 转义序列（CSI / OSC）与多余控制字符，保留普通文本与制表符。
-fn strip_ansi(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' {
-            match chars.peek().copied() {
-                Some('[') => {
-                    chars.next();
-                    // CSI：参数字节 0x30-0x3F、中间字节 0x20-0x2F，最终字节 0x40-0x7E
-                    for next in chars.by_ref() {
-                        if ('\u{40}'..='\u{7e}').contains(&next) {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    chars.next();
-                    // OSC：以 BEL 或 ESC \ 结束
-                    while let Some(next) = chars.next() {
-                        if next == '\u{07}' {
-                            break;
-                        }
-                        if next == '\u{1b}' {
-                            if chars.peek() == Some(&'\\') {
-                                chars.next();
-                            }
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            continue;
-        }
-        if ch.is_control() && ch != '\t' {
-            continue;
-        }
-        output.push(ch);
-    }
-    output
-}
-
-fn truncate_chars(input: &str, max_chars: usize) -> String {
-    if input.chars().count() <= max_chars {
-        return input.to_string();
-    }
-    let mut out: String = input.chars().take(max_chars).collect();
-    out.push('…');
-    out
 }
 
 #[cfg(test)]
@@ -725,12 +656,65 @@ mod tests {
     }
 
     #[test]
-    fn sanitizes_ansi_and_secret_from_log_lines() {
-        let secret = "0123456789abcdef0123456789abcdef";
-        let raw = format!("\u{1b}[32mtime=2026-12-22 level=info secret={secret}\u{1b}[0m\r\n");
-        let clean = sanitize_log_line(&raw, Some(secret));
-        assert_eq!(clean, "time=2026-12-22 level=info secret=***");
-        assert!(!clean.contains('\u{1b}'));
-        assert!(!clean.contains(secret));
+    fn collects_and_persists_real_mihomo_logs() {
+        let dir = unique_temp_dir("logs");
+        let ports = free_ports();
+        let manager = MihomoProcessManager::new();
+
+        manager.start(dir.clone(), &ports).expect("启动 Mihomo 失败");
+        let secret = config::read_secret(&dir).expect("配置中应有 Secret");
+        assert!(wait_tcp(ports.controller, Duration::from_secs(8)));
+
+        // 等待读取线程采集到至少一条日志
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut report = manager.logs(100);
+        while report.entries.is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(100));
+            report = manager.logs(100);
+        }
+        assert!(!report.entries.is_empty(), "应采集到真实核心日志");
+        assert_eq!(report.limit, 100);
+        assert_eq!(report.total_buffered, report.entries.len());
+        assert!(report.log_file_error.is_none(), "不应有落盘错误");
+
+        let log_path = report.log_file_path.clone().expect("应记录日志文件路径");
+        assert!(
+            log_path.replace('\\', "/").ends_with("logs/core.log"),
+            "日志路径异常: {log_path}"
+        );
+        for entry in &report.entries {
+            assert!(entry.seq >= 1);
+            assert!(entry.timestamp_ms > 0);
+            assert!(
+                !entry.message.contains(&secret),
+                "日志条目泄露 Secret: {}",
+                entry.message
+            );
+            assert!(!entry.message.contains('\u{1b}'), "日志应去除 ANSI 序列");
+        }
+
+        // 单条查询上限生效
+        let limited = manager.logs(1);
+        assert_eq!(limited.limit, 1);
+        assert_eq!(limited.entries.len(), 1);
+        assert!(limited.total_buffered >= 1);
+
+        manager.stop().expect("停止 Mihomo 失败");
+
+        // 读取线程已结束，落盘文件内容完整可读且已脱敏
+        let content = fs::read_to_string(&log_path).expect("读取核心日志文件失败");
+        assert!(!content.trim().is_empty(), "日志文件不应为空");
+        assert!(!content.contains(&secret), "日志文件泄露 Secret");
+        assert!(!content.contains('\u{1b}'), "日志文件应去除 ANSI 序列");
+
+        // 停止后内存缓冲仍可查询，便于界面回看本次运行日志
+        let after_stop = manager.logs(100);
+        assert!(!after_stop.entries.is_empty());
+        assert_eq!(
+            after_stop.log_file_path.as_deref(),
+            Some(log_path.as_str())
+        );
+
+        cleanup(&dir);
     }
 }

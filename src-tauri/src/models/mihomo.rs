@@ -236,3 +236,45 @@ pub struct MihomoRuntimeStatus {
     /// 未就绪 / 失败时的可读说明（已脱敏）
     pub message: Option<String>,
 }
+
+/// 核心日志来源流。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MihomoLogStream {
+    Stdout,
+    Stderr,
+}
+
+/// 单条核心日志（已脱敏；时间戳为 Rust 侧采集时间）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MihomoLogEntry {
+    /// 本次核心运行内的递增序号（从 1 开始，重启核心后重新计数）
+    pub seq: u64,
+    /// 采集时间（Unix 毫秒）
+    pub timestamp_ms: u64,
+    /// 输出来源（stdout / stderr）
+    pub stream: MihomoLogStream,
+    /// 已脱敏、去除 ANSI 后的单行文本
+    pub message: String,
+}
+
+/// `get_mihomo_logs` 的返回结构：当前会话内存缓冲中的最近日志与落盘信息（均不含 Secret）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MihomoLogsReport {
+    /// 最近 `limit` 条日志（按时间从旧到新）
+    pub entries: Vec<MihomoLogEntry>,
+    /// 当前内存缓冲的总条数（最大 500）
+    pub total_buffered: usize,
+    /// 本次查询实际生效的条数上限
+    pub limit: u32,
+    /// 落盘日志文件路径（核心启动过至少一次后存在）
+    pub log_file_path: Option<String>,
+    /// 落盘日志文件当前大小（字节）
+    pub log_file_size_bytes: Option<u64>,
+    /// 落盘 / 轮转失败时的可读说明（失败不影响内存缓冲采集）
+    pub log_file_error: Option<String>,
+    /// 本次查询时间（Unix 毫秒）
+    pub captured_at_ms: u64,
+}

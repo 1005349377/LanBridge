@@ -28,19 +28,24 @@ import { useBackendHealth } from "@/hooks/use-backend-health";
 import { useMihomoCoreInfo } from "@/hooks/use-mihomo-core";
 import type { MihomoCoreInfo, MihomoCoreStatus } from "@/types/mihomo";
 import { cn } from "@/utils/cn";
+import { formatUptime } from "@/utils/format";
+import { CoreControlCard } from "./CoreControlCard";
+import { RecentLogsCard } from "./RecentLogsCard";
 
 export function DashboardPage() {
   return (
     <>
       <PageHeader
         title="仪表盘"
-        description="LanBridge 运行总览：当前展示后端通信与 Mihomo 核心二进制的真实检测结果，进程启停与运行状态将在 P1 后续任务接入。"
-        badge={<Badge variant="secondary">P1 · 核心集成中</Badge>}
+        description="LanBridge 运行总览：后端与核心二进制的真实检测结果、Mihomo 进程启停、Controller 运行状态、异常退出记录与最近核心日志。"
+        badge={<Badge variant="secondary">P1 · 核心已集成</Badge>}
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <BackendCard />
         <MihomoCard />
+        <CoreControlCard />
+        <RecentLogsCard />
         <RoadmapCard />
       </div>
     </>
@@ -280,7 +285,7 @@ function MihomoCoreDetails({ info }: { info: MihomoCoreInfo }) {
 
       <p className="text-xs leading-relaxed text-muted-foreground">
         {info.available
-          ? "核心文件已通过 SHA-256 与版本校验，可作为 P1 后续启停流程的 Sidecar 使用。当前尚未启动核心进程，因此不显示运行状态、延迟或流量。"
+          ? "核心文件已通过 SHA-256 与版本校验，可在“核心控制”卡片中启动或停止进程。"
           : "核心文件未就绪，请重新获取官方 Mihomo 二进制并放置到 src-tauri/binaries/ 目录。"}
       </p>
     </>
@@ -326,7 +331,7 @@ function RoadmapCard() {
       <CardHeader>
         <CardTitle className="text-base">模块路线</CardTitle>
         <CardDescription>
-          按开发阶段划分的功能模块。除仪表盘外，其余模块在对应阶段接入真实能力前仅提供页面占位。
+          按开发阶段划分的功能模块。仪表盘与核心日志已接入真实能力，其余模块在对应阶段接入真实能力前仅提供页面占位。
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -385,14 +390,4 @@ function InfoField({
       </dd>
     </div>
   );
-}
-
-function formatUptime(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.floor(totalSeconds));
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时 ${minutes % 60} 分`;
-  return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
 }

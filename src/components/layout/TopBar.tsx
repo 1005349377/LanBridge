@@ -52,8 +52,11 @@ export function TopBar() {
           {PageIcon && <PageIcon className="size-4 shrink-0 text-primary" aria-hidden />}
           <span className="truncate text-sm font-medium">{current?.title ?? "LanBridge"}</span>
           {current && current.phase !== "P0" && (
-            <span className="hidden shrink-0 rounded border border-border px-1.5 py-px text-[10px] text-muted-foreground sm:inline">
-              {current.phase} 计划
+            <span
+              className="hidden shrink-0 rounded border border-border px-1.5 py-px text-[10px] text-muted-foreground sm:inline"
+              title={`计划接入阶段：${current.phase}`}
+            >
+              {current.phase}
             </span>
           )}
         </div>

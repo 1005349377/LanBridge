@@ -169,3 +169,25 @@
   - 失败后复查一次进程状态，若核心已退出则以退出信息说明；任何失败都走 `message`，不向 IPC 抛错。
 - **命令**：`get_mihomo_runtime_status`（`async fn`，通过 `AppHandle` 取托管状态，已注册 `lib.rs`）；前端接入留待 P1-005，本轮 `src/` 未改动。
 - **验证**：`cargo test --lib` 24 passed（新增 5 项，含真实 Mihomo 的 `/version`、`/configs`、运行状态、错误 Secret → 401、停止后回到未运行，以及桩服务对 Bearer 头与错误分类的断言）；运行状态 JSON 与错误文本均断言不含 Secret。
+
+## D-022 · 2026-12-23 · 核心日志：`security::redact` 统一脱敏 + `LogStore` 缓冲/落盘 + 前端轮询集成
+
+- **脱敏位置与规则**：落在 `security/redact.rs`（原 `process.rs` 内的简单脱敏移出），所有核心日志在进入内存缓冲、落盘与 IPC 之前统一经过 `sanitize_log_line(raw, known_secrets)`：
+  - 去除 ANSI（CSI / OSC）与控制字符（保留 `\t`），行尾 trim，单行截断 2000 字符；
+  - 精确替换已知 Secret（仅长度 ≥ 4，避免误伤）；当前仅 Controller Secret；
+  - URL 用户信息 `scheme://user:pass@host` → `scheme://***@host`；
+  - 敏感键值（`token/access_token/refresh_token/id_token/auth/authorization/proxy-authorization/key/api_key/secret/client_secret/password/passwd/pwd/pass/sign/signature/credential/session/sessionid/cookie` 等，键名去 `_`/`-` 小写归一化）覆盖 `key=value`、`key: value`、引号包裹、JSON `"key":"value"` 与 URL 查询参数；认证类键保留方案名（`Bearer ***` / `Basic ***`）；独立 `Bearer <token>` 同样脱敏；
+  - 采用无依赖的手写扫描器（按字符索引），不引入 `regex`；对正常核心日志（`time=... level=info msg=...` 等）保持原样，有单测保证。
+- **日志存储（`mihomo/logs.rs`）**：
+  - `LogStore` = `VecDeque<MihomoLogEntry>`（500 条）+ 追加文件句柄；每条含 `seq`（每次核心运行从 1 起）、`timestampMs`（Rust 采集时间）、`stream`（`stdout`/`stderr`）、`message`；
+  - 落盘路径 `<app_data>/mihomo/logs/core.log`；写入采用 `File` 直接追加（无用户态缓冲，便于实时查看）；文件超过 2 MiB 时关闭句柄 → 删除旧 `core.log.1` → 重命名为 `core.log.1` → 重新打开 `core.log`；轮转 / 写入失败记录 `logFileError`，轮转失败尽量回退原文件、写入失败停止落盘，均不影响内存缓冲采集；
+  - `prepare_for_run` 在每次成功 spawn 核心后调用：清空内存缓冲、重置序号、重新打开文件（历史文件继续追加，不截断）；
+  - `lastExit.recentLogs` 由缓冲最近 8 条文本生成，保持 P1-003 契约不变。
+- **查询命令**：`get_mihomo_logs(limit?)` → `MihomoLogsReport`；`limit` 省略或 0 → 200，上限 500（等于缓冲容量）；返回 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`，不含 Secret。
+- **前端集成**：
+  - 只通过 `services/tauri.ts` 调用命令；TanStack Query 轮询：`status` 2 s、`runtime` 2.5 s、`logs` 2–3 s（日志页可暂停）；启停 mutation `onSettled` 只失效 `["mihomo","status"|"runtime-status"|"logs"]`，**不失效** `["mihomo","core-info"]`（避免重复计算 61 MB 二进制的 SHA-256）；
+  - 仪表盘「核心控制」只在运行中展示 Controller 查询字段，避免停止后的短暂缓存滞后；异常退出（`unexpected=true`）使用危险色与 `异常` 徽标，手动停止使用中性样式；
+  - 日志页当前仅展示核心日志（单会话缓冲），关键词过滤为前端对已获取条目的本地过滤；明确标注应用 / 操作日志、级别筛选、清空与导出留给后续阶段（I-011）；
+  - 产品文案不再出现「P1 计划」「核心集成中」，侧边栏阶段更新为 P1 · 核心集成。
+- **`.gitignore`**：原 `logs` 规则会匹配任意层级的 `logs` 目录，导致 `src/features/logs/` 从未入库；改为 `/logs` 仅忽略仓库根目录。
+- **环境备注**：WorkBuddy 会话沙盒内由工具启动的 `lanbridge.exe` 所有子进程以退出码 5 立即退出（含 `cmd /c echo`、`mihomo -v`），因此无法在该上下文验证真实启停；改用桌面会话启动 + WebView2 远程调试（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`）完成端到端验证，该限制不属于应用代码（I-012）。

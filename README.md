@@ -6,9 +6,9 @@ Windows 10/11 x64 专业级网络代理客户端，基于 Tauri 2 + React 19 + R
 
 ## 当前状态
 
-- **阶段**：P0 完成，P1（Mihomo 核心集成）进行中：P1-001 核心二进制检测、P1-002 运行配置生成与端口检查、P1-003 进程启停/状态/异常退出记录、P1-004 Controller API 客户端已完成；下一步 P1-005 日志采集与前端集成
-- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`）
-- **尚未实现**：核心日志落盘与前端启停/运行状态展示（P1-005）；代理/订阅/规则/链式代理/连接/设置等业务功能（按阶段接入真实能力）
+- **阶段**：P0 完成，P1（Mihomo 核心集成）完成：P1-001 核心二进制检测、P1-002 运行配置生成与端口检查、P1-003 进程启停/状态/异常退出记录、P1-004 Controller API 客户端、P1-005 核心日志采集（脱敏 + 落盘轮转）与仪表盘/日志页前端集成；下一步 P2 基础代理
+- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页
+- **尚未实现**：代理/订阅/节点/规则/链式代理/连接/设置等业务功能（按阶段接入真实能力）；应用与操作日志、日志级别筛选/清空导出（后续任务，见 `.agent/issues.md` I-011）
 
 ## 环境要求（Windows）
 

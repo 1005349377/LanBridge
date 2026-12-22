@@ -94,12 +94,12 @@ export function Sidebar() {
         )}
       >
         {collapsed ? (
-          <span title="P0 工程初始化">P0</span>
+          <span title="P1 Mihomo 核心集成">P1</span>
         ) : (
           <>
             <span className="inline-flex items-center gap-1.5">
-              <span className="size-1.5 rounded-full bg-status-warning" aria-hidden />
-              阶段 P0 · 工程初始化
+              <span className="size-1.5 rounded-full bg-status-success" aria-hidden />
+              阶段 P1 · 核心集成
             </span>
             <span className="font-mono">v0.1.0</span>
           </>
