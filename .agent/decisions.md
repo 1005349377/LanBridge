@@ -1,0 +1,128 @@
+# 技术决策记录（ADR 摘要）
+
+> 格式：编号 · 日期 · 决策 · 理由 · 影响/备选。新决策追加在末尾，不删除历史。
+
+---
+
+## D-001 · 2026-12-22 · 基础工程采用 Tauri 2 官方 react-ts 模板为基线
+
+- **决策**：使用 `create-tauri-app@4.7.5`（`--template react-ts --manager pnpm --identifier com.lanbridge.desktop`）生成基线，再改造为项目结构；保留其图标、`tauri.conf.json` 骨架、`.gitignore` 约定。
+- **理由**：保证 Tauri 2 配置格式、capabilities、build.rs、图标资源与当前 CLI 完全匹配，避免手写配置偏差。
+- **实际版本**：React 19.3.1、Vite 8.4.5、TypeScript 6.0.3、`@tauri-apps/cli` 2.13.1、`@tauri-apps/api` 2.13.0。
+
+## D-002 · 2026-12-22 · Tailwind CSS v4（`@tailwindcss/vite`）+ shadcn/ui new-york
+
+- **决策**：使用 Tailwind v4 的 Vite 插件与 CSS-first 配置（`src/index.css` 中 `@theme inline` + oklch 语义变量），不生成 `tailwind.config.js`；shadcn/ui 通过 CLI 添加（components.json：new-york、neutral、CSS 变量、lucide）。
+- **主题**：默认深色（`index.html` 的 `<html class="dark">` + store 默认 `theme: "dark"`），提供浅色变量；主色为蓝色（`--primary`），状态色 `--status-success/warning/danger/info/neutral` 供全站复用。
+- **偏差说明**：`cn` 工具放在 `src/utils/cn.ts`（按 PROJECT_SPEC 第 7 节目录结构使用 `utils/`，而非 shadcn 默认的 `lib/utils`）。shadcn CLI 读取到 `"utils": "@/utils/cn"` 时会把生成组件的导入错误写成 `from "cn"`，已在 P0 手工修正 8 个组件。
+- **后续注意**：每次 `pnpm dlx shadcn@latest add <component>` 后，检查 `src/components/ui/*.tsx` 的 `cn` 导入并改为 `@/utils/cn`。
+
+## D-003 · 2026-12-22 · 路由使用 `createHashRouter`
+
+- **决策**：React Router v7（`react-router-dom` 7.18.8）声明式路由 + Hash 路由。
+- **理由**：Tauri 生产环境以自定义协议加载静态资源，Hash 路由无需额外回退规则即可支持任意路由直达与刷新。
+- **影响**：地址形如 `/#/dashboard`；后续如需深链（如托盘唤起指定页面）通过 `router.navigate` 实现。
+
+## D-004 · 2026-12-22 · 状态层分工：Zustand 管 UI 偏好，TanStack Query 管后端数据
+
+- **决策**：Zustand（`persist`，key `lanbridge-ui`）仅存 `theme`、`sidebarCollapsed`；所有 Rust IPC 数据经 TanStack Query 缓存，默认 `retry: false`、`refetchOnWindowFocus: false`。
+- **理由**：遵循规格的状态选型，避免在前端复制运行状态；IPC 失败时立即呈现错误态而不是静默重试。
+- **影响**：后续新增查询统一放 `src/hooks/`，`queryKey` 按 `["模块", "资源"]` 命名。
+
+## D-005 · 2026-12-22 · 前端不保留官方 opener 插件，最小权限 + 显式 CSP
+
+- **决策**：移除模板自带的 `tauri-plugin-opener` 及其权限；`capabilities/default.json` 仅保留 `core:default`；在 `tauri.conf.json` 中配置生产 `csp` 与开发 `devCsp`（仅放行自身资源、IPC 与本地 Vite 开发服务）。
+- **理由**：规格要求最小权限能力配置；后续需要打开外部链接时再评估白名单化的最小能力。
+- **风险**：`devCsp` 与 Vite HMR 的兼容性需在 `pnpm tauri dev` 中实测（见 issues.md）。
+
+## D-006 · 2026-12-22 · Rust 依赖预置运行时基础，业务实现严格后置
+
+- **决策**：`Cargo.toml` 采用 edition 2021；引入 `thiserror 2`、`tokio 1`（rt-multi-thread/macros/sync/time）、`reqwest 0.12`（`json` + `rustls-tls`，不启用默认特性）。
+- **理由**：符合技术栈（Rust + Tokio + Reqwest + Serde）；rustls 避免 Windows 上 OpenSSL 交叉编译问题。P0 仅用 `thiserror`，tokio/reqwest 预留给 P1 Controller API 与端口/网络检测。
+- **未引入**：`rusqlite` 等 SQLite 依赖推迟到数据库模块真正启用时（避免 P0 编译无用 C 依赖）。
+
+## D-007 · 2026-12-22 · 占位页"零演示数据"准则
+
+- **决策**：除仪表盘的"桌面后端"卡片展示真实 IPC 返回值外，其余模块只渲染 `ModulePlaceholder`：写明计划阶段与来自规格的计划能力，并声明无模拟数据。
+- **理由**：规格明确禁止用模拟数据冒充完成；同时保持路由、侧边栏、顶部状态栏可导航、可验收。
+
+## D-008 · 2026-12-22 · 开发工具链安装方式（本机环境补齐）
+
+- **背景**：本机初始无 pnpm、Rust、MSVC Build Tools / Windows SDK。
+- **决策**（经用户批准）：
+  - pnpm：`corepack enable pnpm` + `corepack prepare pnpm@10.26.0 --activate`（用户级）。
+  - Rust：rustup-init 用户级安装 stable `x86_64-pc-windows-msvc`，`--profile minimal`。
+  - MSVC：Visual Studio 2022 Build Tools，工作负载 `Microsoft.VisualStudio.Workload.VCTools`（含推荐组件：MSVC v143 + Windows SDK）。
+- **过程记录**：官方引导器 `vs_BuildTools.exe` 在当前会话中自解压后以 `0x80070642`（"User may have declined UAC prompt"）退出；改用 7-Zip 解出内部 `vs_setup_bootstrapper.exe` 直接运行后正常进入安装流程。
+
+## D-009 · 2026-12-22 · 包管理器锁定 pnpm 10
+
+- **决策**：项目使用 pnpm（`pnpm-lock.yaml` 入库）；`package.json` 不写 `packageManager` 字段以免与 corepack 激活方式冲突。
+- **备注**：pnpm 10 默认忽略依赖的 postinstall 构建脚本；当前依赖（Vite 8 / Rolldown、Tailwind v4、esbuild）未出现需要手动 approve 的构建脚本告警。
+
+## D-010 · 2026-12-22 · 本机 Cargo 源使用 rsproxy 稀疏镜像（用户级配置）
+
+- **背景**：本机直连 `static.crates.io` 不可用（`transfer too slow`，0 字节传输超时）；`pnpm` / npm 源可用。
+- **决策**：在用户级 `~/.cargo/config.toml` 配置 `source.crates-io.replace-with = "rsproxy-sparse"`（`sparse+https://rsproxy.cn/index/`），不写入项目仓库；`Cargo.lock` 提交入库以保证依赖版本可复现。
+- **验证**：配置后 `cargo check` 可在约 35 秒内完成全部依赖下载与索引，随后在链接阶段因缺少 MSVC 报错（见 issues.md I-001）。
+- **备注**：`git-fetch-with-cli = true` 一并启用；如后续 CI 网络正常，可不使用该镜像。
+
+## D-011 · 2026-12-22 · P0 收尾：条件启用 reqwest，预留错误变体显式标注
+
+- **背景**：MSVC 就绪后 `cargo check` / `cargo build` 通过，但产生两条告警：`unused dependency reqwest`、`AppError::{NotImplemented, Internal}` 从未构造。
+- **决策**：
+  - `src-tauri/Cargo.toml` 中暂时注释 `reqwest`，保留一行注释说明将在 P1 接入 Controller API / 端口检查时恢复，避免 P0 携带无用依赖与告警。
+  - `AppError` 加 `#[allow(dead_code)]` 并注明 P1+ 预留，保留统一错误类型的完整设计。
+- **验证**：处理后 `cargo check` 输出 0 error / 0 warning。
+- **影响**：P1 首个任务需恢复 `reqwest` 依赖并更新 `Cargo.lock`（依赖已有本机缓存）。
+
+## D-012 · 2026-12-22 · MSVC 工具链位于非默认路径时的处理
+
+- **背景**：用户将 VS 生成工具 2022 安装到 `D:/mvs/buildtools` 而非 `Program Files`。
+- **决策**：不做额外项目配置；依赖 rustc / `cc` 通过 Setup Configuration 枚举 VS 实例自动定位 `link.exe` 与 Windows SDK。
+- **验证**：`cargo build` 与 `pnpm tauri dev` 在 Git Bash 下（PATH 中存在 `/usr/bin/link.exe`）直接成功，未出现 GNU link 冲突。
+
+## D-013 · 2026-12-22 · Mihomo Sidecar 固定版本 + 启动前完整性校验
+
+- **决策**：
+  - 固定 Mihomo `v1.19.35`（资产 `mihomo-windows-amd64-v1.19.35.zip` 内的 `mihomo-windows-amd64.exe`），存放为 `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`，并在 `tauri.conf.json` 的 `bundle.externalBin` 中声明。
+  - 常量 `EXPECTED_VERSION`、`EXPECTED_SHA256`、`RELEASE_URL` 写入 `src-tauri/src/mihomo/binary.rs`；探测流程为「定位 → 流式 SHA-256 → 仅校验一致时执行 `-v` → 解析版本」，校验失败不执行该文件。
+  - 探测结果用 `OnceLock` 在进程内缓存；返回结构化 `status`（`ready` / `missing` / `checksum_mismatch` / `version_mismatch` / `probe_failed`）而不是直接用 `Err`，便于前端展示可操作提示。
+  - 进程调用统一通过 `hidden_command`（`CREATE_NO_WINDOW`）避免 GUI 启动控制台子进程时闪黑窗。
+- **路径解析顺序**：`CARGO_MANIFEST_DIR/binaries/mihomo-x86_64-pc-windows-msvc.exe`（开发/构建）→ `<exe 同目录>/mihomo.exe`（Tauri 打包后 externalBin 位置）→ `<exe 同目录>/mihomo-x86_64-pc-windows-msvc.exe`。
+- **新增依赖**：`sha2 0.10`（纯 Rust 实现，无本地 C 依赖）。
+- **影响**：升级核心时必须同步更新版本/哈希常量与 `.agent` 文档；缓存目前无失效入口，后续核心在线更新需改为可刷新结构。
+
+## D-014 · 2026-12-22 · 核心二进制经镜像下载但以哈希校验为准
+
+- **背景**：本机直连 GitHub Release 极慢（22 MB 文件 180 秒仅 359 KB）。
+- **决策**：仅本次下载使用 gh-proxy 镜像（6 并发分片），获取后校验 zip 完整性，并以官方 release 里约定的固定 SHA-256 作为唯一信任依据；Rust 校验逻辑不感知下载来源。
+- **风险**：镜像属第三方通道；SHA-256 常量来自本次下载计算，建议后续在可信网络下用官方渠道复核一次（见 issues I-006）。
+
+## D-015 · 2026-12-22 · Sidecar 二进制使用 Git LFS 管理
+
+- **决策**：按用户选择，项目初始化 Git 仓库（`main`）并使用 Git LFS 跟踪 `src-tauri/binaries/*.exe`（`.gitattributes`：`filter=lfs diff=lfs merge=lfs -text`）。
+- **执行**：将 Git LFS 3.8.1 安装到 WorkBuddy 内置 PortableGit 的 `mingw64/bin`；`git lfs install --local` 写入仓库级 filter 配置与钩子。
+- **验证**：暂存区中 `mihomo-x86_64-pc-windows-msvc.exe` 为 LFS 指针（`oid sha256:ae3ac5ff…`，`size 61185024`），`git lfs ls-files` 正常。
+- **影响**：其他机器/CI 克隆后需 `git lfs install` 才会拉取真实二进制；首次提交等待用户配置 `user.name` / `user.email`（I-008）。
+
+## D-016 · 2026-12-22 · 运行配置：随机 Secret、回环监听、原子写入与端口探测
+
+- **配置位置**：`<app_data_dir>/mihomo/config.yaml`（Windows 为 `%APPDATA%\com.lanbridge.desktop\mihomo\config.yaml`），同时作为 Mihomo `-d` 工作目录。
+- **内容**：`port: 7890`、`socks-port: 7891`、`mixed-port: 7893`、`allow-lan: false`、`bind-address: 127.0.0.1`、`mode: rule`、`log-level: info`、`ipv6: false`、`external-controller: 127.0.0.1:<controller>`、`secret: '<32 hex>'`。P1 阶段不写入任何订阅/节点信息（P2 通过独立合并机制补充）。
+- **Secret**：`getrandom 0.2` 16 字节 → 32 位十六进制；已有配置的合法 Secret 会复用（避免每次准备配置轮换导致运行中 Controller 失配）；损坏时重新生成；不通过任何 IPC 返回值暴露，仅存在于本机配置文件。
+- **写入**：内容变化时写 `config.yaml.tmp` 再 `fs::rename` 原子替换；内容不变不写盘。
+- **端口检查**：对四个端口逐一 `TcpListener::bind(127.0.0.1:port)`，成功即释放；重复端口、0 端口、占用、无权限各有独立可读原因。检查属启动前提示，存在 TOCTOU，P1-003 启动阶段仍需处理实际绑定失败。
+- **命令**：`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`（返回 configPath/workingDir/generated/ready/ports/controllerListen/mode/logLevel/portCheck/message，不含 Secret）。
+- **验证**：`cargo test` 14 passed，其中生成的配置已通过真实 `mihomo -t` 校验。
+
+## D-017 · 2026-12-22 · 撤销 Git LFS，Sidecar 二进制不入库改为脚本下载（取代 D-015）
+
+- **背景**：用户询问能否不用 Git LFS 直接提交到 GitHub，权衡仓库膨胀 / LFS 依赖 / 克隆便利性后选择「二进制不入库 + 脚本下载」。
+- **决策**：
+  - 撤销 `.gitattributes` 与仓库级 `filter.lfs` 配置，`git rm --cached` 移除二进制；`.gitignore` 增加 `src-tauri/binaries/*.exe`。
+  - 新增 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）：固定 `v1.19.35`，下载 release zip → 校验 zip SHA-256（`802bfedf75c9ae55dbf8140941467dffb38750e802a2332dc3f6ad66fc436a18`）→ 解压 `mihomo-windows-amd64.exe` → 校验 exe SHA-256（`ae3ac5ff…`）→ 写入 `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`；已存在且哈希一致时直接跳过。
+  - 支持 `-Mirror`（代理前缀，应对直连 GitHub 慢）、`-ZipPath`（复用本地已下载 zip）、`-Force`。
+  - 脚本与 `src-tauri/src/mihomo/binary.rs` 中的版本/哈希常量保持同步；以后升级核心需同时改两处。
+- **验证**：默认路径已有二进制时脚本直接通过；用本地缓存 zip 端到端重解压到临时目标哈希一致；错误 zip 被哈希校验拒绝（exit 1）；`pnpm fetch:mihomo` 调用正常。
+- **影响**：克隆后首次 `pnpm tauri dev` / 打包前需执行 `pnpm fetch:mihomo`；仓库克隆不再需要 git-lfs。本机 PortableGit 中安装的 git-lfs 保留，但仓库不再依赖。

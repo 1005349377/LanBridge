@@ -1,0 +1,59 @@
+# 项目概况 — LanBridge（岚桥）
+
+## 基本信息
+
+| 项 | 内容 |
+|---|---|
+| 项目代号 | LanBridge（岚桥） |
+| 产品定位 | Windows 专业级网络代理客户端（Advanced） |
+| 首发平台 | Windows 10 / 11 x64 |
+| 代理核心 | Mihomo（Sidecar 方式分发） |
+| 当前版本 | 0.1.0（开发期） |
+| 当前阶段 | P1 Mihomo 核心集成进行中（P1-001、P1-002 完成） |
+| 需求来源 | `PROJECT_SPEC.md`（V1.0，唯一权威需求） |
+
+## 产品目标
+
+独立品牌、独立 UI、清晰分层架构的 Windows 代理客户端：稳定管理 Mihomo，真实控制 Windows 系统代理、节点、规则与网络连接；参考 Clash Verge Rev 的交互体验但不复制品牌与界面。
+
+首期范围仅 Windows；不开发 macOS/Linux、账号系统、云端订阅平台、付费功能。
+
+## 技术栈（已锁定，不得擅自替换）
+
+- 桌面容器：Tauri 2
+- 前端：React 19 + TypeScript（strict）+ Vite，React Router（Hash 路由）
+- UI：Tailwind CSS v4 + shadcn/ui（new-york）+ Lucide
+- 状态：Zustand（UI 偏好）+ TanStack Query（后端异步数据）
+- 后端：Rust + Tokio + Reqwest + Serde，Tauri Commands IPC
+- 本地数据库：SQLite（规划，尚未引入）
+- 代理内核：Mihomo（规划，P1 接入）
+
+## 阶段划分
+
+| 阶段 | 主题 | 状态 |
+|---|---|---|
+| P0 | 工程初始化 | ✅ 完成（2026-12-22） |
+| P1 | Mihomo 核心集成（Sidecar、启停、状态、Controller API、端口检查、日志） | 🔄 进行中（P1-001、P1-002 完成） |
+| P2 | 基础代理（订阅/配置、节点、代理组、延迟测试、系统代理） | 未开始 |
+| P3 | 专业功能（规则、DNS、TUN、进程分流、开机启动、托盘、备份恢复） | 未开始 |
+| P4 | 特色功能（链式代理、链路诊断、出口 IP、连接监控、流量统计） | 未开始 |
+| P5 | 发布与稳定性（安装包、自动更新、崩溃日志、迁移、安全审查） | 未开始 |
+
+## 不可违反的约束
+
+1. 前端不得绕过 Rust 访问 Mihomo Controller 或修改 Windows 系统设置。
+2. 所有运行数据必须来自 Mihomo API 或真实网络检测；未实现功能只做占位并标明阶段，禁止演示数据冒充。
+3. Controller 只监听 `127.0.0.1` + 随机 Secret。
+4. 凭据（订阅 URL 凭据、密码、Secret）使用 DPAPI / Credential Manager 保存，日志必须脱敏。
+5. 系统代理 / TUN 变更前记录原始状态，退出或失败时恢复；不以管理员权限长期运行 UI。
+6. `dialer-proxy` 等链式代理能力必须先在真实 Mihomo 上验证再实现。
+7. 不提前实现后续阶段功能。
+
+## 本机开发环境（P0 实测）
+
+- OS：Windows 10 19045 x64
+- Node.js：v22.23.4（WorkBuddy 内置运行时），npm 10.9.9
+- pnpm：10.26.0（通过 corepack 启用）
+- Rust：stable `x86_64-pc-windows-msvc`（rustup 用户级安装到 `~/.cargo`、`~/.rustup`）
+- WebView2 Runtime：149.0.4022.98
+- MSVC：Visual Studio 生成工具 2022（17.14.47），自定义安装在 `D:\mvs\buildtools`；MSVC 14.44.35207 + Windows SDK 10.0.26100。rustc 通过 vswhere / Setup Configuration 自动发现，无需配置 `rustc-linker`。

@@ -1,0 +1,35 @@
+[package]
+name = "lanbridge"
+version = "0.1.0"
+description = "LanBridge (岚桥) - Windows 专业级网络代理客户端"
+authors = ["LanBridge"]
+edition = "2021"
+
+[lib]
+# `_lib` 后缀用于避免 Windows 下 lib 与 bin 目标重名冲突
+name = "lanbridge_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+# 核心二进制完整性校验（SHA-256）
+sha2 = "0.10"
+# 生成 Controller 随机 Secret（操作系统 CSPRNG）
+getrandom = "0.2"
+# HTTP 客户端（Mihomo Controller API 等）在 P1 接入时再启用：
+# reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

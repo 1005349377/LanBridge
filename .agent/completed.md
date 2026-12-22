@@ -1,0 +1,53 @@
+# 已完成任务
+
+> 按时间倒序追加。每条包含：编号、日期、范围、结果、验证方式、遗留项。
+
+---
+
+## P1-002 · 2026-12-22 · 运行配置生成与端口冲突检查
+
+- **任务卡**：`.agent/tasks/P1-002-config-ports.md`
+- **范围**：`models/mihomo.rs`（`MihomoPorts` 默认 7890/7891/7893/9090、`PortRole`、`PortCheckItem`、`PortCheckReport`、`MihomoConfigInfo`）；`mihomo/ports.rs` 真实 `TcpListener::bind(127.0.0.1:port)` 端口检查（占用/重复/0 端口/无权限可读原因）；`mihomo/config.rs` 生成最小可运行 `config.yaml`（仅回环监听、`allow-lan: false`、32 位十六进制随机 Secret、复用已有合法 Secret、写临时文件后原子替换）；命令 `get_mihomo_ports` / `check_mihomo_ports` / `prepare_mihomo_config`；新增依赖 `getrandom 0.2`。
+- **验证**：
+  - `cargo check`：通过，0 warning。
+  - `cargo test`：14 passed（新增 10 项：端口占用/重复/0/空闲；配置渲染、Secret 生成、Secret 复用与无变更跳过写入、端口变化保留 Secret、损坏 Secret 重建；**真实 `mihomo -t` 校验生成的 config.yaml 通过**）。
+  - `cargo build`：通过（6.26 s 增量）。
+- **说明**：本任务只提供后端能力，尚未在界面暴露（P1-005 统一集成）；`prepare_mihomo_config` 的运行目录取 Tauri `app_data_dir()/mihomo/`，测试通过临时目录覆盖。
+- **遗留**：I-006（核心在线更新下载链路）、I-008（等待用户配置提交身份与远程地址）。
+
+---
+
+## P1-001 · 2026-12-22 · Mihomo Sidecar 二进制与核心信息检测
+
+- **任务卡**：`.agent/tasks/P1-001-sidecar-binary.md`
+- **范围**：固定 Mihomo v1.19.35（windows-amd64-v1）到 `src-tauri/binaries/`；`tauri.conf.json` 声明 `externalBin`；`mihomo/binary.rs` 实现路径解析 / SHA-256 / `-v` 探测；新增 `get_mihomo_core_info` 与模型；仪表盘 Mihomo 卡片展示真实二进制状态。
+- **验证**：
+  - 二进制 `-v`：`Mihomo Meta v1.19.35 windows amd64 with go1.26.12 ...`，SHA-256 `ae3ac5ffb692123e0ab06a0a2620a73381d945a5222ed9c3a843038e0c203db0`。
+  - `cargo check`：0 warning；`cargo test`：4 passed。
+  - `pnpm typecheck`、`pnpm build`：通过（JS 420.27 kB，CSS 40.27 kB）。
+  - `pnpm tauri dev`：启动成功，窗口 Responding=True；界面未做像素级核验。
+- **遗留**：I-006（镜像下载来源）、I-007（二进制版本管理方式）。
+
+---
+
+## P0-001 · 2026-12-22 · P0 工程初始化
+
+- **任务卡**：`.agent/tasks/P0-001-init.md`
+- **范围**：
+  - 环境检查与工具链补齐（用户批准）：pnpm 10.26.0（corepack）、Rust 1.100.1 stable-x86_64-pc-windows-msvc（rustup）、用户级 cargo 镜像 `~/.cargo/config.toml`（rsproxy）。
+  - Tauri 2 + React 19.3 + TypeScript 6.0（strict）+ Vite 8.4 工程初始化（`create-tauri-app@4.7.5` react-ts 模板改造）。
+  - Tailwind CSS 4.3 + shadcn/ui（new-york / neutral / 蓝色强调）+ Lucide；8 个基础 UI 组件。
+  - 目录结构：`src/{app,components/{ui,layout,common,charts},features/*,hooks,stores,services,types,utils}`、`src-tauri/{binaries,capabilities,migrations,src/{commands,core,mihomo,system,chain,database,security,models}}`。
+  - 主窗口布局（AppShell = Sidebar + TopBar + 主内容区）、Hash 路由（8 模块 + 404）、明暗主题（默认深色）、可折叠侧边栏（Zustand persist）。
+  - Rust 模块边界 + `get_app_info` / `get_backend_health` 两个真实 IPC 命令；仪表盘"桌面后端"卡片展示真实返回值与运行时长，其余模块为零演示数据占位页。
+  - `tauri.conf.json`：窗口 1280×800（最小 1024×680）、显式 `csp`/`devCsp`；`capabilities/default.json` 仅 `core:default`；移除 `tauri-plugin-opener`。
+  - 文档：`AGENTS.md`、`README.md`、`.agent/{project,architecture,decisions,current-task,completed,issues}.md`、`.agent/tasks/P0-001-init.md`。
+- **验证**：
+  - `pnpm install`：成功（pnpm 10.26.0）。
+  - `pnpm typecheck`：通过（tsc 6.0.3，strict）。
+  - `pnpm build`：通过，产出 `dist/index.html`（0.43 kB）、CSS 37.98 kB（gzip 7.47 kB）、JS 415.91 kB（gzip 131.65 kB）。
+  - `cargo check`：通过（首次 2m31s，0 error / 0 warning；含清理 `reqwest` 未使用告警与 `AppError` 预留变体告警后复跑 17s）。
+  - `cargo build`：通过（2m25s，MSVC 链接成功，生成 `lanbridge.exe` / `lanbridge_lib`）。
+  - `pnpm tauri dev`：通过 —— Vite `http://localhost:1420` 返回 200；`lanbridge.exe` 窗口标题 `LanBridge`、`Responding=True`、工作集约 73 MB、WebView2 子进程 6 个；验证后已手动结束进程。
+  - 工具链补充：用户手动安装 Visual Studio 生成工具 2022（17.14.47）于 `D:\mvs\buildtools`（MSVC 14.44.35207 + Windows SDK 10.0.26100），rustc 自动发现，无需额外链接器配置。
+- **遗留**：I-002（crates.io 镜像为机器级配置）、I-004（shadcn CLI 生成 `cn` 导入需手工修正）、I-005（3 个未使用 UI 组件）。P0 验收完成。

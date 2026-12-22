@@ -1,0 +1,121 @@
+# AGENTS.md — LanBridge（岚桥）开发指引
+
+> 所有参与本项目的 Agent / 开发者开始工作前必须先读本文件。完整需求以 `PROJECT_SPEC.md` 为准。
+
+## 1. 项目速览
+
+- **产品**：LanBridge（岚桥），Windows 10/11 x64 专业级网络代理客户端（Advanced）。
+- **代理内核**：Mihomo（Sidecar 分发，由 Rust 后端管理生命周期）。
+- **当前阶段**：P0 工程初始化已完成（见 `.agent/completed.md`），下一阶段为 P1 Mihomo 核心集成。
+- **核心原则**：所有功能必须接入真实运行时能力；严禁用模拟数据、静态假数值或未生效的开关冒充已完成功能。
+
+## 2. 每次任务的上下文加载规则
+
+默认只读取以下内容，不要重复加载全部历史对话、全部日志或全部代码：
+
+1. `AGENTS.md`（本文件）
+2. `.agent/project.md`
+3. `.agent/current-task.md`
+4. `.agent/tasks/` 中当前任务对应的任务卡
+5. 与当前任务直接相关的模块源码
+
+需要背景时再按需查阅：`.agent/architecture.md`、`.agent/decisions.md`、`.agent/issues.md`、`.agent/completed.md`。
+
+## 3. 技术栈（不得擅自替换）
+
+| 层级 | 技术 |
+|---|---|
+| 桌面容器 | Tauri 2（Sidecar、能力最小化） |
+| 前端 | React 19 + TypeScript（strict）+ Vite |
+| UI | Tailwind CSS v4 + shadcn/ui（new-york，neutral + 蓝色强调）+ Lucide |
+| 状态 | Zustand（客户端 UI 状态）+ TanStack Query（后端异步数据） |
+| 路由 | React Router（HashRouter，适配 Tauri 自定义协议） |
+| 桌面后端 | Rust + Tokio + Reqwest + Serde |
+| 本地数据库 | SQLite（通过 migration 管理，尚未引入） |
+| 代理内核 | Mihomo |
+
+## 4. 目录结构（摘要）
+
+```text
+├─ src/                        前端
+│  ├─ app/                     入口、Provider、路由
+│  ├─ components/{ui,layout,common,charts}/
+│  ├─ features/<模块>/          dashboard proxies profiles rules chains connections logs settings
+│  ├─ hooks/ stores/ services/ types/ utils/
+├─ src-tauri/                  Rust 桌面后端
+│  ├─ binaries/                Mihomo Sidecar（不入库，由 scripts/fetch-mihomo.ps1 下载）
+│  ├─ migrations/              SQLite 迁移（P1/P2 起）
+│  ├─ capabilities/            Tauri 权限能力
+│  └─ src/{commands,core,mihomo,system,chain,database,security,models}/
+└─ .agent/                     项目管理文档（见第 7 节）
+```
+
+## 5. 常用命令
+
+```bash
+pnpm install            # 安装前端依赖
+pnpm dev                # 仅启动 Vite（浏览器环境无 Tauri 后端，会显示"后端未连接"）
+pnpm build              # tsc + vite 生产构建
+pnpm typecheck          # tsc --noEmit
+pnpm tauri dev          # 启动桌面窗口（P0 验收项）
+pnpm tauri build        # 打包 Windows 安装包（P5）
+cd src-tauri && cargo check   # Rust 编译检查（需 MSVC 工具链）
+cd src-tauri && cargo test    # Rust 测试
+```
+
+> 本机环境提示：cargo / rustc 位于 `~/.cargo/bin`，若终端 PATH 未包含需手动加入。
+
+## 6. 开发规则
+
+### 6.1 任务驱动
+
+- 一次只执行一个明确任务；不提前实现后续阶段功能，不做无关重构。
+- 修改代码前先检查真实项目结构和相关实现，不凭摘要臆测。
+- 遇到技术风险、需求冲突或需要重大架构调整时，先说明问题与建议，不擅自决定。
+- 需要用户凭据、管理员授权或明确的系统级操作时，必须暂停并说明。
+
+### 6.2 真实能力与占位
+
+- 禁止伪造 API 响应、延迟、流量、状态或测试结果。
+- 未实现模块仅提供占位页面，明确标注计划阶段，不展示演示数值。
+- 确需占位代码时，注释明确写 `TODO(Px)` 并同步登记到 `.agent/issues.md`。
+
+### 6.3 分层与安全红线
+
+- 前端只能通过 `src/services/tauri.ts` 调用 Rust 白名单命令，**不得**直接访问 Mihomo Controller 或系统设置。
+- Mihomo Controller 仅监听 `127.0.0.1` + 随机 Secret；禁止暴露到局域网/公网。
+- 新 Tauri 命令必须注册到 `src-tauri/src/lib.rs` 的 `invoke_handler`；新增权限必须评估最小化。
+- 凭据、订阅 URL、Secret、代理密码不得明文入库或写入日志；日志脱敏在 Rust 侧完成。
+- 不以管理员权限长期运行 UI；系统代理 / TUN 变更前必须备份并可恢复。
+- 重要配置变更前备份，校验失败保留上一个可用版本。
+
+### 6.4 代码约定
+
+- TypeScript 严格模式，禁止 `any`；路径别名统一 `@/*`。
+- 组件按 `components/ui`（shadcn 生成）→ `components/layout|common` → `features/<模块>` 分层；单文件保持聚焦，逻辑抽到 hooks/services/stores。
+- UI 文案使用简体中文；主题默认深色，同时保证浅色可用（只用语义色变量，不写死颜色值）。
+- 所有异步操作需处理加载、成功、失败、空状态。
+- Rust 模块按职责分层，命令层只做参数校验与编排，业务逻辑放在对应模块；错误统一 `AppError`。
+- 新增 shadcn 组件后检查生成文件的 `cn` 导入路径是否为 `@/utils/cn`（CLI 可能生成错误路径）。
+
+## 7. 文档更新要求
+
+每个任务完成后必须更新：
+
+- `.agent/current-task.md`：当前任务状态、进度、下一步。
+- `.agent/completed.md`：追加已完成任务记录（编号、日期、结果、验证方式）。
+- `.agent/issues.md`：新增/关闭问题与风险。
+- 架构或技术决策变化时更新 `.agent/architecture.md`、`.agent/decisions.md`。
+
+任务开工前，在 `.agent/tasks/` 下创建任务卡（编号、目标、范围、实施方案、验收标准、测试命令）。
+
+## 8. 阶段路线
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P0 | 工程初始化：脚手架、布局路由、Rust 骨架、文档 | 已完成 |
+| P1 | Mihomo 核心集成：Sidecar、启动/停止、状态、Controller API、端口检查、日志 | 待开始 |
+| P2 | 基础代理：订阅/本地配置、节点切换、代理组、延迟测试、系统代理 | 未开始 |
+| P3 | 专业功能：规则、DNS、TUN、进程分流、开机启动、托盘、备份恢复 | 未开始 |
+| P4 | 特色功能：链式代理、链路诊断、出口 IP、连接监控、流量统计 | 未开始 |
+| P5 | 发布与稳定性：安装包、图标、自动更新、崩溃日志、迁移、安全审查 | 未开始 |

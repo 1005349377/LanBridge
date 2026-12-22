@@ -1,0 +1,68 @@
+# 问题与风险清单
+
+> 状态：OPEN / MITIGATED / CLOSED。新问题追加在"当前问题"；已解决项移入"已关闭"。
+
+## 当前问题
+
+### ~~I-001 · 阻塞 P0 验收~~ → 已关闭（2026-12-22）
+
+- 用户已手动安装 Visual Studio 生成工具 2022（17.14.47），安装路径 `D:\mvs\buildtools`；MSVC 14.44.35207 + Windows SDK 10.0.26100 就绪。
+- 复验结果：`cargo check` 通过（2m31s，0 error）；`cargo build` 链接成功；`pnpm tauri dev` 窗口启动。详见"已关闭"。
+- 经验：安装路径不在默认 `C:\Program Files` 时无需额外配置，rustc / cc crate 通过 vswhere 枚举实例自动发现；Git Bash 的 `/usr/bin/link.exe` 未造成冲突。
+
+### I-002 · OPEN（低）· crates.io 直连下载超时
+
+- **现象**：`cargo check` / `pnpm tauri dev` 直接访问 `static.crates.io` 时大量 `spurious network error: transfer too slow` 超时。
+- **临时处置**：已在用户级 `~/.cargo/config.toml` 配置 `source.crates-io.replace-with = "rsproxy-sparse"`（`sparse+https://rsproxy.cn/index/`），依赖已完整下载到本机 registry 缓存，`Cargo.lock` 已生成。
+- **风险**：更换机器/CI 时如网络正常无需该配置；该配置不在仓库内，需要在 `README`/交接中说明。可选择在项目 `.cargo/config.toml` 固化（待决策，未擅自添加）。
+
+### I-003 · CLOSED（2026-12-22）· `pnpm tauri dev` 运行时验证
+
+- 验证方式：启动 `pnpm tauri dev` 后检查进程与窗口状态。
+  - Vite 开发服务 `http://localhost:1420` 返回 200，页面标题/根节点正常返回。
+  - `lanbridge.exe` 进程存活、`Responding=True`、`MainWindowTitle=LanBridge`、工作集约 73 MB，WebView2 子进程 6 个，说明 WebView 正常初始化并加载页面。
+- 备注：当前会话的截图 API 被安全策略拦截，未对渲染像素做逐一确认；界面视觉细节请用户在窗口中目视确认。`devCsp` 未观察到阻断 HMR/IPC 的现象。
+
+### I-004 · OPEN（低）· shadcn CLI 生成的 `cn` 导入路径错误
+
+- **现象**：`components.json` 的 `aliases.utils = "@/utils/cn"` 导致 `shadcn add` 生成的组件写成 `import { cn } from "cn"`。P0 已手动修正 8 个组件。
+- **后续**：每次新增 shadcn 组件后必须检查并修正；或改为 shadcn 默认的 `src/lib/utils.ts`（与 PROJECT_SPEC 目录结构不一致，暂不采用）。
+
+### I-005 · OPEN（提示）· 同时引入了未使用的 shadcn 组件
+
+- `input`、`scroll-area`、`tooltip` 已生成但当前页面未使用；`tooltip` 需要 `TooltipProvider` 包裹才能使用（尚未挂载）。不影响构建，后续模块按需接入。
+
+### I-006 · OPEN（低）· GitHub Release 直连下载极慢，核心二进制经第三方镜像获取
+
+- **现象**：P1-001 下载 `mihomo-windows-amd64-v1.19.35.zip`（22.4 MB）时，GitHub 直连 180 秒仅 359 KB；多个常见镜像不可用或限速，最终经 `gh-proxy.com` 6 并发分片下载完成。
+- **处置**：对 zip 做了完整性校验（`unzip -t` 通过），并固定了内部 exe 的 SHA-256（`ae3ac5ff…`）写入 Rust 常量；解压后再次核对一致。
+- **风险/后续**：核心在线更新（P5）需要更可靠的下载与校验设计（镜像回退 + 官方哈希/签名校验），不得仅凭下载成功就执行二进制。
+
+### I-007 · CLOSED（2026-12-22）· Sidecar 二进制不入库，改为脚本按固定版本 + SHA-256 下载
+
+- 曾短暂采用 Git LFS（见 decisions D-015），随后用户改为选择 **方案 B：二进制不入库**。已撤销 LFS：
+  - 删除 `.gitattributes` 与 `filter.lfs` 配置，`git rm --cached` 移除暂存区中的 exe 条目；`.gitignore` 增加 `src-tauri/binaries/*.exe`。
+  - 本机已安装的 git-lfs 3.8.1（PortableGit 内）保留不影响使用，仓库不再依赖它，克隆端无需安装。
+- 替代方案：新增 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`），按固定版本 `v1.19.35` 下载 release zip，校验 zip SHA-256（`802bfedf…`）→ 解压 → 校验 exe SHA-256（`ae3ac5ff…`）→ 放到 `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`。支持 `-Mirror <代理前缀>`、`-ZipPath <本地 zip>`、`-Force`。
+- 验证：脚本对已有有效二进制直接通过；用本地缓存 zip 重新解压到临时目标校验一致；错误 zip 被 SHA-256 拒绝（exit 1）。
+- 注意：克隆仓库后、首次 `pnpm tauri dev` / 打包前需先运行一次 `pnpm fetch:mihomo`（二进制当前仍保留在本机磁盘上）。
+
+### I-008 · OPEN（待用户操作）· Git 仓库已初始化，等待提交身份与远程地址
+
+- 已 `git init -b main` 并暂存 102 个文件（不含 `node_modules`、`dist`、`src-tauri/target`、`binaries/*.exe`）；仓库未配置提交身份（`user.name` / `user.email` 为空），也没有配置 `git remote`，因此尚未提交、未推送。
+- 需要用户：① 设置 `git config user.name "..."` / `git config user.email "..."`；② 提供 GitHub 空仓库地址后执行 `git remote add origin <url>` → `git commit` → `git push -u origin main`。
+- 备注：本机直连 GitHub 很慢（见 I-006），首次推送约 102 个文本文件体积不大，但网络仍可能存在波动。
+
+## 已关闭
+
+| 编号 | 问题 | 处理 | 关闭日期 |
+|---|---|---|---|
+| — | 本机无 pnpm | corepack 启用 pnpm 10.26.0 | 2026-12-22 |
+| — | 本机无 Rust 工具链 | rustup 安装 stable-msvc 1.100.1 | 2026-12-22 |
+| I-001 | 缺少 MSVC Build Tools，cargo 链接失败 | 用户手动安装 VS 2022 Build Tools 17.14.47 到 `D:\mvs\buildtools`；`cargo check`/`cargo build`/`tauri dev` 全部通过 | 2026-12-22 |
+| I-003 | dev 运行验证 | 窗口启动、进程响应、WebView2 加载正常（未截图，建议目视确认） | 2026-12-22 |
+| — | `reqwest` 未使用告警 | P0 阶段在 Cargo.toml 中注释保留，P1 接入 Controller API 时恢复 | 2026-12-22 |
+| — | `AppError` 两个变体 dead_code 告警 | 加 `#[allow(dead_code)]` 并注明 P1+ 预留 | 2026-12-22 |
+| — | TS 6 报 `baseUrl` 已弃用（TS5101） | 移除 `baseUrl`，仅保留相对 `paths` | 2026-12-22 |
+| — | Vite 8 提示 `__dirname` 不再受原生配置加载支持 | 改为 `import.meta.dirname` | 2026-12-22 |
+| — | `TopBar` 未使用变量导致 TS6133 | 移除未使用的 `useAppInfo()` 调用 | 2026-12-22 |

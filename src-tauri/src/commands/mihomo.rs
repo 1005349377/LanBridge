@@ -1,0 +1,72 @@
+//! Mihomo 核心相关命令。
+//!
+//! 当前提供：
+//! - 核心二进制信息查询（P1-001）；
+//! - 端口配置读取、端口冲突检查、运行配置准备（P1-002）。
+//!
+//! 启动/停止、Controller API 等命令在后续任务加入。
+
+use tauri::Manager;
+
+use crate::core::error::{AppError, AppResult};
+use crate::mihomo::{binary, config, ports};
+use crate::models::mihomo::{
+    MihomoConfigInfo, MihomoCoreInfo, MihomoPorts, PortCheckReport,
+};
+
+/// 返回 Mihomo Sidecar 二进制的真实信息：定位路径、SHA-256 校验、`-v` 版本探测。
+/// 找不到文件、校验失败或探测失败时仍返回 `Ok`，由 `status` / `available` / `message` 描述，
+/// 便于前端展示可操作的错误提示。
+#[tauri::command]
+pub fn get_mihomo_core_info() -> MihomoCoreInfo {
+    binary::inspect_core()
+}
+
+/// 返回当前端口配置（P1 阶段固定为默认值，P2 设置页接入可修改配置）。
+#[tauri::command]
+pub fn get_mihomo_ports() -> MihomoPorts {
+    MihomoPorts::default()
+}
+
+/// 对默认端口配置执行真实的 `127.0.0.1` 绑定探测。
+#[tauri::command]
+pub fn check_mihomo_ports() -> PortCheckReport {
+    ports::check_ports(&MihomoPorts::default())
+}
+
+/// 在应用数据目录生成（或更新）Mihomo 运行配置，并返回端口检查结果。
+///
+/// 返回值不包含 Controller Secret；配置未就绪（端口冲突等）时 `ready = false` 并给出说明。
+#[tauri::command]
+pub fn prepare_mihomo_config(app: tauri::AppHandle) -> AppResult<MihomoConfigInfo> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
+    let working_dir = data_dir.join(config::WORKING_DIR_NAME);
+    let ports_config = MihomoPorts::default();
+
+    let outcome = config::write_runtime_config(&working_dir, &ports_config)
+        .map_err(|err| AppError::Internal(format!("写入 Mihomo 运行配置失败：{err}")))?;
+
+    let port_check = ports::check_ports(&ports_config);
+    let ready = port_check.all_available;
+    let message = if ready {
+        None
+    } else {
+        Some("有端口已被占用、重复或无效，请释放对应端口后重试；当前配置尚未用于启动核心。".to_string())
+    };
+
+    Ok(MihomoConfigInfo {
+        config_path: outcome.path.display().to_string(),
+        working_dir: working_dir.display().to_string(),
+        generated: outcome.changed,
+        ready,
+        ports: ports_config,
+        controller_listen: format!("127.0.0.1:{}", ports_config.controller),
+        mode: "rule".to_string(),
+        log_level: "info".to_string(),
+        port_check,
+        message,
+    })
+}
