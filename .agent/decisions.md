@@ -126,3 +126,10 @@
   - 脚本与 `src-tauri/src/mihomo/binary.rs` 中的版本/哈希常量保持同步；以后升级核心需同时改两处。
 - **验证**：默认路径已有二进制时脚本直接通过；用本地缓存 zip 端到端重解压到临时目标哈希一致；错误 zip 被哈希校验拒绝（exit 1）；`pnpm fetch:mihomo` 调用正常。
 - **影响**：克隆后首次 `pnpm tauri dev` / 打包前需执行 `pnpm fetch:mihomo`；仓库克隆不再需要 git-lfs。本机 PortableGit 中安装的 git-lfs 保留，但仓库不再依赖。
+
+## D-018 · 2026-12-22 · GitHub 远程推送经本机 Clash 代理（仅命令行参数，不入库）
+
+- **背景**：首次推送时 `github.com` 直连超时，会话沙盒代理返回 `CONNECT 502`；`api.github.com` 直连可用。
+- **处置**：发现本机常驻 Clash 代理 `127.0.0.1:7897`（verge-mihomo），以一次性参数 `git -c http.proxy=http://127.0.0.1:7897 -c http.version=HTTP/1.1 push` 推送成功（约 10 s），并 `git push -u origin main` 建立跟踪。
+- **决策**：不把代理写入仓库或全局 git 配置，避免影响其他环境；凭据由 Git Credential Manager 保存（用户已完成浏览器认证）。
+- **结果**：`origin/main = 67a83b2`，I-008 关闭。

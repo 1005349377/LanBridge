@@ -47,14 +47,12 @@
 - 验证：脚本对已有有效二进制直接通过；用本地缓存 zip 重新解压到临时目标校验一致；错误 zip 被 SHA-256 拒绝（exit 1）。
 - 注意：克隆仓库后、首次 `pnpm tauri dev` / 打包前需先运行一次 `pnpm fetch:mihomo`（二进制当前仍保留在本机磁盘上）。
 
-### I-008 · OPEN（部分完成，推送受阻）· 首次提交已完成，`git push` 被网络与认证阻塞
+### I-008 · CLOSED（2026-12-22）· 仓库已提交并推送至 GitHub
 
-- **已完成（2026-12-22）**：配置仓库级身份 `黎振宇 <1005349377@qq.com>`；`git remote add origin https://github.com/1005349377/LanBridge.git`；首次提交 `fbaffba`（`chore: P0 初始化与 P1-001/P1-002 Mihomo 核心集成基础`，102 个文件，无 exe）；`git status` 干净。
-- **推送受阻**：
-  1. 环境到 `github.com` 不通：直连 HTTPS 15–20 s 超时；经会话代理 `CONNECT` 返回 502；`git ls-remote` 报 schannel handshake failed / 502。`api.github.com` 可访问。
-  2. GitHub API 查询 `repos/1005349377/LanBridge` 返回 404（仓库可能尚未创建、名称不同，或为私有仓库需认证）；账号 `1005349377 (LiZhenYu)` 存在。
-  3. 会话内没有可用的 GitHub 凭据（`git credential fill` 无法取得，HTTPS 推送需要 PAT 或浏览器登录）。
-- **解除方式**：在网络可访问 GitHub 的终端执行 `cd D://project//loom_pc && git push -u origin main` 并用浏览器/令牌登录；或提供可用的 PAT / 确认仓库为公开已创建后由我重试（网络仍可能不通）。
+- **身份/远程**：仓库级 `user.name=黎振宇`、`user.email=1005349377@qq.com`；`origin = https://github.com/1005349377/LanBridge.git`（GitHub 空仓库，推送时确认存在且需认证）。
+- **提交**：`fbaffba chore: P0 初始化与 P1-001/P1-002 Mihomo 核心集成基础`（102 文件，不含 exe）、`67a83b2 docs: 记录首次提交完成与推送受阻`；`git push -u origin main` 成功，远端 `refs/heads/main = 67a83b2`。
+- **网络说明**：会话沙盒环境对 `github.com` 直连超时、会话代理（50423）报 502；改用本机常驻 Clash 代理 `http://127.0.0.1:7897`（`git -c http.proxy=... -c http.version=HTTP/1.1`）后推送成功（约 10 s）。该代理为一次性命令行参数，未写入仓库配置。
+- **凭据**：用户在浏览器完成 GitHub 认证（"Authentication Succeeded"），Git Credential Manager 已保存凭据。
 
 ## 已关闭
 
@@ -69,3 +67,5 @@
 | — | TS 6 报 `baseUrl` 已弃用（TS5101） | 移除 `baseUrl`，仅保留相对 `paths` | 2026-12-22 |
 | — | Vite 8 提示 `__dirname` 不再受原生配置加载支持 | 改为 `import.meta.dirname` | 2026-12-22 |
 | — | `TopBar` 未使用变量导致 TS6133 | 移除未使用的 `useAppInfo()` 调用 | 2026-12-22 |
+| I-007 | 61 MB Sidecar 二进制管理 | 最终方案：不入库，`scripts/fetch-mihomo.ps1` 按固定版本 + SHA-256 下载 | 2026-12-22 |
+| I-008 | 首次提交与推送 GitHub | 设置身份与 origin，提交 `fbaffba`/`67a83b2`，经本机 7897 代理推送成功 | 2026-12-22 |

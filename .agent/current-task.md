@@ -4,7 +4,7 @@
 
 - **阶段**：P1 · Mihomo 核心集成
 - **更新日期**：2026-12-22
-- **版本管理**：已 `git init -b main`；Sidecar 二进制不入库，由 `scripts/fetch-mihomo.ps1` 下载（`.gitignore` 忽略 `*.exe`）；102 个文件已暂存，**尚未提交**（缺 `user.name` / `user.email` 与 `git remote`，见 issues I-008）。
+- **版本管理**：仓库 `main` 已推送至 `origin`（https://github.com/1005349377/LanBridge.git），最新提交 `67a83b2`；Sidecar 二进制不入库，由 `scripts/fetch-mihomo.ps1` 下载（`.gitignore` 忽略 `*.exe`）。
 
 ## P1 任务拆分（小任务推进）
 
@@ -38,7 +38,6 @@ cd src-tauri && cargo test && cargo check
 
 - **I-002**：crates.io 直连超时，依赖用户级 rsproxy 镜像。
 - **I-006**：GitHub Release 直连极慢；后续核心在线更新需设计可靠下载 + 校验链路。
-- **I-008**：Git 仓库已初始化并暂存，等待用户配置提交身份与远程地址后首次提交并推送。
 - **I-004 / I-005**：shadcn `cn` 导入需手工修正；3 个 UI 组件暂未使用。
 
 ## 下一步（P1-003）
