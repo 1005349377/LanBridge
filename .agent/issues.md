@@ -47,11 +47,14 @@
 - 验证：脚本对已有有效二进制直接通过；用本地缓存 zip 重新解压到临时目标校验一致；错误 zip 被 SHA-256 拒绝（exit 1）。
 - 注意：克隆仓库后、首次 `pnpm tauri dev` / 打包前需先运行一次 `pnpm fetch:mihomo`（二进制当前仍保留在本机磁盘上）。
 
-### I-008 · OPEN（待用户操作）· Git 仓库已初始化，等待提交身份与远程地址
+### I-008 · OPEN（部分完成，推送受阻）· 首次提交已完成，`git push` 被网络与认证阻塞
 
-- 已 `git init -b main` 并暂存 102 个文件（不含 `node_modules`、`dist`、`src-tauri/target`、`binaries/*.exe`）；仓库未配置提交身份（`user.name` / `user.email` 为空），也没有配置 `git remote`，因此尚未提交、未推送。
-- 需要用户：① 设置 `git config user.name "..."` / `git config user.email "..."`；② 提供 GitHub 空仓库地址后执行 `git remote add origin <url>` → `git commit` → `git push -u origin main`。
-- 备注：本机直连 GitHub 很慢（见 I-006），首次推送约 102 个文本文件体积不大，但网络仍可能存在波动。
+- **已完成（2026-12-22）**：配置仓库级身份 `黎振宇 <1005349377@qq.com>`；`git remote add origin https://github.com/1005349377/LanBridge.git`；首次提交 `fbaffba`（`chore: P0 初始化与 P1-001/P1-002 Mihomo 核心集成基础`，102 个文件，无 exe）；`git status` 干净。
+- **推送受阻**：
+  1. 环境到 `github.com` 不通：直连 HTTPS 15–20 s 超时；经会话代理 `CONNECT` 返回 502；`git ls-remote` 报 schannel handshake failed / 502。`api.github.com` 可访问。
+  2. GitHub API 查询 `repos/1005349377/LanBridge` 返回 404（仓库可能尚未创建、名称不同，或为私有仓库需认证）；账号 `1005349377 (LiZhenYu)` 存在。
+  3. 会话内没有可用的 GitHub 凭据（`git credential fill` 无法取得，HTTPS 推送需要 PAT 或浏览器登录）。
+- **解除方式**：在网络可访问 GitHub 的终端执行 `cd D://project//loom_pc && git push -u origin main` 并用浏览器/令牌登录；或提供可用的 PAT / 确认仓库为公开已创建后由我重试（网络仍可能不通）。
 
 ## 已关闭
 
