@@ -27,6 +27,7 @@
 
 - **现象**：`components.json` 的 `aliases.utils = "@/utils/cn"` 导致 `shadcn add` 生成的组件写成 `import { cn } from "cn"`。P0 已手动修正 8 个组件。
 - **后续**：每次新增 shadcn 组件后必须检查并修正；或改为 shadcn 默认的 `src/lib/utils.ts`（与 PROJECT_SPEC 目录结构不一致，暂不采用）。
+- **P2-001 补充**：`package.json` / `pnpm-lock.yaml` 中误装的 `cn 0.5.2` 已通过 `pnpm remove cn` 移除（与本问题无关的 CLI 导入路径问题仍待后续新增组件时注意）。
 
 ### I-005 · OPEN（提示）· 同时引入了未使用的 shadcn 组件
 
@@ -82,8 +83,8 @@
 
 ### I-013 · OPEN（高）· 订阅 URL 凭据尚未落地 DPAPI，禁止明文入库
 
-- **现状**：P1 阶段尚无订阅功能与 SQLite；`profiles` 表计划包含 `source_url` / `credential_ref`，但 DPAPI 封装尚未实现。
-- **约束**：P2-001 仅建表并预留 `credential_ref`，不得写入真实订阅 URL；P2-002 必须完成 `security/credentials.rs`（当前用户范围 DPAPI + 密文文件），`source_url` 只保存脱敏 URL，完整 URL（含 token / 账号密码 / 订阅路径敏感段）仅以密文文件保存。
+- **现状**：P2-001 已建立 `profiles` 表并预留 `credential_ref` 列，但尚无真实订阅 URL / 凭据写入（`source_url` 为可空、`credential_ref` 为空），DPAPI 封装尚未实现。
+- **约束**：P2-002 必须完成 `security/credentials.rs`（当前用户范围 DPAPI + 密文文件 `<app_data>/secrets/<ref>.bin`），`source_url` 只保存脱敏 URL，完整 URL（含 token / 账号密码 / 订阅路径敏感段）仅以密文文件保存；`credential_ref` 不进入 IPC（`ProfileSummary` 仅 `hasCredential`）。
 - **检查**：P2-002 完成后需有测试断言 SQLite、IPC 返回值、`last_error`、日志中均不含完整 URL 与凭据值。
 
 ### I-014 · OPEN（高）· P2-004 真实系统代理写操作影响当前用户环境
@@ -112,3 +113,4 @@
 | I-008 | 首次提交与推送 GitHub | 设置身份与 origin，提交 `fbaffba`/`67a83b2`，经本机 7897 代理推送成功 | 2026-12-22 |
 | — | `.gitignore` 的 `logs` 规则误忽略 `src/features/logs/` | 改为 `/logs`（仅忽略仓库根目录），日志页在 P1-005 首次入库 | 2026-12-23 |
 | — | P1-005 退出记录退出码重复显示 | 前端在 `message` 已含「退出码」时不再追加 | 2026-12-23 |
+| — | `package.json` 误装未使用的 `cn` 依赖 | P2-001 执行 `pnpm remove cn`，`typecheck` / `build` 复验通过 | 2026-12-23 |

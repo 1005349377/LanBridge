@@ -6,9 +6,9 @@ Windows 10/11 x64 专业级网络代理客户端，基于 Tauri 2 + React 19 + R
 
 ## 当前状态
 
-- **阶段**：P0 完成；P1（Mihomo 核心集成）完成并验收；P2（基础代理）已拆分为 P2-001 ~ P2-004（配置数据层 / 订阅导入合并 / 代理运行时与延迟测试 / 系统代理），待开始
-- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页
-- **尚未实现**：代理/订阅/节点/规则/链式代理/连接/设置等业务功能（按阶段接入真实能力）；应用与操作日志、日志级别筛选/清空导出（后续任务，见 `.agent/issues.md` I-011）
+- **阶段**：P0、P1 完成并验收；P2（基础代理）进行中：P2-001 配置元数据与 SQLite 数据层完成，下一步 P2-002 订阅/本地配置导入合并、P2-003 代理运行时与延迟测试、P2-004 系统代理
+- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`、`list_profiles`、`rename_profile`、`set_enabled_profile`、`delete_profile`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页；SQLite 数据层（`<app_data_dir>/lanbridge.db`，迁移管理、`profiles`/`app_settings` 表、配置元数据仓储）
+- **尚未实现**：订阅 / 本地配置导入与合并、配置页、节点与延迟测试、系统代理（P2-002 ~ P2-004）；规则/链式代理/连接等后续阶段功能；应用与操作日志、日志级别筛选/清空导出（后续任务，见 `.agent/issues.md` I-011）
 
 ## 环境要求（Windows）
 
@@ -46,7 +46,7 @@ cd src-tauri && cargo check   # Rust 编译检查
 │  ├─ hooks/ stores/ services/ types/ utils/
 ├─ src-tauri/               Rust 桌面后端
 │  ├─ binaries/             Mihomo Sidecar 存放目录（*.exe 不入库）
-│  ├─ migrations/           SQLite 迁移目录（预留）
+│  ├─ migrations/           SQLite 迁移脚本（0001_init.sql）
 │  ├─ capabilities/         Tauri 最小权限能力
 │  └─ src/
 │     ├─ commands/          Tauri 命令白名单
@@ -55,7 +55,7 @@ cd src-tauri && cargo check   # Rust 编译检查
 │     ├─ mihomo/            核心集成（P1）
 │     ├─ system/            系统集成（P2/P3）
 │     ├─ chain/             链式代理（P4）
-│     ├─ database/          数据层（P1/P2）
+│     ├─ database/          SQLite 数据层（P2-001：Database、迁移执行器、profiles 仓储）
 │     └─ security/          凭据与脱敏（P1/P2）
 ├─ scripts/
 │  └─ fetch-mihomo.ps1      按固定版本 + SHA-256 下载 Mihomo 核心二进制

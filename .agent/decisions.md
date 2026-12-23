@@ -191,3 +191,34 @@
   - 产品文案不再出现「P1 计划」「核心集成中」，侧边栏阶段更新为 P1 · 核心集成。
 - **`.gitignore`**：原 `logs` 规则会匹配任意层级的 `logs` 目录，导致 `src/features/logs/` 从未入库；改为 `/logs` 仅忽略仓库根目录。
 - **环境备注**：WorkBuddy 会话沙盒内由工具启动的 `lanbridge.exe` 所有子进程以退出码 5 立即退出（含 `cmd /c echo`、`mihomo -v`），因此无法在该上下文验证真实启停；改用桌面会话启动 + WebView2 远程调试（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`）完成端到端验证，该限制不属于应用代码（I-012）。
+
+## D-023 · 2026-12-23 · SQLite 数据层：rusqlite bundled + 内嵌迁移 + 单连接互斥 + 唯一启用双保险
+
+- **依赖选型**：
+  - `rusqlite 0.44`（`features = ["bundled"]`）：内置 SQLite 随应用编译，不依赖用户机器上的 sqlite3.dll；经 rsproxy 拉取，首次 `cargo check` 约 2m29s，后续增量秒级。
+  - `uuid 1.30`（`v4`）：配置主键使用 UUID v4 文本。
+  - **不引入 `tauri-plugin-sql`**：避免把通用 SQL 执行能力暴露给前端；数据访问只经 Rust 白名单命令（`commands/profiles.rs`）与仓储方法，前端仍只通过 `services/tauri.ts` 调用。
+  - 前端顺带 `pnpm remove cn`（未使用的 `cn 0.5.2`，与 shadcn 的 `@/utils/cn` 无关，见 I-004）。
+  - 注：rusqlite 0.44 的 `ToSql` trait 已改为 `to_sql(&self, Assign)` 形态；本项目未实现自定义 rusqlite 类型映射，`source_type` 以字符串绑定、读取时转 `ProfileSourceType`，避免绑定到该版本内部 API。
+- **数据目录与打开方式**：
+  - 数据库文件固定为 `<app_data_dir>/lanbridge.db`（`%APPDATA%\com.lanbridge.desktop\lanbridge.db`），由 `tauri::Builder::setup` 解析 `app_data_dir` 并 `Database::open`，再 `app.manage` 注入。
+  - 数据目录解析或打开 / 迁移失败时**中止启动**并给出可读错误，不静默回退临时目录（防止用户配置“消失”）。
+  - 连接参数：`PRAGMA foreign_keys = ON`、`journal_mode = WAL`、`busy_timeout = 5s`；进程内以 `Mutex<Connection>` 串行访问（桌面单用户、低并发），锁中毒沿用 `unwrap_or_else(|p| p.into_inner())`。
+- **迁移**：
+  - `src-tauri/migrations/0001_init.sql` 通过 `include_str!` 内嵌，`MIGRATIONS: &[(version, name, sql)]` 按版本升序追加；已发布脚本不可修改。
+  - `migrations::run` 先确保 `schema_migrations` 存在，读取已应用版本；每个未应用版本在独立事务中执行 SQL 并写入版本记录；重复打开幂等。
+  - 若数据库中最大版本高于当前应用支持的最大版本，返回 `SchemaTooNew` 拒绝打开（避免旧版本应用读写新结构）。
+- **profiles 表与「最多 1 个启用」**：
+  - 列：`id`(UUID 文本主键)、`name`（CHECK trim 非空且 ≤120）、`source_type`（`local`/`remote`/`merge` CHECK）、`source_url`（脱敏展示 URL）、`credential_ref`（预留 DPAPI 引用名）、`file_path`（相对 app data）、`enabled`(0/1)、`auto_update_interval`(秒，0=关闭)、`last_updated_at`、`last_error`、`created_at`、`updated_at`。
+  - 启用：`set_profile_enabled(true)` 在单个事务内先 `UPDATE ... SET enabled = 0 WHERE enabled = 1 AND id <> ?` 再启用目标；停用直接置 0；目标不存在则回滚并报 `NotFound`。
+  - 兜底：部分唯一索引 `idx_profiles_single_enabled ON profiles(enabled) WHERE enabled = 1`；即使绕过仓储直接 SQL 也无法出现两个启用行（有单测）。
+  - 列表排序 `ORDER BY created_at ASC, rowid ASC`（同一毫秒内保持插入顺序）。
+  - `delete_profile` 只删元数据并返回 `file_path`，磁盘文件清理留给 P2-002（避免 P2-001 越界操作）；本任务没有写入 / 导入命令。
+- **IPC 摘要与错误**：
+  - `ProfileSummary`（camelCase）：`id/name/sourceType/sourceUrl/filePath/enabled/autoUpdateInterval/lastUpdatedAt/lastError/createdAt/updatedAt/hasCredential`；**不包含 `credential_ref` 实体值**，`ProfileRecord` 不直接序列化给前端；`hasCredential` 仅表示引用是否存在且非空白。
+  - `DeletedProfile { id, filePath }` 作为 `delete_profile` 返回值。
+  - `AppError::Database(String)` 统一前缀「数据错误：」；约束冲突映射为「数据约束冲突：…」（SQLite 约束错误文本只含表 / 列 / 约束名，不含绑定参数）；名称校验给出「配置名称不能为空」「配置名称不能超过 120 个字符」；全部 SQL 参数化。
+  - 前端可读错误示例：`数据错误：未找到配置：<id>`。
+- **`core/time.rs`**：统一 `now_ms()`，`mihomo/{logs,process,runtime}.rs` 与数据库共用，移除三处重复实现。
+- **预留未调用项**：`NewProfile`、`NewProfile::new`、`insert_profile`、`update_profile_source_state`、`update_profile_file_path`、`ProfileSourceType::as_str` 在 P2-001 非测试构建中暂无调用方，暂以 `#[allow(dead_code)]` 标注并注明 P2-002 使用；P2-002 接入后应移除标注。
+- **验证**：`cargo test --lib` 53 passed；`pnpm typecheck` / `pnpm build` 通过；桌面会话启动后真实 DB 文件、WAL、表、索引、迁移记录与重启幂等均已实测（CDP 实测 4 个命令与错误文本）。

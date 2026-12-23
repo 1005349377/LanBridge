@@ -4,9 +4,10 @@
 |---|---|
 | 编号 | P2-001 |
 | 阶段 | P2 · 基础代理 |
-| 状态 | ⬜ 待开始 |
+| 状态 | ✅ 完成（2026-12-23） |
 | 依赖 | P1-005（已完成） |
-| 开始日期 | — |
+| 开始日期 | 2026-12-23 |
+| 完成日期 | 2026-12-23 |
 
 ## 目标
 
@@ -46,12 +47,12 @@
 
 ## 验收标准
 
-- [ ] `cargo check` 0 error / 0 warning；`cargo test --lib` 通过（含新增数据库测试）
-- [ ] 首次启动在 `<app_data_dir>` 创建 `lanbridge.db` 并记录迁移版本；重复打开不重复迁移
-- [ ] 配置元数据 CRUD 与启用事务按上述语义工作；任意时刻最多 1 个启用配置
-- [ ] 新命令全部注册到 `lib.rs`；IPC 返回值不含凭据引用实体值或敏感配置
-- [ ] `pnpm remove cn` 后 `pnpm typecheck`、`pnpm build` 通过
-- [ ] 文档更新：`.agent/current-task.md`、`completed.md`、`decisions.md`（依赖与数据目录决策）、`architecture.md`、`issues.md`、`project.md`
+- [x] `cargo check` 0 error / 0 warning；`cargo test --lib` 通过（含新增数据库测试）
+- [x] 首次启动在 `<app_data_dir>` 创建 `lanbridge.db` 并记录迁移版本；重复打开不重复迁移
+- [x] 配置元数据 CRUD 与启用事务按上述语义工作；任意时刻最多 1 个启用配置
+- [x] 新命令全部注册到 `lib.rs`；IPC 返回值不含凭据引用实体值或敏感配置
+- [x] `pnpm remove cn` 后 `pnpm typecheck`、`pnpm build` 通过
+- [x] 文档更新：`.agent/current-task.md`、`completed.md`、`decisions.md`（依赖与数据目录决策）、`architecture.md`、`issues.md`、`project.md`
 
 ## 测试命令
 
@@ -59,3 +60,25 @@
 cd src-tauri && cargo check && cargo test --lib
 cd /d/project/loom_pc && pnpm typecheck && pnpm build
 ```
+
+## 实际结果（2026-12-23）
+
+- **依赖**：`rusqlite 0.44.0`（`bundled`，内置 SQLite 经 MSVC 编译成功，首次 `cargo check` 2m29s）、`uuid 1.30.0`（`v4`）；均经 rsproxy 拉取；未引入 `tauri-plugin-sql`。
+- **代码**：
+  - `src-tauri/migrations/0001_init.sql`：`schema_migrations`、`profiles`（含 `source_type`/`enabled` CHECK、`name` 长度 CHECK、部分唯一索引 `idx_profiles_single_enabled ... WHERE enabled = 1`、`created_at` 索引）、`app_settings`；移除 `migrations/.gitkeep`。
+  - `src-tauri/src/database/mod.rs`：`Database`（`Mutex<Connection>`，`PRAGMA foreign_keys = ON`、`journal_mode = WAL`、`busy_timeout = 5s`）、`DatabaseError`（Io / Constraint / Sqlite / InvalidInput / NotFound / SchemaTooNew）、`rusqlite::Error` → `Constraint` / `Sqlite` 映射。
+  - `src-tauri/src/database/migrations.rs`：`MIGRATIONS` 内嵌 `0001_init.sql`，`schema_migrations` 幂等执行，逐版本事务，拒绝高于应用支持版本的数据库。
+  - `src-tauri/src/database/profiles.rs`：`NewProfile`、`normalize_profile_name`（trim 后 1–120 字符）、`insert_profile` / `get_profile` / `list_profiles`（`created_at, rowid` 升序）/ `rename_profile` / `delete_profile`（返回 `file_path`）/ `set_profile_enabled`（事务内先停用其余行再启用目标）/ `update_profile_source_state` / `update_profile_file_path`（后两者与 `insert_profile` 预留 P2-002，带 `#[allow(dead_code)]`）。
+  - `src-tauri/src/models/profile.rs`：`ProfileSourceType`（`local`/`remote`/`merge`）、`ProfileRecord`（内部，含 `credential_ref`）、`ProfileSummary`（IPC，camelCase，仅 `hasCredential`）、`DeletedProfile { id, filePath }`。
+  - `src-tauri/src/core/time.rs`：统一 `now_ms()`，替换 `mihomo/{logs,process,runtime}.rs` 三处重复实现。
+  - `src-tauri/src/core/error.rs`：新增 `AppError::Database(String)`（前缀「数据错误：」）与 `From<DatabaseError>`。
+  - `src-tauri/src/commands/profiles.rs`：`list_profiles`、`rename_profile`、`set_enabled_profile`、`delete_profile`，全部注册到 `lib.rs`；`lib.rs` 在 `setup` 中解析 `app_data_dir` → `Database::open` → `app.manage`，失败中止启动并给出可读错误（不回退临时目录）。
+  - 前端：`pnpm remove cn` 移除 `package.json` / `pnpm-lock.yaml` 中未使用的 `cn 0.5.2`；前端源码未改动。
+- **验证**：
+  - `cargo check --lib`：通过，0 error / 0 warning。
+  - `cargo test --lib`：**53 passed**（新增 19 项：数据库迁移/幂等/高版本拒绝/目录错误 4 项；配置仓储 12 项含启用事务、唯一索引兜底、字段校验、删除返回路径、来源状态与文件路径更新、摘要脱敏；模型 3 项 camelCase / `hasCredential` / 来源类型往返）。
+  - `pnpm typecheck`、`pnpm build`：通过（JS 442.61 kB / CSS 45.75 kB）。
+  - 真机启动：从桌面会话启动 `lanbridge.exe`，`%APPDATA%\com.lanbridge.desktop\lanbridge.db`（含 `-wal` / `-shm`）自动创建；只读核验 `journal_mode=wal`、三张表、两个索引、`schema_migrations=[(1, '0001_init', 1798025156178)]`。
+  - WebView2 CDP 实测 IPC：`list_profiles` → `[]`；`rename_profile` 空名 / 超 120 字 / 不存在 id 分别返回「配置名称不能为空」「配置名称不能超过 120 个字符」「未找到配置：…」；`set_enabled_profile`、`delete_profile` 不存在 id 返回同类错误；未知命令对照返回 `Command ... not found`。
+  - 重启应用后 `schema_migrations` 仍为 1 行且 `applied_at` 不变（幂等）；应用已关闭，`target/debug/incremental` 与 `target/debug/build/lanbridge` 已清理。
+- **遗留/说明**：P2-002 将调用 `insert_profile` / `update_profile_source_state` / `update_profile_file_path` 并接入 Profiles 页；本任务未提供导入命令，`profiles` 的真实写入（订阅 / 本地配置）与凭据保护在 P2-002 实现（见 I-013）。

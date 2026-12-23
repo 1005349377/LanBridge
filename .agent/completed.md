@@ -4,6 +4,27 @@
 
 ---
 
+## P2-001 · 2026-12-23 · 配置元数据与 SQLite 数据层
+
+- **任务卡**：`.agent/tasks/P2-001-config-database.md`
+- **范围**：
+  - 依赖：`rusqlite 0.44.0`（`bundled`）、`uuid 1.30.0`（`v4`）；未引入 `tauri-plugin-sql`。
+  - `src-tauri/migrations/0001_init.sql`（新）：`schema_migrations`、`profiles`、`app_settings`；`profiles` 含 `source_type`/`enabled`/`name` CHECK、部分唯一索引 `idx_profiles_single_enabled ... WHERE enabled = 1`、`created_at` 索引。
+  - `src-tauri/src/database/`：`database/mod.rs`（`Database` 包装 `Mutex<Connection>`，`foreign_keys=ON`、WAL、`busy_timeout=5s`，`DatabaseError` 映射约束冲突/输入校验/未找到/高版本数据库）、`migrations.rs`（内嵌迁移、逐版本事务、幂等、拒绝高版本 DB）、`profiles.rs`（`NewProfile`、名称规范化、`insert/get/list/rename/delete/set_enabled/update_source_state/update_file_path`）。
+  - `src-tauri/src/models/profile.rs`（新）：`ProfileSourceType`、`ProfileRecord`、`ProfileSummary`（camelCase、`hasCredential`、不含 `credential_ref`）、`DeletedProfile`。
+  - `src-tauri/src/core/time.rs`（新）：统一 `now_ms()`，替换 `mihomo/{logs,process,runtime}.rs` 三处重复实现；`core/error.rs` 新增 `AppError::Database`。
+  - `src-tauri/src/commands/profiles.rs`（新）：`list_profiles`、`rename_profile`、`set_enabled_profile`、`delete_profile`；`lib.rs` 在 `setup` 打开 `Database`（失败中止启动，不回退临时目录）并注册 4 个命令。
+  - 前端：`pnpm remove cn` 移除未使用的 `cn 0.5.2`（`package.json` / `pnpm-lock.yaml`）；源码未改。
+- **验证**：
+  - `cargo check --lib`：通过，0 error / 0 warning。
+  - `cargo test --lib`：**53 passed**（新增 19 项：迁移 4、仓储 12、模型 3）。
+  - `pnpm typecheck`、`pnpm build`：通过。
+  - 桌面会话启动实测：`%APPDATA%\com.lanbridge.desktop\lanbridge.db` 自动创建；只读查询 `journal_mode=wal`、三张表、两个索引、`schema_migrations=[(1,'0001_init',1798025156178)]`；重启后 `applied_at` 不变、仅 1 行。
+  - WebView2 CDP 实测：`list_profiles` → `[]`；改名空名 / 超长 / 不存在 id、启停与删除不存在 id 均返回可读「数据错误：…」；未知命令返回 `Command ... not found`（对照）。
+- **未做/遗留**：Profiles 页与导入 / 合并 / 自动更新 / 凭据在 P2-002；`insert_profile`、`update_profile_source_state`、`update_profile_file_path` 暂带 `#[allow(dead_code)]` 预留调用。
+
+---
+
 ## P1-005 · 2026-12-23 · 核心日志采集与前端集成
 
 - **任务卡**：`.agent/tasks/P1-005-core-logs-frontend.md`

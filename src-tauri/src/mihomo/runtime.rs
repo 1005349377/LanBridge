@@ -6,8 +6,7 @@
 //! - Secret 仅从进程管理器内部获取并交给 `ControllerClient`，不进入返回值；
 //! - 失败后复查一次进程状态，避免核心刚好退出时给出误导性提示。
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
+use crate::core::time::now_ms;
 use crate::mihomo::binary::EXPECTED_VERSION;
 use crate::mihomo::controller::ControllerClient;
 use crate::mihomo::process::MihomoProcessManager;
@@ -97,13 +96,6 @@ fn parse_loopback_port(listen: &str) -> Option<u16> {
         return None;
     }
     port.parse::<u16>().ok().filter(|port| *port != 0)
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

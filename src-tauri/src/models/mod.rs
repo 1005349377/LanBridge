@@ -2,3 +2,4 @@
 
 pub mod app_info;
 pub mod mihomo;
+pub mod profile;

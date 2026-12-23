@@ -6,6 +6,7 @@
 
 use serde::ser::{Serialize, Serializer};
 
+use crate::database::DatabaseError;
 use crate::mihomo::controller::ControllerError;
 
 #[allow(dead_code)] // NotImplemented / Internal 为 P1+ 预留，P0 阶段仅用到 Io
@@ -26,6 +27,10 @@ pub enum AppError {
     /// 标准 IO 错误
     #[error("IO 错误：{0}")]
     Io(#[from] std::io::Error),
+
+    /// 本地数据层错误（消息由数据层生成，不包含 SQL 参数值或凭据）
+    #[error("数据错误：{0}")]
+    Database(String),
 }
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -33,6 +38,12 @@ pub type AppResult<T> = Result<T, AppError>;
 impl From<ControllerError> for AppError {
     fn from(err: ControllerError) -> Self {
         AppError::Controller(err.to_string())
+    }
+}
+
+impl From<DatabaseError> for AppError {
+    fn from(err: DatabaseError) -> Self {
+        AppError::Database(err.to_string())
     }
 }
 

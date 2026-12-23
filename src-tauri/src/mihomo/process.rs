@@ -16,9 +16,10 @@ use std::path::PathBuf;
 use std::process::{Child, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::core::error::{AppError, AppResult};
+use crate::core::time::now_ms;
 use crate::mihomo::logs::{self, LogStore};
 use crate::mihomo::{binary, config, ports};
 use crate::models::mihomo::{
@@ -66,13 +67,6 @@ fn lock_inner(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 
 fn lock_logs(logs: &Mutex<LogStore>) -> MutexGuard<'_, LogStore> {
     logs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 impl MihomoProcessManager {
@@ -454,6 +448,7 @@ mod tests {
     use std::net::{SocketAddrV4, TcpListener, TcpStream};
     use std::path::Path;
     use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_temp_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
