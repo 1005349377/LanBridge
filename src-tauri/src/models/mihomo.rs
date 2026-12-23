@@ -278,3 +278,87 @@ pub struct MihomoLogsReport {
     /// 本次查询时间（Unix 毫秒）
     pub captured_at_ms: u64,
 }
+
+/// 单个代理组（`get_mihomo_proxies` 返回值中的组，来自 Controller `/proxies`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyGroupView {
+    pub name: String,
+    /// Mihomo 代理组类型（`Selector` / `URLTest` / `Fallback` / `LoadBalance` / `Relay` 等）
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// 当前选择的成员（Selector 为手动选择，自动组为核心自动选择结果）
+    pub now: Option<String>,
+    /// 可选成员名列表
+    pub all: Vec<String>,
+    /// 是否支持通过 `PUT /proxies/{name}` 手动切换（仅实测可切换的 `Selector` 类型为 true）
+    pub selectable: bool,
+}
+
+/// 节点基础信息（`get_mihomo_proxies` 返回值中的节点；不含任何凭据字段）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyNodeView {
+    pub name: String,
+    /// 节点协议类型（Mihomo 返回的 `type`，如 `Http` / `Shadowsocks` / `Vmess` 等）
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// 运行配置静态 `proxies` 中的服务器地址；来自 `proxy-providers` 或无静态配置时为 None
+    pub server: Option<String>,
+    /// 运行配置静态 `proxies` 中的端口；同上
+    pub port: Option<u16>,
+    /// 最近一次成功延迟（毫秒）；未测试或最近一次测试失败为 None（不伪造 0）
+    pub delay_ms: Option<u32>,
+    /// 核心报告的可用状态；核心未提供时为 None
+    pub alive: Option<bool>,
+    /// 是否支持 UDP（核心报告）
+    pub udp: Option<bool>,
+}
+
+/// `get_mihomo_proxies` 返回值：运行中核心的真实代理组与节点。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MihomoProxiesView {
+    /// 进程是否存活
+    pub running: bool,
+    /// 是否已成功读取真实代理数据（未运行 / 不可达 / 未就绪时为 false，且不返回任何条目）
+    pub ready: bool,
+    /// 核心运行模式（来自 Controller `/configs`，未就绪时为 None）
+    pub mode: Option<String>,
+    pub groups: Vec<ProxyGroupView>,
+    pub nodes: Vec<ProxyNodeView>,
+    /// 本次查询时间（Unix 毫秒）
+    pub updated_at_ms: u64,
+    /// 未就绪 / 失败时的可读说明（已脱敏，不含 Secret）
+    pub message: Option<String>,
+}
+
+/// 单节点延迟测试结果（`test_proxy_delay` 返回值 / 批量测速的逐项结果）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyDelayResult {
+    pub name: String,
+    /// 测试是否成功（由核心返回正延迟毫秒数为准）
+    pub ok: bool,
+    /// 成功时为核心实测毫秒数；失败时为 None
+    pub delay_ms: Option<u32>,
+    /// 失败时的可读原因（已脱敏，不含 Secret 或原始响应体）
+    pub error: Option<String>,
+    pub tested_at_ms: u64,
+    /// 本次测速使用的目标 URL
+    pub url: String,
+}
+
+/// 批量延迟测试结果（`test_proxies_delay` 返回值）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyDelayBatchResult {
+    /// 与请求的节点顺序一致
+    pub results: Vec<ProxyDelayResult>,
+    /// 本次测速使用的目标 URL
+    pub url: String,
+    /// 本次测速使用的超时（毫秒）
+    pub timeout_ms: u32,
+    /// 批量测速结束时间（Unix 毫秒）
+    pub tested_at_ms: u64,
+}

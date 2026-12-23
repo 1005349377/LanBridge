@@ -7,7 +7,11 @@
 //! - 显式 `no_proxy()`，防止回环请求被系统代理或环境变量代理劫持；
 //! - 不跟随重定向；非 2xx 响应不读取响应体；
 //! - 响应体有大小上限；错误信息不回显响应体，不包含 Secret；
-//! - `/configs` 只反序列化白名单字段，即使核心将来返回敏感字段也不会被读取或转发给前端。
+//! - `/configs` 只反序列化白名单字段，即使核心将来返回敏感字段也不会被读取或转发给前端；
+//! - `/proxies` 只反序列化白名单字段（`name` / `type` / `now` / `all` / `history` 最后一项的 `delay` / `alive` / `udp`），
+//!   节点凭据等其余字段不会被读取或转发；
+//! - 代理名按 URL path segment 规则编码（支持中文、空格、`/` 等），不直接拼接路径；
+//! - `PUT /proxies/{name}` 与 `GET /proxies/{name}/delay` 按实测状态码分类错误（400 / 404 / 503 / 504 / 401）。
 
 use std::time::Duration;
 
@@ -22,6 +26,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 /// Controller 响应体上限（`/configs` 实际约数 KB，1 MiB 已非常宽裕）。
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+/// 延迟测试请求的本地超时余量：在核心的 `timeout` 之外额外等待，确保优先收到核心自己的 504 响应。
+const DELAY_REQUEST_TIMEOUT_MARGIN_MS: u64 = 3000;
 
 /// Controller 请求错误分类（消息已脱敏，不包含 Secret）。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -45,9 +51,46 @@ pub enum ControllerError {
     /// HTTP 客户端初始化失败（参数无效等）
     #[error("无法初始化 Controller 客户端：{0}")]
     ClientBuild(String),
+
+    /// 代理 / 代理组不存在（HTTP 404）
+    #[error("未找到代理或代理组「{0}」")]
+    ProxyNotFound(String),
+
+    /// 切换请求被核心拒绝（HTTP 400：目标不可选或该组不支持手动切换）
+    #[error("核心拒绝代理切换请求（目标不在可选列表或该组不支持手动切换）")]
+    SwitchRejected,
+
+    /// 延迟测试超时（HTTP 504）
+    #[error("延迟测试超时（超过 {0} 毫秒）")]
+    DelayTimeout(u32),
+
+    /// 延迟测试失败（HTTP 503：节点不可达、连接被拒绝或测试地址无效）
+    #[error("延迟测试失败（节点不可达、连接被拒绝或测试地址无效）")]
+    DelayFailed,
+
+    /// 延迟测试参数被核心拒绝（HTTP 400）
+    #[error("延迟测试参数被核心拒绝")]
+    DelayRejected,
+}
+
+/// `/proxies` 白名单解析后的单个代理条目（节点或代理组；不含任何凭据字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyEntry {
+    pub name: String,
+    /// 节点协议或代理组类型（`type` 字段）
+    pub kind: String,
+    /// 代理组当前选择；节点为 None
+    pub now: Option<String>,
+    /// 代理组成员列表；节点为空
+    pub all: Vec<String>,
+    pub alive: Option<bool>,
+    pub udp: Option<bool>,
+    /// `history` 最后一项的延迟（`0` 表示最近一次测试失败）；无历史记录时为 None
+    pub last_delay_ms: Option<u32>,
 }
 
 /// Mihomo Controller 客户端。仅支持回环地址，Secret 只存放在内存中，不实现 `Debug`。
+#[derive(Clone)]
 pub struct ControllerClient {
     http: reqwest::Client,
     base_url: String,
@@ -87,6 +130,135 @@ impl ControllerClient {
     pub async fn get_configs(&self) -> Result<MihomoRuntimeConfig, ControllerError> {
         let raw: RawConfig = self.get_json("/configs").await?;
         Ok(raw.into())
+    }
+
+    /// `GET /proxies`：读取代理组与节点（只反序列化白名单字段，节点凭据等其余字段不读取）。
+    ///
+    /// 返回条目顺序按名称排序，保证跨请求稳定（核心返回的 JSON 对象顺序不保证）。
+    pub async fn get_proxies(&self) -> Result<Vec<ProxyEntry>, ControllerError> {
+        let raw: RawProxiesResponse = self.get_json("/proxies").await?;
+        let mut entries: Vec<ProxyEntry> = raw
+            .proxies
+            .into_iter()
+            .map(|(key, proxy)| {
+                let last_delay_ms = proxy
+                    .history
+                    .as_deref()
+                    .and_then(|history| history.last())
+                    .and_then(|item| item.delay);
+                ProxyEntry {
+                    // 以映射键为规范名称（Controller 路径参数按它寻址）；值内 name 仅作兜底
+                    name: if key.is_empty() {
+                        proxy.name.unwrap_or_default()
+                    } else {
+                        key
+                    },
+                    kind: proxy.kind.unwrap_or_default(),
+                    now: proxy.now,
+                    all: proxy.all.unwrap_or_default(),
+                    alive: proxy.alive,
+                    udp: proxy.udp,
+                    last_delay_ms,
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(entries)
+    }
+
+    /// `GET /proxies/{name}/delay?timeout=<ms>&url=<encoded>`：由核心发起真实延迟测试。
+    ///
+    /// 实测（Mihomo v1.19.35）：成功返回 `200 {"delay": 毫秒}`；超时 `504 {"message":"Timeout"}`；
+    /// 节点不可达 / 连接被拒绝 `503`；代理不存在 `404`；参数无效 `400`。
+    /// 错误只按状态码分类，不读取或回显响应体。
+    pub async fn get_delay(
+        &self,
+        name: &str,
+        url: &str,
+        timeout_ms: u32,
+    ) -> Result<u32, ControllerError> {
+        let mut endpoint = self.proxy_url(&["proxies", name, "delay"])?;
+        endpoint
+            .query_pairs_mut()
+            .append_pair("timeout", &timeout_ms.to_string())
+            .append_pair("url", url);
+
+        let response = self
+            .http
+            .get(endpoint)
+            .bearer_auth(&self.secret)
+            .timeout(Duration::from_millis(
+                u64::from(timeout_ms) + DELAY_REQUEST_TIMEOUT_MARGIN_MS,
+            ))
+            .send()
+            .await
+            .map_err(map_transport_error)?;
+
+        let status = response.status();
+        if status.is_success() {
+            let body = read_limited_body(response).await?;
+            let raw: RawDelayResponse = serde_json::from_slice(&body).map_err(|_| {
+                ControllerError::InvalidResponse("延迟响应缺少有效毫秒数".to_string())
+            })?;
+            return match raw.delay {
+                Some(delay) if delay > 0 => Ok(delay),
+                _ => Err(ControllerError::InvalidResponse(
+                    "延迟响应缺少有效毫秒数".to_string(),
+                )),
+            };
+        }
+
+        Err(match status.as_u16() {
+            400 => ControllerError::DelayRejected,
+            401 | 403 => ControllerError::Unauthorized(status.as_u16()),
+            404 => ControllerError::ProxyNotFound(name.to_string()),
+            503 => ControllerError::DelayFailed,
+            504 => ControllerError::DelayTimeout(timeout_ms),
+            other => ControllerError::HttpStatus(other),
+        })
+    }
+
+    /// `PUT /proxies/{group}`，请求体 `{"name":"<target>"}`：切换 Selector 组当前节点。
+    ///
+    /// 实测成功返回 `204 No Content`；目标不可选 / 非 Selector 返回 `400`；组不存在返回 `404`。
+    pub async fn update_selector(&self, group: &str, target: &str) -> Result<(), ControllerError> {
+        let endpoint = self.proxy_url(&["proxies", group])?;
+        let response = self
+            .http
+            .put(endpoint)
+            .bearer_auth(&self.secret)
+            .json(&serde_json::json!({ "name": target }))
+            .send()
+            .await
+            .map_err(map_transport_error)?;
+
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        Err(match status.as_u16() {
+            400 => ControllerError::SwitchRejected,
+            401 | 403 => ControllerError::Unauthorized(status.as_u16()),
+            404 => ControllerError::ProxyNotFound(group.to_string()),
+            other => ControllerError::HttpStatus(other),
+        })
+    }
+
+    /// 构造 `/proxies/...` 回环地址：路径段按 URL segment 规则编码（含 `/`、空格、中文）。
+    fn proxy_url(&self, segments: &[&str]) -> Result<reqwest::Url, ControllerError> {
+        let mut url = reqwest::Url::parse(&self.base_url).map_err(|err| {
+            ControllerError::ClientBuild(format!("Controller 地址无效：{err}"))
+        })?;
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                ControllerError::ClientBuild("Controller 地址无法作为路径基址".to_string())
+            })?;
+            path.pop_if_empty();
+            for segment in segments {
+                path.push(segment);
+            }
+        }
+        Ok(url)
     }
 
     async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ControllerError> {
@@ -149,6 +321,46 @@ impl From<RawConfig> for MihomoRuntimeConfig {
             ipv6: raw.ipv6,
         }
     }
+}
+
+/// `/proxies` 的原始响应结构。只声明白名单字段，其余字段（凭据、配置细节等）由 serde 忽略，
+/// 不会被读取、保存或转发。
+#[derive(Debug, Deserialize)]
+struct RawProxiesResponse {
+    #[serde(default)]
+    proxies: std::collections::BTreeMap<String, RawProxy>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProxy {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(rename = "type", default)]
+    kind: Option<String>,
+    #[serde(default)]
+    now: Option<String>,
+    #[serde(default)]
+    all: Option<Vec<String>>,
+    #[serde(default)]
+    history: Option<Vec<RawHistoryItem>>,
+    #[serde(default)]
+    alive: Option<bool>,
+    #[serde(default)]
+    udp: Option<bool>,
+}
+
+/// `history` 数组项：仅读取白名单字段 `delay`（毫秒，0 表示失败）。
+#[derive(Debug, Deserialize)]
+struct RawHistoryItem {
+    #[serde(default)]
+    delay: Option<u32>,
+}
+
+/// `GET /proxies/{name}/delay` 成功响应（`{"delay": 毫秒}`）。
+#[derive(Debug, Deserialize)]
+struct RawDelayResponse {
+    #[serde(default)]
+    delay: Option<u32>,
 }
 
 fn map_transport_error(err: reqwest::Error) -> ControllerError {
@@ -245,14 +457,29 @@ mod tests {
                     .ok();
                 let mut request = Vec::new();
                 let mut buf = [0u8; 1024];
+                let mut header_end: Option<usize> = None;
                 loop {
                     let read = stream.read(&mut buf).unwrap_or(0);
                     if read == 0 {
                         break;
                     }
                     request.extend_from_slice(&buf[..read]);
-                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                        break;
+                    if header_end.is_none() {
+                        header_end = request
+                            .windows(4)
+                            .position(|window| window == b"\r\n\r\n")
+                            .map(|pos| pos + 4);
+                    }
+                    if let Some(end) = header_end {
+                        let head = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                        let content_length = head
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if request.len() >= end + content_length {
+                            break;
+                        }
                     }
                 }
                 captured.push(String::from_utf8_lossy(&request).into_owned());
@@ -466,5 +693,189 @@ mod tests {
             ControllerClient::new(0, "secret".to_string()),
             Err(ControllerError::ClientBuild(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn reads_proxies_whitelist_and_ignores_credential_fields() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let stub = spawn_stub(vec![
+            (
+                200,
+                r#"{"proxies":{
+                    "PROXY":{"name":"PROXY","type":"Selector","now":"节点 A","all":["节点 A","DIRECT"],"alive":true,"udp":false},
+                    "节点 A":{"name":"节点 A","type":"Shadowsocks","alive":false,"udp":true,
+                        "history":[{"time":"t1","delay":40},{"time":"t2","delay":93}],
+                        "password":"pw-secret","uuid":"uuid-secret","private-key":"pk-secret","ws-opts":{"headers":{"Host":"h"}},"sni":"sni-secret"},
+                    "失败节点":{"name":"失败节点","type":"Http","alive":false,"history":[{"time":"t3","delay":0}]},
+                    "DIRECT":{"name":"DIRECT","type":"Direct","alive":true,"udp":true,"history":[]}
+                }}"#,
+            ),
+        ]);
+        let client =
+            ControllerClient::new(stub.port, secret.to_string()).expect("创建客户端失败");
+
+        let entries = client.get_proxies().await.expect("应解析 /proxies");
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["DIRECT", "PROXY", "失败节点", "节点 A"]);
+
+        let proxy = entries.iter().find(|entry| entry.name == "PROXY").unwrap();
+        assert_eq!(proxy.kind, "Selector");
+        assert_eq!(proxy.now.as_deref(), Some("节点 A"));
+        assert_eq!(proxy.all, vec!["节点 A", "DIRECT"]);
+        assert_eq!(proxy.alive, Some(true));
+        assert_eq!(proxy.last_delay_ms, None);
+
+        let node = entries.iter().find(|entry| entry.name == "节点 A").unwrap();
+        assert_eq!(node.kind, "Shadowsocks");
+        assert_eq!(node.now, None);
+        assert!(node.all.is_empty());
+        assert_eq!(node.alive, Some(false));
+        assert_eq!(node.udp, Some(true));
+        assert_eq!(node.last_delay_ms, Some(93), "应取 history 最后一项");
+
+        let failed = entries.iter().find(|entry| entry.name == "失败节点").unwrap();
+        assert_eq!(failed.last_delay_ms, Some(0), "失败记录以 0 表示");
+
+        let captured = stub.handle.join().expect("桩服务线程异常");
+        assert!(captured[0].starts_with("GET /proxies HTTP/1.1\r\n"));
+        assert!(captured[0]
+            .to_ascii_lowercase()
+            .contains(&format!("authorization: bearer {secret}")));
+
+        // 额外敏感字段不会被解析进结构（Debug 输出也不应出现）
+        let debug = format!("{entries:?}");
+        for forbidden in ["pw-secret", "uuid-secret", "pk-secret", "sni-secret"] {
+            assert!(!debug.contains(forbidden), "Debug 输出泄露了 {forbidden}: {debug}");
+        }
+    }
+
+    #[tokio::test]
+    async fn delay_reports_real_milliseconds_and_classifies_failures() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let stub = spawn_stub(vec![
+            (200, r#"{"delay":128}"#),
+            (504, r#"{"message":"Timeout"}"#),
+            (503, r#"{"message":"An error occurred in the delay test"}"#),
+            (404, r#"{"message":"Resource not found"}"#),
+            (400, r#"{"message":"Body invalid"}"#),
+            (401, r#"{"message":"Unauthorized"}"#),
+            (200, r#"{"delay":0}"#),
+        ]);
+        let client =
+            ControllerClient::new(stub.port, secret.to_string()).expect("创建客户端失败");
+        let url = "http://example.com/generate_204";
+
+        assert_eq!(
+            client.get_delay("测试 节点/一", url, 1500).await.unwrap(),
+            128
+        );
+
+        let timeout = client.get_delay("超时节点", url, 1500).await.unwrap_err();
+        assert_eq!(timeout, ControllerError::DelayTimeout(1500));
+        assert!(timeout.to_string().contains("超时"), "{timeout}");
+
+        let failed = client.get_delay("拒绝节点", url, 1500).await.unwrap_err();
+        assert_eq!(failed, ControllerError::DelayFailed);
+        let failed_text = failed.to_string();
+        assert!(
+            !failed_text.contains("An error occurred"),
+            "不得回显原始响应体：{failed_text}"
+        );
+
+        let missing = client.get_delay("不存在", url, 1500).await.unwrap_err();
+        assert_eq!(missing, ControllerError::ProxyNotFound("不存在".to_string()));
+
+        let rejected = client.get_delay("节点", url, 1500).await.unwrap_err();
+        assert_eq!(rejected, ControllerError::DelayRejected);
+
+        let unauthorized = client.get_delay("节点", url, 1500).await.unwrap_err();
+        assert_eq!(unauthorized, ControllerError::Unauthorized(401));
+
+        match client.get_delay("节点", url, 1500).await {
+            Err(ControllerError::InvalidResponse(message)) => {
+                assert!(message.contains("有效毫秒"), "{message}");
+            }
+            other => panic!("delay=0 应视为无效响应，实际：{other:?}"),
+        }
+
+        let captured = stub.handle.join().expect("桩服务线程异常");
+        assert_eq!(captured.len(), 7);
+        let first_line = captured[0].lines().next().unwrap_or("");
+        assert!(
+            first_line.starts_with(
+                "GET /proxies/%E6%B5%8B%E8%AF%95%20%E8%8A%82%E7%82%B9%2F%E4%B8%80/delay?"
+            ),
+            "名称应按路径段编码：{first_line}"
+        );
+        assert!(first_line.contains("timeout=1500"), "{first_line}");
+        assert!(
+            first_line.contains("url=http%3A%2F%2Fexample.com%2Fgenerate_204"),
+            "测速地址应作为查询参数编码：{first_line}"
+        );
+        for request in &captured {
+            let lower = request.to_ascii_lowercase();
+            assert!(
+                lower.contains(&format!("authorization: bearer {secret}")),
+                "缺少 Bearer 头：{request}"
+            );
+            assert!(
+                !request.contains(&format!("{secret}=")) && !request.contains(&format!("/{secret}")),
+                "Secret 不得出现在路径或查询参数中：{request}"
+            );
+            // 错误分类不读取响应体，自然也不会出现响应体或 Secret
+        }
+        let first = captured[0].clone();
+        assert!(first.contains("host: 127.0.0.1:") || first.contains("Host: 127.0.0.1:"));
+    }
+
+    #[tokio::test]
+    async fn selector_switch_sends_encoded_path_utf8_body_and_classifies_errors() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let stub = spawn_stub(vec![
+            (204, ""),
+            (400, r#"{"message":"Selector update error: proxy not exist"}"#),
+            (400, r#"{"message":"Must be a Selector"}"#),
+            (404, r#"{"message":"Resource not found"}"#),
+            (401, r#"{"message":"Unauthorized"}"#),
+        ]);
+        let client =
+            ControllerClient::new(stub.port, secret.to_string()).expect("创建客户端失败");
+
+        client
+            .update_selector("测试 组/一", "节点 / 甲")
+            .await
+            .expect("204 应视为切换成功");
+
+        assert_eq!(
+            client.update_selector("PROXY", "不存在").await.unwrap_err(),
+            ControllerError::SwitchRejected
+        );
+        assert_eq!(
+            client.update_selector("AUTO", "节点").await.unwrap_err(),
+            ControllerError::SwitchRejected
+        );
+        assert_eq!(
+            client.update_selector("缺失组", "节点").await.unwrap_err(),
+            ControllerError::ProxyNotFound("缺失组".to_string())
+        );
+        assert_eq!(
+            client.update_selector("PROXY", "节点").await.unwrap_err(),
+            ControllerError::Unauthorized(401)
+        );
+
+        let captured = stub.handle.join().expect("桩服务线程异常");
+        let first = &captured[0];
+        let (head, body) = first.split_once("\r\n\r\n").expect("应捕获请求体");
+        assert!(
+            head.starts_with(
+                "PUT /proxies/%E6%B5%8B%E8%AF%95%20%E7%BB%84%2F%E4%B8%80 HTTP/1.1\r\n"
+            ),
+            "组名应按路径段编码：{head}"
+        );
+        let lower = head.to_ascii_lowercase();
+        assert!(lower.contains(&format!("authorization: bearer {secret}")));
+        assert!(lower.contains("content-type: application/json"));
+        let parsed: serde_json::Value = serde_json::from_str(body).expect("请求体应为 JSON");
+        assert_eq!(parsed, serde_json::json!({ "name": "节点 / 甲" }), "请求体：{body}");
     }
 }

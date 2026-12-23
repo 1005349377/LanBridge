@@ -5,19 +5,20 @@
 //! - 端口配置读取、端口冲突检查、运行配置准备（P1-002）；
 //! - Mihomo 进程启动、停止、状态查询（P1-003）；
 //! - Controller API 运行状态查询（P1-004）；
-//! - 核心日志查询（P1-005）。
+//! - 核心日志查询（P1-005）；
+//! - 代理组 / 节点查询、真实延迟测试与 Selector 切换（P2-003）。
 //!
-//! 所有返回值与错误信息均不包含 Controller Secret。
+//! 所有返回值与错误信息均不包含 Controller Secret、节点凭据字段或原始响应体。
 
 use tauri::Manager;
 
 use crate::core::error::{AppError, AppResult};
 use crate::mihomo::logs;
 use crate::mihomo::process::MihomoProcessManager;
-use crate::mihomo::{binary, config, ports, runtime};
+use crate::mihomo::{binary, config, ports, proxies, runtime};
 use crate::models::mihomo::{
-    MihomoConfigInfo, MihomoCoreInfo, MihomoLogsReport, MihomoPorts, MihomoRuntimeStatus,
-    MihomoStatus, PortCheckReport,
+    MihomoConfigInfo, MihomoCoreInfo, MihomoLogsReport, MihomoPorts, MihomoProxiesView,
+    MihomoRuntimeStatus, MihomoStatus, PortCheckReport, ProxyDelayBatchResult, ProxyDelayResult,
 };
 
 /// 返回 Mihomo Sidecar 二进制的真实信息：定位路径、SHA-256 校验、`-v` 版本探测。
@@ -127,4 +128,71 @@ pub fn get_mihomo_logs(
     manager: tauri::State<'_, MihomoProcessManager>,
 ) -> MihomoLogsReport {
     manager.logs(limit.unwrap_or(logs::DEFAULT_QUERY_LIMIT))
+}
+
+/// 查询运行中 Mihomo 的真实代理组与节点（Controller `/proxies` + 运行配置静态 `proxies` 补充 `server` / `port`）。
+///
+/// - 核心未运行 / 未就绪时不返回任何条目：`running` / `ready` 与 `message` 描述原因；
+/// - 返回值不含 Controller Secret、节点凭据字段或配置细节；
+/// - 内置 `GLOBAL` 与 `DIRECT` / `REJECT` 等伪节点不作为业务代理组 / 节点返回。
+#[tauri::command]
+pub async fn get_mihomo_proxies(app: tauri::AppHandle) -> MihomoProxiesView {
+    let manager = app.state::<MihomoProcessManager>();
+    match app.path().app_data_dir() {
+        Ok(data_dir) => {
+            proxies::query_proxies(&manager, &data_dir.join(config::WORKING_DIR_NAME)).await
+        }
+        Err(err) => {
+            proxies::unavailable_view(&manager, format!("无法解析应用数据目录：{err}"))
+        }
+    }
+}
+
+/// 对单个节点 / 代理组发起核心侧真实延迟测试。
+///
+/// 参数非法或核心未运行 / 未就绪时返回可读错误；
+/// 测速超时或失败时返回 `ok=false` 的结果对象（`delayMs=null` + 可读 `error`）。
+#[tauri::command]
+pub async fn test_proxy_delay(
+    app: tauri::AppHandle,
+    name: String,
+    url: Option<String>,
+    timeout_ms: Option<u32>,
+) -> AppResult<ProxyDelayResult> {
+    let manager = app.state::<MihomoProcessManager>();
+    proxies::test_delay(&manager, &name, url.as_deref(), timeout_ms).await
+}
+
+/// 批量延迟测试：Rust 侧并发受限（上限 4）、单次最多 200 个节点，单项失败不影响其余，结果顺序与输入一致。
+#[tauri::command]
+pub async fn test_proxies_delay(
+    app: tauri::AppHandle,
+    names: Vec<String>,
+    url: Option<String>,
+    timeout_ms: Option<u32>,
+) -> AppResult<ProxyDelayBatchResult> {
+    let manager = app.state::<MihomoProcessManager>();
+    proxies::test_batch_delays(&manager, &names, url.as_deref(), timeout_ms).await
+}
+
+/// 切换 `Selector` 组当前节点：校验组类型与目标成员后 `PUT /proxies/{group}`，
+/// 重新读取 `/proxies` 确认 `now` 已变化并返回最新代理视图。
+#[tauri::command]
+pub async fn select_proxy(
+    app: tauri::AppHandle,
+    group: String,
+    name: String,
+) -> AppResult<MihomoProxiesView> {
+    let manager = app.state::<MihomoProcessManager>();
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
+    proxies::select_proxy(
+        &manager,
+        &data_dir.join(config::WORKING_DIR_NAME),
+        &group,
+        &name,
+    )
+    .await
 }

@@ -4,6 +4,29 @@
 
 ---
 
+## P2-003 · 2026-12-23 · 代理组与节点运行时、真实延迟测试与切换（Proxies）
+
+- **任务卡**：`.agent/tasks/P2-003-proxies-delay-switch.md`
+- **实现前实测**：使用真实 Mihomo v1.19.35 探测 `/proxies` 字段、`/proxies/{name}/delay` 对节点 / Selector 组 / URLTest 组的行为（统一 `200 {"delay":N}`，组取最优）、超时 `504`、连接失败 `503`、未知节点 `404`、缺/非法 url `503`、非整数 timeout `400`、未授权 `401`；`PUT /proxies/{name}` 必须 `Content-Type: application/json` + UTF-8 body（中文目标否则 `400 proxy not exist`），成功 `204`，非 Selector `400 Must be a Selector`，非成员 `400 Selector update error: proxy not exist`，未知组 `404`；`store-selected: true` 时重启核心后选择保持（`cache.db`）。探测发现父进程 `HTTP_PROXY` 等环境变量会劫持核心测速请求（I-016）。
+- **范围**：
+  - `mihomo/controller.rs`：`ControllerClient` 可克隆；`get_proxies`（白名单字段反序列化，名称排序）、`get_delay`、`update_selector`；`proxy_url` 用 `reqwest::Url` path segment 自动 percent-encode；PUT 使用 UTF-8 JSON；delay 总超时 `timeoutMs + 3000ms`；`ControllerError` 新增 `ProxyNotFound` / `SwitchRejected` / `DelayTimeout` / `DelayFailed` / `DelayRejected`；非 2xx 不读取响应体。
+  - `mihomo/proxies.rs`（新）：`load_static_endpoints`（只解析 `mihomo/config.yaml` 静态 `proxies` 的 `name/server/port`）；`classify_entries`（排除 `GLOBAL` 与内置策略/类型；仅 `Selector` 可切换；`delayMs` 取 `history` 最后一项且 >0）；`query_proxies`（`tokio::join!` `/proxies` + `/configs`；未运行/未就绪返回空视图 + `message`）；`normalize_test_url` / `normalize_timeout_ms`；`test_delay`（单节点/组真实测速，失败 `ok=false` + 可读 error）；`test_batch_delays`（1–200 名称，`Semaphore(4)` + `JoinSet`，顺序落位、失败隔离）；`select_proxy`（校验组存在/Selector/成员 → PUT → 重读确认 `now` 并返回最新视图）。
+  - `models/mihomo.rs`：`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult`（camelCase）。
+  - `core/error.rs`：`AppError::Proxy`（「代理错误：…」）。
+  - `commands/mihomo.rs` + `lib.rs`：`get_mihomo_proxies`、`test_proxy_delay`、`test_proxies_delay`、`select_proxy` 注册；`mihomo/runtime.rs::parse_loopback_port` 改 `pub(crate)`。
+  - 前端：`types/proxy.ts`、`services/tauri.ts` 新增 4 个 IPC 函数、`hooks/use-proxies.ts`（视图 3s 轮询、单测/批测 mutation、切换 mutation 刷新视图与运行状态）、`features/proxies/ProxiesPage.tsx` 重写（未运行/未就绪/骨架/失败重试/空配置引导/正常；代理组卡片与 Selector 点击切换、非 Selector 只读；节点搜索、协议筛选、按延迟排序、单测/批量测速、延迟语义分档、未测试不显示 0 ms）、`nav-items.ts` 描述更新。
+- **关键行为**：
+  - 节点凭据与 Secret 不进入任何视图、IPC 或错误文本；节点端点仅来自静态 `proxies`，provider 节点为空。
+  - 批量测速并发上限 4、单次上限 200，单项超时/失败不影响其余且结果顺序与输入一致。
+  - Selector 切换持久化完全交给 Mihomo `profile.store-selected: true`，本应用不写 SQLite。
+- **验证**：
+  - `cargo check --lib` 0 warning；`cargo test --lib` **106 passed**（新增 10 项：controller 3 + proxies 7，含真实 Mihomo 端到端读取/测速/超时/失败/批量/切换/重启持久化/停止与最小配置空视图）。
+  - `pnpm typecheck`、`pnpm build` 通过。
+  - 桌面会话 + WebView2 CDP 端到端（真实应用 + 真实核心 + 本地代理/挂起桩 + 从配置页导入启用的测试配置）：**38 / 38 通过**，无控制台异常，截图 01–11；覆盖未运行状态、视图白名单与凭据扫描、搜索/筛选/排序、单测成功/失败/超时（5152 ms）、批量 2 成功 3 失败、非法参数拒绝、切换 `PROXY` 与含空格斜杠的 `测试 组/一`、停止与重启后选择保持、重启后真实测速可用。验证后已关闭应用与桩、清理测试数据目录、临时启动器与构建缓存。
+- **遗留 / 后续**：I-016（父进程环境代理变量影响核心测速）；自定义默认测速 URL / 并发数未做（P2 范围外）；下一步 P2-004（Windows 系统代理管理与恢复）。
+
+---
+
 ## P2-002 · 2026-12-23 · 订阅 / 本地配置导入、合并与备份（Profiles）
 
 - **任务卡**：`.agent/tasks/P2-002-profiles-import-merge.md`

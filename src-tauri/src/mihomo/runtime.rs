@@ -89,8 +89,8 @@ pub async fn query_runtime(manager: &MihomoProcessManager) -> MihomoRuntimeStatu
     snapshot
 }
 
-/// 仅接受 `127.0.0.1:<port>` 形式的监听地址（端口非 0）。
-fn parse_loopback_port(listen: &str) -> Option<u16> {
+/// 仅接受 `127.0.0.1:<port>` 形式的监听地址（端口非 0）。供运行状态与代理命令复用。
+pub(crate) fn parse_loopback_port(listen: &str) -> Option<u16> {
     let (host, port) = listen.rsplit_once(':')?;
     if host != "127.0.0.1" {
         return None;

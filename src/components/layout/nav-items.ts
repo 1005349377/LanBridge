@@ -40,7 +40,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         path: "/proxies",
         title: "代理",
-        description: "节点、代理组与延迟测试",
+        description: "代理组、节点真实延迟测试与 Selector 切换",
         icon: Waypoints,
         phase: "P2",
       },

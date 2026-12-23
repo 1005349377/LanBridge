@@ -4,10 +4,12 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P2 基础代理（P2-001 配置元数据与 SQLite 数据层、P2-002 配置导入 / 合并 / 备份与自动更新）。
+//! 当前阶段：P2 基础代理（P2-001 配置元数据与 SQLite 数据层、P2-002 配置导入 / 合并 / 备份与自动更新、
+//! P2-003 代理组与节点运行时 / 真实延迟测试 / 切换）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
-//! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘），以及配置元数据与订阅导入 / 启用 /
-//! 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、立即更新、备份列表与恢复）。
+//! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
+//! 以及配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
+//! 立即更新、备份列表与恢复）。
 
 use tauri::Manager;
 
@@ -61,6 +63,10 @@ pub fn run() {
             commands::mihomo::get_mihomo_status,
             commands::mihomo::get_mihomo_runtime_status,
             commands::mihomo::get_mihomo_logs,
+            commands::mihomo::get_mihomo_proxies,
+            commands::mihomo::test_proxy_delay,
+            commands::mihomo::test_proxies_delay,
+            commands::mihomo::select_proxy,
             commands::profiles::list_profiles,
             commands::profiles::rename_profile,
             commands::profiles::delete_profile,

@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P2-002 完成时的真实代码结构；后续任务随实现更新。
+> 当前文档描述 P2-003 完成时的真实代码结构；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -22,7 +22,7 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-## 2. 前端结构（P2-002 实际）
+## 2. 前端结构（P2-003 实际）
 
 | 路径 | 职责 |
 |---|---|
@@ -43,13 +43,13 @@
 | `src/features/dashboard/RecentLogsCard.tsx` | 最近 12 条真实核心日志、落盘错误提示、日志文件路径与大小、跳转日志页 |
 | `src/features/logs/LogsPage.tsx` | 核心日志页：最近 500 条、2s 自动刷新开关、关键词过滤、落盘路径/大小、加载/失败/空/无匹配状态 |
 | `src/features/profiles/ProfilesPage.tsx` | 配置页：本地 YAML / 远程订阅导入卡片（文件读取、5 MB 前端预检、自动更新档位）、配置列表（骨架/错误重试/空态；启用/停用/立即更新/重命名/删除二次确认；来源/启用/自动更新徽标、脱敏地址、缺凭据与 `lastError` 提示）、运行配置备份（时间/大小/恢复二次确认）、页面级 success/warning `notice`（`restartRequired` 提示重启核心）与 `ErrorBanner` |
-| 其余 `src/features/<模块>/` | 仅占位（proxies / rules / chains / connections / settings，声明计划阶段，无演示数据） |
-| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`） |
+| `src/features/proxies/ProxiesPage.tsx` | 代理页：真实代理组卡片（类型徽标、可手动切换 / 由核心自动选择、当前选择；Selector 成员点击切换与切换中状态；非 Selector 只读）、节点列表（搜索名称 / 服务器、协议筛选、按延迟排序、单测 / 批量测速、延迟语义分档与未测试状态、失败原因）、未运行 / 未就绪 / 骨架 / 失败重试 / 空配置引导状态与底部说明 |
+| 其余 `src/features/<模块>/` | 仅占位（rules / chains / connections / settings，声明计划阶段，无演示数据） |
+| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`）；`use-proxies`（`PROXIES_VIEW_KEY = ["proxies","view"]` 3s 轮询、单测 / 批测 mutation `onSettled` 刷新视图、切换 mutation `onSuccess` 写入最新视图并 `onSettled` 刷新视图与核心运行状态） |
 | `src/stores/app-store.ts` | Zustand + persist：`theme`、`sidebarCollapsed`（localStorage key `lanbridge-ui`） |
-| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()` |
-| `src/types/app.ts` / `mihomo.ts` / `profile.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult` 等，均 camelCase） |
-| `src/utils/cn.ts` / `error.ts` / `format.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/日期格式化（`formatDateTime` 用于配置与备份时间） |
-| `src/utils/cn.ts` / `error.ts` / `format.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化 |
+| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()`、`getMihomoProxies()`、`testProxyDelay()`、`testProxiesDelay()`、`selectProxy()` |
+| `src/types/app.ts` / `mihomo.ts` / `profile.ts` / `proxy.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult`、`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult` 等，均 camelCase） |
+| `src/utils/cn.ts` / `error.ts` / `format.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化（`formatTime` / `formatDateTime` 用于备份与视图更新时间） |
 | `src/index.css` | Tailwind v4 入口、shadcn 语义变量（neutral + 蓝色强调、明暗双主题、状态色） |
 
 ### 状态分工
@@ -57,14 +57,14 @@
 - **Zustand**：纯客户端 UI 偏好（主题、侧边栏折叠），持久化到 localStorage。
 - **TanStack Query**：所有来自 Rust 后端的异步数据，不做本地副本写回。
 - 业务数据后续统一由 Rust 为唯一事实来源；SQLite 只存业务元数据与设置。
-- **P2-002 现状**：配置页已接入真实 IPC；`ProfilesPage` 通过 `use-profiles` 轮询 `list_profiles`（5s）与 `list_config_backups`（15s），所有写操作 `onSettled` 同时刷新两类查询；`src/types/profile.ts` 与 Rust 模型对应；业务数据以后端 + SQLite 为唯一事实来源，前端不做本地副本写回。
+- **P2-003 现状**：配置页与代理页均接入真实 IPC；`ProxiesPage` 通过 `use-proxies` 轮询 `get_mihomo_proxies`（3s），测速与切换 mutation 刷新视图与核心运行状态；节点与延迟全部来自运行中 Mihomo，未测节点显示「未测试」而非 0 ms；切换后的选择由核心 `store-selected` 持久化。`src/types/proxy.ts` 与 Rust 模型对应；业务数据以后端 + SQLite / 核心为唯一事实来源，前端不做本地副本写回（测速结果仅作为会话内展示缓存，核心未就绪即清空）。
 
 ### 路由表
 
 | 路径 | 页面 | 计划阶段 |
 |---|---|---|
 | `/dashboard` | 仪表盘 | P1（真实后端信息、核心二进制检测、核心启停与运行状态、最近核心日志） |
-| `/proxies` | 代理 | P2 |
+| `/proxies` | 代理 | P2（代理组 / 节点真实读取、单测与批量延迟测试、Selector 切换已接入） |
 | `/profiles` | 配置 | P2（本地/远程导入、三层合并、真实校验、自动更新、备份恢复已接入） |
 | `/rules` | 规则 | P3 |
 | `/chains` | 链式代理 | P4 |
@@ -72,7 +72,7 @@
 | `/logs` | 日志 | P1（核心日志已接入；应用/操作日志后续接入） |
 | `/settings` | 设置 | P2 起逐步开放 |
 
-## 3. Rust 桌面服务层（P2-002 实际）
+## 3. Rust 桌面服务层（P2-003 实际）
 
 ```text
 src-tauri/
@@ -83,23 +83,24 @@ src-tauri/
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs
+│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs、get_mihomo_proxies、test_proxy_delay、test_proxies_delay、select_proxy（P2-003）
 │  └─ profiles.rs     list_profiles、rename_profile、delete_profile、import_local_profile、import_remote_profile、enable_profile、disable_profile、refresh_profile、list_config_backups、restore_config_backup（P2-002）
 ├─ core/
-│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）等变体
+│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）、Proxy（「代理错误：」）等变体
 │  └─ time.rs         统一 now_ms()（Unix 毫秒）
 ├─ models/
 │  ├─ app_info.rs     AppInfo、BackendHealth（camelCase 序列化）
-│  ├─ mihomo.rs       MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo、ControllerVersion、MihomoRuntimeConfig、MihomoRuntimeStatus、MihomoLogStream、MihomoLogEntry、MihomoLogsReport
+│  ├─ mihomo.rs       MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo、ControllerVersion、MihomoRuntimeConfig、MihomoRuntimeStatus、MihomoLogStream、MihomoLogEntry、MihomoLogsReport、MihomoProxiesView、ProxyGroupView、ProxyNodeView、ProxyDelayResult、ProxyDelayBatchResult
 │  └─ profile.rs      ProfileSourceType、ProfileRecord（内部）、ProfileSummary（IPC，不含 credential_ref）、DeletedProfile（含 restart_required）、ProfileMutationResult、ConfigBackupEntry、ConfigRestoreResult
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/config.rs   最小托管配置生成（复用 compose）、随机 Secret、`ensure_runtime_config` 复用已有合法配置、原子写入
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
 ├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取 → 脱敏 → LogStore、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`、`logs(limit)`
-├─ mihomo/controller.rs  ControllerClient：固定回环基址 + Bearer Secret，`/version`、`/configs`（白名单字段）；`ControllerError` 分类与脱敏
+├─ mihomo/controller.rs  ControllerClient（可克隆）：固定回环基址 + Bearer Secret，`/version`、`/configs`、`/proxies`（白名单字段）、`/proxies/{name}/delay`、`PUT /proxies/{name}`；URL path segment 编码；`ControllerError` 分类与脱敏（不读取非 2xx 响应体）
+├─ mihomo/proxies.rs  代理业务：load_static_endpoints（只读静态 server/port）、classify_entries（内置过滤 / Selector 判定 / 延迟取 history 末项 >0）、query_proxies（/proxies + /configs，未运行/未就绪返回空视图 + message）、normalize_test_url / normalize_timeout_ms、test_delay / test_batch_delays（Semaphore(4) + JoinSet，≤200，顺序落位与失败隔离）、select_proxy（校验组/Selector/成员 → PUT → 重读确认 now）
 ├─ mihomo/runtime.rs  query_runtime：进程状态 + Controller API → MihomoRuntimeStatus（就绪判定、失败复查）
 ├─ mihomo/logs.rs     LogStore：内存环形缓冲（500 条）+ 追加落盘 `logs/core.log` + 2 MiB 轮转（`core.log.1`）；落盘失败记 `fileError` 不阻断内存缓冲
-├─ mihomo/mod.rs      P1 模块入口
+├─ mihomo/mod.rs      P1~P2 模块入口（binary/config/ports/process/controller/runtime/logs/proxies）
 ├─ profiles/
 │  ├─ mod.rs          ProfilePaths（data_dir/mihomo/custom/profiles/<id>/source.yaml）、常量（5 MiB、自动更新间隔 60s–30 天、sub- 前缀）、安全 id 校验、原子写/读辅助
 │  ├─ compose.rs      ManagedRuntime、ComposeError、compose_runtime_config（托管键优先、剥离 tun/listeners、override 覆盖与 rules 前置、store-selected）、结构校验
@@ -126,7 +127,7 @@ src-tauri/
 3. `LogStore::record`：追加写入 `<data_dir>/mihomo/logs/core.log`（UTF-8 文本，超 2 MiB 轮转为 `core.log.1`），同时进入内存环形缓冲；写失败记录 `fileError` 并继续保留内存数据。
 4. 前端通过 `get_mihomo_logs(limit)` 读取内存缓冲快照（`MihomoLogsReport`，含 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`）；只读内存，不解析历史文件（I-011）。
 
-### IPC 契约（P2-002）
+### IPC 契约（P2-003）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -151,6 +152,10 @@ src-tauri/
 | `refresh_profile` | `id: string` | `ProfileMutationResult` | async；仅远程配置；单飞；DPAPI 解密 URL → 下载 → 结构校验 →（启用配置重新合成/校验/替换并回滚保护）→ 更新 `source.yaml`、`lastUpdatedAt`、清 `lastError`；失败保留旧源/旧配置并写脱敏 `lastError` |
 | `list_config_backups` | 无 | `ConfigBackupEntry[] { fileName, sizeBytes, createdAtMs }` | `mihomo/backups/config-<ms>.yaml`，最新在前，最多 5 份 |
 | `restore_config_backup` | `fileName: string` | `ConfigRestoreResult { restoredFrom, restartRequired }` | 校验文件名/存在性 + 真实 `mihomo -t`；先备份当前配置再原子替换；与当前内容相同则跳过替换 |
+| `get_mihomo_proxies` | 无（`AppHandle` 解析数据目录） | `MihomoProxiesView { running, ready, mode, groups: [{ name, type, now, all, selectable }], nodes: [{ name, type, server, port, delayMs, alive, udp }], updatedAtMs, message }` | 仅经 Rust 读取 `/proxies` 白名单字段并可选用静态 `proxies` 的 `server/port`；排除 `GLOBAL` 与内置策略；仅 `Selector` 组 `selectable=true`；未运行 / 未就绪时不发请求、返回空组与空节点 + 可读 `message`；不含 Secret 与节点凭据 |
+| `test_proxy_delay` | `name: string`, `url?: string`, `timeoutMs?: number`（1000–10000，默认 5000；url 默认 `http://www.gstatic.com/generate_204`） | `AppResult<ProxyDelayResult { name, ok, delayMs, error, testedAtMs, url }>` | 核心侧 `GET /proxies/{name}/delay` 真实测速（节点 / 组均可）；超时与失败以 `ok=false` + 分类后可读 `error` 返回；非法参数 / 未运行返回 `AppError::Proxy`；不伪造延迟 |
+| `test_proxies_delay` | `names: string[]`（1–200）, `url?: string`, `timeoutMs?: number` | `AppResult<ProxyDelayBatchResult { results: ProxyDelayResult[], url, timeoutMs, testedAtMs }>` | 并发上限 4（`Semaphore`），结果顺序与 `names` 一致，单项失败隔离；空列表 / 超 200 / 非法名称、URL、超时返回可读错误 |
+| `select_proxy` | `group: string`, `name: string` | `AppResult<MihomoProxiesView>` | 读取确认组存在且为 `Selector`、目标在 `all` 内 → 必要时 `PUT /proxies/{group}`（UTF-8 JSON，路径编码）→ 重读确认 `now == name` 并返回最新视图；非 Selector / 非成员 / 组不存在 / 核心拒绝均返回可读错误；持久化交核心 `store-selected` |
 
 ### 安全配置
 
@@ -187,11 +192,19 @@ src-tauri/
 6. 恢复 / 停用 / 删除：均走同一校验与备份替换流程；删除启用配置先回退最小托管配置，再清理记录、`profiles/<id>` 与 `secrets/<ref>.bin`。
 7. 错误统一经 `AppError` 输出可读中文（「配置错误：…」/「数据错误：…」），不包含完整 URL、凭据、Secret 配置原文或 SQL 参数；前端通过 `getErrorMessage` 展示。
 
+### 代理读取、延迟测试与切换数据流（P2-003 已接入）
+
+1. `ProxiesPage` 通过 `useMihomoProxies()` 每 3 s 调用 `get_mihomo_proxies` → Rust `mihomo::proxies::query_proxies`。
+2. Rust 先确认核心进程与内部凭据（`resolve_client`）；未运行时直接返回 `running=false, ready=false, message="Mihomo 核心未运行"`，不发起任何 HTTP 请求。运行中时并发读取 Controller `/proxies`（白名单字段）与 `/configs`（mode），读取 `mihomo/config.yaml` 静态 `proxies` 的 `name/server/port` 补充端点，过滤内置项后返回 `MihomoProxiesView`；任一步失败复查进程状态并返回空视图 + 脱敏原因。
+3. 单节点 / 批量测速：前端 `useTestProxyDelay` / `useTestProxiesDelay` → Rust 校验名称、URL、超时 → 批量时 `Semaphore(4)` 并发调用 Controller `/proxies/{name}/delay`（URL path segment 编码、查询参数编码）→ 返回逐项 `ProxyDelayResult`（毫秒或超时/失败原因）；前端仅在当前会话显示测速结果并在 `onSettled` 刷新视图，核心未就绪即清空。
+4. 切换：`useSelectProxy` → `select_proxy` 读取 `/proxies` 校验组与成员 → `PUT /proxies/{group}`（UTF-8 JSON）→ 重新读取完整视图确认 `now` 已变为目标 → 返回最新视图供前端直接写入缓存并刷新运行状态。
+5. 选择持久化由 Mihomo `profile.store-selected: true` 写 `<app_data_dir>/mihomo/cache.db` 完成；应用不写 SQLite、不保存选择副本。
+
 ## 5. 构建与打包
 
 - 开发：`pnpm tauri dev`（Vite 固定端口 1420，Rust debug 构建）。
 - 前端构建：`pnpm build` → `dist/`。
 - 打包配置：`bundle.active = true`，`targets = "all"`（P5 阶段细化 Windows 安装包配置）。
 - `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`：固定的 Mihomo v1.19.35 Sidecar（SHA-256 见 `mihomo/binary.rs`）；`bundle.externalBin = ["binaries/mihomo"]`；**不纳入 Git**（`.gitignore` 忽略 `*.exe`），克隆后用 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）按固定版本 + SHA-256 下载。
-- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3 提供编辑 UI）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）——均仅本机，不纳入 Git。
+- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3 提供编辑 UI）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
 - `src-tauri/migrations/0001_init.sql` 为当前初始 Schema，新迁移按版本递增新增文件并在 `database/migrations.rs` 的 `MIGRATIONS` 中登记。

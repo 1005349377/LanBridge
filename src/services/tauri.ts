@@ -13,6 +13,11 @@ import type {
   ProfileMutationResult,
   ProfileSummary,
 } from "@/types/profile";
+import type {
+  MihomoProxiesView,
+  ProxyDelayBatchResult,
+  ProxyDelayResult,
+} from "@/types/proxy";
 
 /**
  * 前端访问 Rust 后端的唯一入口。
@@ -127,4 +132,42 @@ export function listConfigBackups(): Promise<ConfigBackupEntry[]> {
 /** 恢复指定运行配置备份（先校验、再备份当前配置并替换） */
 export function restoreConfigBackup(fileName: string): Promise<ConfigRestoreResult> {
   return call<ConfigRestoreResult>("restore_config_backup", { fileName });
+}
+
+/* ------------------------------ 代理（proxies） ------------------------------ */
+
+/** 读取运行中核心的真实代理组与节点（核心未运行时 running=false 且不返回任何条目） */
+export function getMihomoProxies(): Promise<MihomoProxiesView> {
+  return call<MihomoProxiesView>("get_mihomo_proxies");
+}
+
+/** 单节点 / 代理组真实延迟测试；测速超时或失败时返回 ok=false 的结果对象 */
+export function testProxyDelay(
+  name: string,
+  url?: string,
+  timeoutMs?: number,
+): Promise<ProxyDelayResult> {
+  return call<ProxyDelayResult>("test_proxy_delay", {
+    name,
+    url: url ?? null,
+    timeoutMs: timeoutMs ?? null,
+  });
+}
+
+/** 批量真实延迟测试（Rust 侧并发受限，单次最多 200 个节点） */
+export function testProxiesDelay(
+  names: string[],
+  url?: string,
+  timeoutMs?: number,
+): Promise<ProxyDelayBatchResult> {
+  return call<ProxyDelayBatchResult>("test_proxies_delay", {
+    names,
+    url: url ?? null,
+    timeoutMs: timeoutMs ?? null,
+  });
+}
+
+/** 切换 Selector 组当前节点；返回重新读取后的最新代理视图 */
+export function selectProxy(group: string, name: string): Promise<MihomoProxiesView> {
+  return call<MihomoProxiesView>("select_proxy", { group, name });
 }

@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P2 基础代理进行中 —— P2-001 ✅、P2-002 ✅ 完成；下一步执行 P2-003
+## 状态：P2 基础代理进行中 —— P2-001 ✅、P2-002 ✅、P2-003 ✅ 完成；下一步 P2-004
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005）；P2 🔄 进行中（P2-001、P2-002 完成，P2-003 ~ P2-004 待开始）
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005）；P2 🔄 进行中（P2-001、P2-002、P2-003 完成，P2-004 待开始）
 - **更新日期**：2026-12-23
-- **版本管理**：P2-002 代码与文档将提交并推送至 `origin/main`（提交哈希见 `git log`）；工作区保持干净。
+- **版本管理**：P2-003 代码与文档将提交并推送至 `origin/main`（提交哈希见 `git log`）；工作区保持干净。
 
 ## 已完成阶段
 
@@ -19,14 +19,14 @@
 |---|---|---|---|---|
 | P2-001 | 配置元数据与 SQLite 数据层 | P1-005 | 迁移执行器、`profiles`/`app_settings`、配置仓储与最小命令、`ProfileSummary`、清理 `cn` 依赖 | ✅ 完成（2026-12-23） |
 | P2-002 | 订阅 / 本地配置导入、合并与备份（Profiles） | P2-001 | DPAPI URL 凭据、`source.yaml`/`override.yaml`/`config.yaml` 三层合并、`mihomo -t` 校验与备份恢复、自动更新、配置页 | ✅ 完成（2026-12-23） |
-| P2-003 | 代理组与节点运行时、真实延迟测试与切换（Proxies） | P2-002、P1-004 | `/proxies` 白名单读取、节点 server/port 补充、真实延迟测试（单 / 批量）、Selector 切换、代理页 | ⬜ 待开始（下一步） |
+| P2-003 | 代理组与节点运行时、真实延迟测试与切换（Proxies） | P2-002、P1-004 | `/proxies` 白名单读取、节点 server/port 补充、真实延迟测试（单 / 批量）、Selector 切换、代理页 | ✅ 完成（2026-12-23） |
 | P2-004 | Windows 系统代理管理与恢复 | P2-003、P1-003 | 注册表快照 / 恢复 / 外部修改冲突、PAC 处理、停核心与退出 / 崩溃恢复、设置页与仪表盘状态 | ⬜ 待开始 |
 
 任务卡：
 
 - `.agent/tasks/P2-001-config-database.md`（✅ 实际结果已记录）
 - `.agent/tasks/P2-002-profiles-import-merge.md`（✅ 实际结果已记录）
-- `.agent/tasks/P2-003-proxies-delay-switch.md`
+- `.agent/tasks/P2-003-proxies-delay-switch.md`（✅ 实际结果与实测结论已记录）
 - `.agent/tasks/P2-004-system-proxy.md`
 
 ## P2-002 实际结果（2026-12-23）
@@ -46,6 +46,13 @@
 - **前端**：`types/profile.ts`、`services/tauri.ts`、`hooks/use-profiles.ts`（列表 5s / 备份 15s、mutation `onSettled` 刷新两类查询）、`features/profiles/ProfilesPage.tsx` 重写（导入本地/远程、列表与行操作、重命名、删除/恢复二次确认、备份区块、success/warning 提示横幅、`restartRequired` 提示重启核心）；`Sidebar` 阶段标签 `P2`；`nav-items.ts` 配置页描述更新。
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **96 passed**（本轮新增 43 项）；`pnpm typecheck` / `pnpm build` 通过；桌面会话 + CDP 端到端 43 项 42 通过（唯一未计数项为脚本对错误文案断言过严）；补充验收 11/11（override 合并 + 全数据目录无明文 token 扫描）；自动更新真实循环实测通过（启用后约 92s 自动刷新 1 次，前 8s 未立即触发）。详见任务卡与 D-024。
 
+## P2-003 实际结果（2026-12-23）
+
+- **实测依据**：先用真实 Mihomo v1.19.35 验证 `/proxies`、`/proxies/{name}/delay`（节点与 Selector / URLTest 组均 `200 {"delay":N}`，超时 `504`、不可达 `503`、未知 `404`、非法 url `503`、非法 timeout `400`、未授权 `401`）与 `PUT /proxies/{name}`（UTF-8 JSON + Content-Type，成功 `204`，非 Selector / 非成员 `400`，未知组 `404`）；`store-selected: true` 重启后选择保持。详见 D-025 与任务卡。
+- **Rust**：`mihomo/controller.rs` 扩展（`get_proxies` 白名单、`get_delay`、`update_selector`、`proxy_url` 路径 segment 编码、错误分类且不读非 2xx 响应体）；`mihomo/proxies.rs`（静态端点只读 `name/server/port`、内置项过滤、仅 Selector 可切换、未运行/未就绪空视图、URL/超时校验、单测与批量 Semaphore(4) 顺序落位、`select_proxy` 重读确认 `now`）；`models/mihomo.rs` 新增 5 个视图/结果模型；`AppError::Proxy`；`commands/mihomo.rs` + `lib.rs` 注册 `get_mihomo_proxies`、`test_proxy_delay`、`test_proxies_delay`、`select_proxy`。
+- **前端**：`types/proxy.ts`、`services/tauri.ts` 4 个函数、`hooks/use-proxies.ts`（3s 轮询与测速/切换 mutation）、`features/proxies/ProxiesPage.tsx` 重写（代理组卡片与 Selector 切换、非选择组只读；节点搜索/协议筛选/按延迟排序/单测与批量测速/延迟分档/未测试不显示 0 ms；未运行/未就绪/骨架/失败/空配置状态）、`nav-items.ts` 描述更新。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **106 passed**（新增 10 项）；`pnpm typecheck` / `pnpm build` 通过；桌面会话 + CDP 端到端 **38 / 38 通过**（未运行/启动就绪/白名单与凭据扫描/搜索筛选排序/真实毫秒与 5152 ms 超时/批量 2 成功 3 失败/参数校验/切换 `PROXY` 与含空格斜杠组名/停止与重启持久化/重启后真实测速）；验证后已关闭应用与桩、清理测试数据、临时启动器与构建缓存。详见任务卡与 D-025。
+
 ## 当前未解决问题（详见 `.agent/issues.md`）
 
 - I-002：crates.io 直连超时，依赖用户级 rsproxy 镜像。
@@ -58,6 +65,7 @@
 - I-013：✅ 已关闭（P2-002 落地 DPAPI 与 URL 脱敏，端到端全文件扫描确认无明文 token）。
 - I-014：系统代理真实写操作影响当前用户环境（P2-004 需隔离测试 + 知情 + 恢复原值）。
 - I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置。
+- I-016：父进程环境中的 `HTTP_PROXY` 等代理变量会影响核心测速请求（Agent 探测/脚本启动核心前需清除）；从桌面正常启动应用不受影响。
 
 ## 清理约定
 
@@ -65,4 +73,4 @@
 
 ## 下一步
 
-从 **P2-003** 开始：先读 `AGENTS.md`、`.agent/project.md`、本文件与 `.agent/tasks/P2-003-proxies-delay-switch.md`，按卡内顺序实现 Controller `/proxies` 白名单读取（含 server/port 补充）、真实延迟测试（单 / 批量并发上限）、Selector 切换、Proxies 页与 hooks；依赖 P2-002 的启用配置与 `store-selected: true` 运行配置。测试命令：`cargo check`、`cargo test --lib`、`pnpm typecheck`、`pnpm build`，并用桌面会话 + CDP 做真实核心端到端验证。
+从 **P2-004** 开始：先读 `AGENTS.md`、`.agent/project.md`、本文件与 `.agent/tasks/P2-004-system-proxy.md`（Windows 系统代理管理：HKCU Internet Settings 快照 / 恢复 / 外部修改冲突、PAC 处理、停核心与退出 / 崩溃恢复、设置页与仪表盘状态）。注意 I-014：真实注册表写操作须先记录原值、告知风险并在验证后恢复；自动测试使用内存后端与临时测试键，不修改真实 `Internet Settings`。测试命令：`cargo check`、`cargo test --lib`、`pnpm typecheck`、`pnpm build`，并用桌面会话 + CDP 做验证。

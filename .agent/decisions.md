@@ -247,3 +247,31 @@
 - **启动对账**：`lib.rs` 打开数据库后调用 `reconcile_startup_config`，存在启用配置时尽力重新合成 `config.yaml`（失败不阻断启动，沿用旧文件）。
 - **前端**：TanStack Query 键 `["profiles","list"]`（5 s，感知后台自动更新与 `lastError`）与 `["profiles","backups"]`（15 s）；所有写操作 `onSettled` 同时刷新两类查询（含失败：可能已部分生效）；`useProfileMutation` 错误类型定为 `Error` 以便 JSX 渲染。`restartRequired` 仅在页面顶部 warning 横幅提示到仪表盘停止并重启核心，不自动重启；备份恢复与删除均需二次确认；`ErrorBanner` 使用 `role="alert"`。
 - **未做**：`override.yaml` 编辑 UI 属 P3；配置 diff、多配置并行、剪贴板导入暂不做。
+
+## D-025 · 2026-12-23 · P2-003 代理运行时：真实 Mihomo 行为实测、白名单读取、延迟测试与 Selector 切换
+
+- **真实 Mihomo v1.19.35 实测结论（以真实核心为准，不按记忆硬编码）**：
+  - `GET /proxies`：`{ proxies: { <name>: { name, type, now?, all?, history?: [{ time, delay }], alive?, udp? } } }`；组类型 `Selector` / `URLTest` / `Fallback` / `LoadBalance` / `Relay`，节点类型 `Http` / `Socks5` / `Direct` / `Reject` 等；内置项 `GLOBAL`（Selector）、`COMPATIBLE`、`DIRECT`、`REJECT`、`REJECT-DROP`、`PASS`、`PASS-RULE`；节点历史 `delay: 0` 表示失败。
+  - `GET /proxies/{name}/delay?timeout=<ms>&url=<encoded>`：成功 `200 {"delay": N}`（整数毫秒）；**普通节点、Selector 组、URLTest 组均返回同一结构**（组内测速取最优）；超时 `504 {"message":"Timeout"}`（约 `timeout + 150 ms` 后返回）；节点连接被拒绝 / 不可达 `503 {"message":"An error occurred in the delay test"}`；未知节点 `404 {"message":"Resource not found"}`；缺失 / 非法 url `503`；非整数或缺失 timeout `400 {"message":"Body invalid"}`；无 / 错 Authorization `401`；目标返回 200 而非 204 仍成功；允许 `127.0.0.1` 等回环 URL。未使用 `/group/{name}/delay`（返回成员→毫秒映射，界面需求不需要）。
+  - `PUT /proxies/{name}`：请求体 `{"name":"<target>"}`，**必须带 `Content-Type: application/json` 且 UTF-8 编码**（curl 默认无头 / Latin-1 编码中文时返回 `400 proxy not exist`）；成功 `204` 空体；目标不可选 / 非 Selector 组 `400 {"message":"Selector update error: proxy not exist"}`；对节点 PUT `400 {"message":"Must be a Selector"}`；未知组 `404`；非 JSON `400`；无 / 错鉴权 `401`。`reqwest` 的 `.json()` 满足该要求。
+  - 持久化：`profile.store-selected: true` 时核心在工作目录写入 `cache.db`，重启核心后 `now` 保持。应用不写 SQLite 保存选择。
+- **探测注意点（I-016）**：若启动核心的父进程环境带有 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 等代理变量，Mihomo 延迟测试请求会被环境代理劫持导致全部 `503`；清除变量后正常。正常从桌面启动应用不带这些变量；Agent 探测 / 端到端脚本应清除代理环境后再启动核心。
+- **Controller 扩展（`mihomo/controller.rs`）**：
+  - `ControllerClient` 增加 `#[derive(Clone)]` 以支持批量并发任务。
+  - `proxy_url(&[segments])` 通过 `reqwest::Url::parse(base)` + `path_segments_mut().pop_if_empty().push(segment)` 生成路径，自动 percent-encode 中文 / 空格 / `/`，禁止字符串拼接。
+  - `get_proxies` 只反序列化白名单字段（`name/type/now/all/history/alive/udp`），映射为 `ProxyEntry` 并按名称 `BTreeMap` 排序；`history` 只取最后一项 `delay`。
+  - `get_delay`：GET `/proxies/{name}/delay?timeout=&url=`，`query_pairs_mut().append_pair` 编码；`reqwest` 总超时 `timeoutMs + 3000 ms`；2xx 要求 `delay > 0` 否则 `InvalidResponse`；非 2xx 按状态码映射 `400 DelayRejected` / `401|403 Unauthorized` / `404 ProxyNotFound` / `503 DelayFailed` / `504 DelayTimeout`，其余 `HttpStatus`；**不读取非 2xx 响应体**，避免原始响应泄露。
+  - `update_selector`：PUT `/proxies/{group}` + `.json({"name": target})`；2xx 成功；400 `SwitchRejected`、401|403 `Unauthorized`、404 `ProxyNotFound(group)`、其余 `HttpStatus`。
+- **视图与白名单（`mihomo/proxies.rs`）**：
+  - 静态端点仅用 `serde_yaml_ng` 读取运行配置 `proxies` 的 `name/server/port`（`#[serde(default)]` 容忍缺失），其它键（password / uuid / sni / ws-opts 等）一律不声明、不解析；`proxy-providers` 节点无静态端点 → `server/port = null`，界面标注来源限制而不伪造。
+  - 过滤内置项：组排除 `GLOBAL`；节点排除内置名（`DIRECT`/`REJECT`/`REJECT-DROP`/`PASS`/`PASS-RULE`/`COMPATIBLE`）与内置类型（Direct/Reject/RejectDrop/Pass/PassRule/Compatible）；组判定 `is_group_type(kind) || !all.is_empty()`；`selectable` 仅 `Selector`（大小写不敏感）。
+  - `delayMs` 仅取 `history` 最后一项且 `> 0`；否则 `null`（界面显示「未测试」或不可用，不显示 0 ms）。
+  - `query_proxies` 同时读取 `/proxies` 与 `/configs` 获取 `mode`；进程未运行 → 不发任何请求，直接 `unavailable_view`；运行中但无 Secret / 端口非回环 / Controller 请求失败 → 复查进程状态后返回 `running` + `ready=false` + 脱敏 `message`，组与节点均为空。
+  - `resolve_client` 复用 `parse_loopback_port`（改 `pub(crate)`），保证基址固定回环、仅 Rust 内部持有 Secret。
+  - 测速参数：`url` 仅 http/https、≤2048 字符、无空白/控制字符、主机非空、禁止内嵌 userinfo，默认 `http://www.gstatic.com/generate_204`；`timeoutMs` 1000–10000 默认 5000。非法参数在 Rust 侧返回 `AppError::Proxy`，前端 `getErrorMessage` 展示。
+  - 批量测速：`BATCH_CONCURRENCY = 4`（`tokio::sync::Semaphore`）+ `JoinSet`，结果按输入索引落位；`MAX_BATCH_TEST_NAMES = 200`；单项测速失败只体现在该项 `ok=false/error`，任务异常兜底为可读错误。
+  - `select_proxy`：校验组存在 → 必须 Selector（否则「不支持手动切换」）→ 目标必须在 `all` 中（否则「不在…可选列表中」）→ 若 `now` 已等于目标则跳过 PUT → 重新 `query_proxies` 并确认 `now == target` 后返回最新视图；核心拒绝 / 确认不一致返回可读错误。
+- **错误模型**：`AppError::Proxy(String)` 统一前缀「代理错误：」；`ControllerError` 文案不含 Secret、节点凭据或原始响应体；`ProxyDelayResult.error` 来自已分类的 `ControllerError` 文本。
+- **前端**：`PROXIES_VIEW_KEY = ["proxies","view"]`，`useMihomoProxies` 3 s 轮询、`staleTime: 0`、`retry: false`；测速 mutation `onSettled` 刷新视图；切换 mutation `onSuccess` 直接写入返回视图、`onSettled` 刷新视图 + 运行状态；页面本地 `testResults` / `testingNames` 仅在 `ready` 时有效，未就绪清空；延迟显示优先级：测速中 > 当前会话测速结果 > 核心视图延迟 / 不可用 > 未测试；语义分档 `<200 success` / `<500 warning` / 其余 `danger`；按延迟排序把未测 / 失败排后（中文名称次序兜底）。
+- **验证**：见任务卡与 `completed.md` P2-003；`cargo test --lib` 106 passed，桌面端到端 38/38。
+- **未做**：自定义默认测速 URL / 并发数设置项（后续阶段）；延迟历史曲线；节点自定义排序。

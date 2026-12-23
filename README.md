@@ -6,9 +6,9 @@ Windows 10/11 x64 专业级网络代理客户端，基于 Tauri 2 + React 19 + R
 
 ## 当前状态
 
-- **阶段**：P0、P1 完成并验收；P2（基础代理）进行中：P2-001 配置元数据与 SQLite 数据层、P2-002 订阅/本地配置导入、三层合并、真实 `mihomo -t` 校验与备份恢复、自动更新及配置页已完成，下一步 P2-003 代理运行时与延迟测试、P2-004 系统代理
-- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`、`list_profiles`、`rename_profile`、`delete_profile`、`import_local_profile`、`import_remote_profile`、`enable_profile`、`disable_profile`、`refresh_profile`、`list_config_backups`、`restore_config_backup`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页；SQLite 数据层（`<app_data_dir>/lanbridge.db`）；配置页（本地 YAML / 远程订阅导入、DPAPI 保护订阅 URL、`source.yaml` / `custom/override.yaml` / `config.yaml` 三层合并、真实 `mihomo -t` 校验与失败保留旧配置、运行配置备份与恢复、后台自动更新）
-- **尚未实现**：节点与延迟测试、代理组切换与代理页（P2-003）；系统代理管理（P2-004）；规则/链式代理/连接等后续阶段功能；应用与操作日志、日志级别筛选/清空导出（后续任务，见 `.agent/issues.md` I-011）
+- **阶段**：P0、P1 完成并验收；P2（基础代理）进行中：P2-001 配置元数据与 SQLite 数据层、P2-002 订阅/本地配置导入、三层合并、真实 `mihomo -t` 校验与备份恢复、自动更新及配置页、P2-003 代理组与节点真实读取、真实延迟测试（单 / 批量）、Selector 切换与代理页已完成，下一步 P2-004 系统代理管理
+- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`、`list_profiles`、`rename_profile`、`delete_profile`、`import_local_profile`、`import_remote_profile`、`enable_profile`、`disable_profile`、`refresh_profile`、`list_config_backups`、`restore_config_backup`、`get_mihomo_proxies`、`test_proxy_delay`、`test_proxies_delay`、`select_proxy`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页；SQLite 数据层（`<app_data_dir>/lanbridge.db`）；配置页（本地 YAML / 远程订阅导入、DPAPI 保护订阅 URL、`source.yaml` / `custom/override.yaml` / `config.yaml` 三层合并、真实 `mihomo -t` 校验与失败保留旧配置、运行配置备份与恢复、后台自动更新）；代理页（真实代理组与节点白名单读取、静态端点补充、单节点 / 批量真实延迟测试、Selector 切换与重启持久化、搜索 / 协议筛选 / 延迟排序、未运行与失败状态）
+- **尚未实现**：系统代理管理（P2-004）；规则/链式代理/连接等后续阶段功能；应用与操作日志、日志级别筛选/清空导出（后续任务，见 `.agent/issues.md` I-011）
 
 ## 环境要求（Windows）
 
@@ -52,7 +52,7 @@ cd src-tauri && cargo check   # Rust 编译检查
 │     ├─ commands/          Tauri 命令白名单
 │     ├─ core/              核心基础设施（错误类型等）
 │     ├─ models/            跨层数据模型
-│     ├─ mihomo/            核心集成（P1）
+│     ├─ mihomo/            核心集成（P1：启停 / Controller / 日志；P2-003：代理读取 / 延迟测试 / 切换）
 │     ├─ profiles/          配置导入、三层合并、真实校验、备份与自动更新（P2-002）
 │     ├─ system/            系统集成（P2/P4）
 │     ├─ chain/             链式代理（P4）

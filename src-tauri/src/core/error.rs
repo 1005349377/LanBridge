@@ -32,6 +32,10 @@ pub enum AppError {
     #[error("配置错误：{0}")]
     Profile(String),
 
+    /// 代理组 / 节点查询、延迟测试与切换失败（消息已脱敏，不含 Secret 或节点凭据）
+    #[error("代理错误：{0}")]
+    Proxy(String),
+
     /// 本地数据层错误（消息由数据层生成，不包含 SQL 参数值或凭据）
     #[error("数据错误：{0}")]
     Database(String),

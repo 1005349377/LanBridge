@@ -7,7 +7,8 @@
 //! - `process`：进程生命周期、输出采集、异常退出记录（P1-003 已完成）；
 //! - `controller`：Controller API 客户端（回环 + Bearer Secret，P1-004 已完成）；
 //! - `runtime`：进程状态 + Controller API 的运行就绪状态编排（P1-004 已完成）；
-//! - `logs`：核心日志内存缓冲、落盘与轮转（P1-005 已完成，脱敏由 `security::redact` 完成）。
+//! - `logs`：核心日志内存缓冲、落盘与轮转（P1-005 已完成，脱敏由 `security::redact` 完成）；
+//! - `proxies`：代理组 / 节点查询、真实延迟测试与 Selector 切换（P2-003 已完成）。
 //!
 //! 约束：前端不得绕过 Rust 直接访问 Controller；Controller 只监听 `127.0.0.1` 并使用随机 Secret。
 
@@ -17,4 +18,5 @@ pub mod controller;
 pub mod logs;
 pub mod ports;
 pub mod process;
+pub mod proxies;
 pub mod runtime;
