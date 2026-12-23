@@ -252,11 +252,38 @@ fn read_snapshot(backend: &dyn ProxySettingsBackend) -> Result<CurrentSnapshot, 
     })
 }
 
+/// 绕过列表条目按 `;` 拆分并忽略空项 / 首尾空白后做不区分大小写比较。
+///
+/// 部分安全控件或系统工具在 WinINet 设置变更后会向 `ProxyOverride` 追加自己的域名
+/// （例如 `windows10.microdone.cn`）。只要本应用写入的绕过项仍全部存在，就视为仍处于
+/// 本应用接管状态（额外追加的绕过项不影响系统代理指向本应用端口，关闭时仍按原始快照精确恢复）。
+fn override_covers_applied(current: &str, applied: &str) -> bool {
+    let current_entries: Vec<&str> = current
+        .split(';')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    let applied_entries: Vec<&str> = applied
+        .split(';')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    !applied_entries.is_empty()
+        && applied_entries.iter().all(|needle| {
+            current_entries
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(needle))
+        })
+}
+
 /// 当前注册表是否仍等于本应用上次写入的状态。
 fn matches_applied(current: &CurrentSnapshot, applied: &AppliedSettings) -> bool {
     current.proxy_enable == Some(applied.proxy_enable)
         && current.proxy_server.as_deref() == Some(applied.proxy_server.as_str())
-        && current.proxy_override.as_deref() == Some(applied.proxy_override.as_str())
+        && current
+            .proxy_override
+            .as_deref()
+            .is_some_and(|value| override_covers_applied(value, &applied.proxy_override))
         && current.auto_config_url.is_none()
 }
 
@@ -2112,5 +2139,93 @@ mod tests {
             // SAFETY: 防御性关闭（不应进入）。
             unsafe { RegCloseKey(gone) };
         }
+    }
+
+    #[test]
+    fn applied_override_tolerates_extra_bypass_entries_from_other_software() {
+        let dir = temp_dir("override-extra");
+        let original_override = "localhost;127.*;<local>;windows10.microdone.cn";
+        let (backend, handle) = FakeBackend::seeded(&[
+            (ProxySettingKey::ProxyEnable, dw(1)),
+            (ProxySettingKey::ProxyServer, sz("127.0.0.1:7897")),
+            (ProxySettingKey::ProxyOverride, sz(original_override)),
+        ]);
+        let mgr = manager(&dir, backend);
+
+        let enabled = mgr.enable("127.0.0.1:7893", ready()).expect("启用");
+        assert!(enabled.applied_active);
+        assert_eq!(
+            handle.get(ProxySettingKey::ProxyOverride),
+            Some(sz(PROXY_OVERRIDE_VALUE))
+        );
+
+        // 模拟安全控件在设置刷新后向 ProxyOverride 追加自己的域名
+        handle.set(
+            ProxySettingKey::ProxyOverride,
+            sz("localhost;127.*;<local>;windows10.microdone.cn"),
+        );
+        let patched = mgr.status(ready());
+        assert!(patched.managed_by_app);
+        assert!(patched.applied_active, "追加绕过项不应丢失接管状态");
+        assert!(!patched.conflict);
+        assert!(patched.can_disable);
+        assert!(!patched.can_enable);
+
+        // 重复启用在追加绕过项后仍应幂等（不重写注册表、不改时间戳）
+        let writes_before = handle.writes().len();
+        let again = mgr.enable("127.0.0.1:7893", ready()).expect("重复启用");
+        assert_eq!(again.applied_at_ms, enabled.applied_at_ms);
+        assert_eq!(handle.writes().len(), writes_before);
+
+        // 关闭时仍按原始快照精确恢复（原始值包含安全控件的绕过项）
+        let disabled = mgr.disable(ready()).expect("关闭");
+        assert!(!disabled.managed_by_app);
+        assert!(!disabled.applied_active);
+        assert_eq!(
+            handle.get(ProxySettingKey::ProxyOverride),
+            Some(sz(original_override))
+        );
+        assert_eq!(
+            handle.get(ProxySettingKey::ProxyServer),
+            Some(sz("127.0.0.1:7897"))
+        );
+        assert!(!dir.join(STATE_FILE_NAME).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn override_missing_applied_entries_is_still_a_conflict() {
+        let dir = temp_dir("override-conflict");
+        let (backend, handle) = FakeBackend::seeded(&[
+            (ProxySettingKey::ProxyEnable, dw(1)),
+            (ProxySettingKey::ProxyServer, sz("127.0.0.1:7897")),
+            (ProxySettingKey::ProxyOverride, sz("localhost;127.*;<local>")),
+        ]);
+        let mgr = manager(&dir, backend);
+        mgr.enable("127.0.0.1:7893", ready()).expect("启用");
+
+        // 外部删掉了本应用写入的 `127.*` 绕过项：不再是本应用生效状态
+        handle.set(ProxySettingKey::ProxyOverride, sz("localhost;<local>"));
+        let conflicted = mgr.status(ready());
+        assert!(!conflicted.applied_active);
+        assert!(conflicted.conflict);
+        assert!(!conflicted.can_disable);
+        assert!(!conflicted.can_enable);
+
+        // 关闭不覆盖外部修改，状态文件保留
+        let after_disable = mgr.disable(ready()).expect("关闭不报错但返回冲突");
+        assert!(after_disable.conflict);
+        assert_eq!(
+            handle.get(ProxySettingKey::ProxyOverride),
+            Some(sz("localhost;<local>"))
+        );
+        assert!(dir.join(STATE_FILE_NAME).exists());
+
+        // 启用同样拒绝覆盖
+        let err = mgr
+            .enable("127.0.0.1:7893", ready())
+            .expect_err("冲突时不应覆盖");
+        assert!(err.to_string().contains("其他程序"), "err: {err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

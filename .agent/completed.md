@@ -4,6 +4,22 @@
 
 ---
 
+## P1-006 · 2026-12-24 · 强制结束应用时防止 Sidecar 孤儿进程（Windows Job Object，修复 I-017）
+
+- **任务卡**：`.agent/tasks/P1-006-sidecar-orphan-job-object.md`
+- **范围**：新增 `src-tauri/src/mihomo/job.rs`（`CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `AssignProcessToJobObject`，RAII 关闭句柄，非 Windows 空操作）；`Cargo.toml` `windows-sys` 增加 `Win32_System_JobObjects` / `Win32_System_Threading`；`mihomo/process.rs` 首次启动创建 Job、每次 `spawn()` 后立即把子进程 PID 加入 Job（失败仅记录不阻断启动）；`mihomo/mod.rs` 注册 `job`。
+- **行为**：应用被强杀 / 崩溃时内核随最后一个 Job 句柄关闭终止 Job 内全部进程（核心），不再遗留占用 `7890 / 7891 / 7893 / 9090` 的孤儿进程；正常 `stop()` / `shutdown()` 仍显式 `kill + wait`；系统代理崩遗恢复仍由下次 `setup.startup_recovery()` 完成。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **122 passed / 0 failed**（新增 2 项 `mihomo::job` 测试，`mihomo::process` 5 项无回归）；桌面会话 + CDP 真实核心端到端 **14 / 14 通过**（`E:/WorkBuddy/2026-12-22-16-51-19/p1-006-e2e/`）：启动核心 → 启用系统代理 → `Stop-Process -Force` 结束应用 → 核心进程自动退出、端口全部释放 → 重启应用崩溃恢复系统代理并可直接再次启动核心 → 停止核心 / 正常退出恢复原值不回归；测试后本机系统代理为原始快照 `127.0.0.1:7897`。详见任务卡与 D-029。
+
+## P2 验收 · 2026-12-24 · P2 基础代理整体验收（含 ProxyOverride 兼容修复）
+
+- **任务卡**：`.agent/tasks/P2-acceptance.md`
+- **对账**：P2-001 ~ P2-004 任务卡验收项全部完成；工作区在新路径 `E:\project\loom_pc` 使用 E 盘默认 target 复核。
+- **自动化检查**：`pnpm typecheck`、`pnpm build` 通过；`cargo check --lib` 0 warning；`cargo test --lib` 最终 **122 passed / 0 failed**（验收期间再次出现 I-019 既有回环桩测试偶发 `error sending request`，单独运行通过）。
+- **桌面首轮发现并修复**：本机安全控件在 WinINet 刷新后向 `ProxyOverride` 追加 `windows10.microdone.cn`，原严格相等判定导致误报冲突；`system/proxy.rs` 的 `matches_applied` 改为绕过项集合包含判定（额外追加不影响接管、移除 / 替换仍判冲突），新增 2 项单测（见 D-028 / I-020）。
+- **桌面端整体验收**（真实核心 + 真实系统代理，桌面会话 + CDP，`E:/WorkBuddy/2026-12-22-16-51-19/p2-accept-e2e/`）：**37 / 37 通过**、0 控制台错误、截图 `01-profiles` ~ `08-dashboard-stopped`：初始空数据 → 非法 YAML 拒绝 → 远程订阅导入（DPAPI 密文、`sourceUrl` 脱敏、全目录无明文 token）→ 本地导入 → 启用（真实 `mihomo -t`、运行配置 7893 + 随机 Secret）→ 更新 / 备份列表 → 启动核心就绪 → 单点真实延迟 / 超时 / 批量 / Selector 切换与 UI 测速 → 系统代理启用（注册表 7893 + 状态文件）→ `.NET` 识别 + 真实 HTTP 经核心 CONNECT 转发返回 204 → 仪表盘 / 设置页状态 → 关闭恢复原始快照 → 停止核心 → 正常关闭应用退出；测试后系统代理原值恢复（`127.0.0.1:7897`，Clash Verge 正常）、无残留进程与测试数据。
+- **结论**：P2 基础代理通过验收。
+
 ## P2-004 · 2026-12-23 · Windows 系统代理管理与恢复
 
 - **任务卡**：`.agent/tasks/P2-004-system-proxy.md`

@@ -107,26 +107,35 @@
   - 桌面会话真实端到端（需用户知情）前用只读脚本采集 `original-proxy.json`（本机原值：`ProxyEnable=1`、`ProxyServer=127.0.0.1:7897`、完整 `ProxyOverride`、`AutoConfigURL` / `AutoDetect` 不存在，常驻 Clash Verge 使用 7897）；测试中注入外部修改 / PAC / 带凭据地址后逐项恢复，测试结束核对该快照完全一致，Clash Verge 与 7897 监听正常，无残留 `lanbridge.exe` / `mihomo*.exe` 与测试数据。
   - 端到端 **51 / 51 通过**：设置页启用写入 `127.0.0.1:7893`（实际 mixedPort）、`.NET GetSystemWebProxy()` 识别并真实 HTTP 经核心转发至本地桩返回 204；冲突不覆盖、`forget` 仅清状态；`stop_mihomo` / 正常退出 / 强杀重启崩溃兜底三种路径恢复原值；PAC 临时清空并恢复；凭据脱敏。详见 P2-004 任务卡、D-026 与 `E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/results.json`。
 
-### I-017 · OPEN（中）· 强制结束应用后 Mihomo sidecar 成为孤儿进程
+### ~~I-017 · 已关闭（2026-12-24）· 强制结束应用后 Mihomo sidecar 成为孤儿进程~~
 
 - **现象**：`taskkill /F` / `Stop-Process -Force` 结束 `lanbridge.exe` 后，由应用启动的 sidecar 进程（实际进程名 `mihomo-x86_64-pc-windows-msvc.exe`）不会随父进程退出，继续监听 7890 / 7891 / 7893 / 9090；重启应用后 `start_mihomo` 因端口被占用失败（「端口 7890 / 7891 / 7893 / 9090 已被其他程序占用」），需手工结束孤儿进程后才能再次启动核心。正常退出应用时 `shutdown()` 会终止 sidecar（端到端 G3 已验证）。
 - **影响**：仅强杀 / 崩溃场景；系统代理本身仍由 `setup` 崩溃兜底恢复（H2 / I1 已验证），但用户强杀后重启应用无法立即启动核心。属 P1-003 进程生命周期遗留缺口。
 - **当前处置**：P2-004 端到端在强杀后记录并手工清理孤儿进程后继续测试；应用代码未改进程管理。
 - **后续**：在 `mihomo/process.rs` 使用 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）或将 sidecar 绑定到父进程生命周期，或在启动对账时按 PID / 端口识别并清理本应用遗留的 sidecar；需在 P1-003 范围补测试。
+- **✅ 2026-12-24 修复（P1-006）**：`mihomo/job.rs` 使用 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），核心 `spawn()` 后立即加入 Job，Job 句柄随进程存活；应用被强杀 / 崩溃时内核关闭句柄并终止核心。桌面端强杀验证：核心进程随之退出、7890/7891/7893/9090 端口释放，重启应用后可直接再次启动核心（`p1-006-e2e` 14/14 通过）；新增 2 项 `mihomo::job` 单测，全量 `cargo test --lib` 122 passed。详见 D-029。
 
-### I-018 · OPEN（环境 / 高）· 本机 D 盘空间耗尽导致默认 target 链接失败
+
+### ~~I-018 · 已关闭（2026-12-24）· 本机 D 盘空间耗尽导致默认 target 链接失败~~
 
 - **现象**：本机 `D:` 约 74 GB 已用满（P2-004 构建/测试期间仅剩约 12 MB），`cargo build` 链接阶段报 `LNK1318: 非意外的 PDB 错误: FILE_SYSTEM`；删除仓库内自有构建产物后空间几乎不回收（D 盘还有用户自有数据，未清理）。收尾复核时 D 盘可用约 5.58 GB（空间有回收，但仍偏低，后续可再确认是否恢复默认 target）。
 - **当前处置**：本轮全部构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（C 盘约 39 GB 可用），产物约 3.8 GB，保留以加速后续构建（位于仓库外，可安全删除）；调试可执行文件位于 `C:/lanbridge-target/debug/lanbridge.exe`。
 - **影响**：后续任务若直接运行 `cargo check/test/build` 仍会在 D 盘链接失败；桌面端验证启动器需指向 C 盘 target 产物。
 - **后续**：释放 D 盘空间（至少数 GB）后恢复默认 target；或在用户确认后统一配置 `CARGO_TARGET_DIR` / `.cargo/config.toml`；建议定期清理 D 盘非本项目大文件但不得在未确认时删除。
 - **2026-12-23 迁移处置**：项目已迁至 `E:\project\loom_pc`（保留源码、`.git`、sidecar；排除并重建 `node_modules` 与 `target`），`pnpm typecheck/build` 与 `cargo test --lib` 在 E 盘默认 target 重新编译通过；旧 `C:/lanbridge-target` 已删除。旧项目副本（约 2.88 GB）与历史构建缓存删除后进入 Windows 回收站：`D:\$RECYCLE.BIN` 约 21.19 GB、`C:\$Recycle.Bin` 约 6.88 GB（未擅自清空，待用户确认后清空以释放 D 盘空间）。迁移后 D 盘可用暂仍约 5.59 GB；清空 D 盘回收站预计约 27 GB。
+- **✅ 2026-12-24 关闭**：用户已手动清空回收站并删除相关内容；复核 `D:` 可用约 **23.6 GB**（C 约 41 GB、E 约 349 GB）。项目位于 E 盘且使用 E 盘默认 `src-tauri/target` 构建正常，不再依赖 `C:/lanbridge-target`；P2 验收与 P1-006 的 `cargo check/test/build` 均在 E 盘默认 target 通过。
+
 
 ### I-019 · OPEN（低）· 既有本地回环桩单测在全量运行时偶发 `error sending request`
 
 - **现象**：2026-12-23 运行 `cargo test --lib` 全量（默认并行与 `--test-threads=1` 均出现过）时，偶尔有 1–2 个既有测试失败且每次不同：`mihomo::proxies::tests::stub_batch_limits_concurrency_and_isolates_failures`（`slow-*` 请求 `error sending request` 或并发时序断言）、`profiles::service::tests::refresh_updates_source_and_reports_failure_without_corrupting_state` / `refresh_of_enabled_profile_updates_runtime_config_and_backs_up`（`订阅下载失败：请求失败（error sending request）`）。单独运行对应测试均通过；P2-004 新增 12 项测试每次全量均通过；最终全量运行 **118 passed / 0 failed**。
 - **排查**：相关客户端已 `.no_proxy()`（Controller 与测试桩客户端）；失败集中在本地 `127.0.0.1` 临时端口桩服务，疑为 Windows 回环临时端口 / 监听冲突或桩服务端并发接受 / 关闭时序；非 P2-004 引入。全量测试前需清除 `HTTP_PROXY` 等环境变量（订阅下载使用 system-proxy，见 I-016）。
 - **后续**：后续专项排查测试桩（监听独占标志 / 端口重试 / 服务端响应写完后的关闭时序），或为易受时序影响的桩测试增加单测重试；不影响应用功能与系统代理验收。
+
+### ~~I-020 · 已关闭（2026-12-24）· 第三方安全控件追加 ProxyOverride 绕过项导致系统代理误判冲突~~
+
+- **现象**：P2 验收桌面会话中，启用系统代理并刷新 WinINet 后，`ProxyOverride` 被追加 `windows10.microdone.cn`（本机原值本身包含该项，安全控件在设置变更后会重新追加）。原 `matches_applied` 要求字符串完全相等，导致状态 `appliedActive=false / conflict=true`，设置页误报冲突、关闭被拒。
+- **修复**：`system/proxy.rs` 改为按绕过项集合包含匹配（本应用写入的绕过项全部存在即视为 applied）；删除 / 替换本应用条目仍判冲突；关闭按原始快照精确恢复。新增 2 项单测；验收端到端 37/37 通过。详见 D-028。
 
 ## 已关闭
 
@@ -148,3 +157,6 @@
 | — | `package.json` 误装未使用的 `cn` 依赖 | P2-001 执行 `pnpm remove cn`，`typecheck` / `build` 复验通过 | 2026-12-23 |
 | I-013 | 订阅 URL 凭据未落地 DPAPI | P2-002 落地 DPAPI 密文 + URL 脱敏；测试与桌面端到端全文件扫描确认无明文 token | 2026-12-23 |
 | I-014 | P2-004 真实系统代理写操作影响当前用户环境 | P2-004 实测完成：自动测试不触碰真实 Internet Settings（FakeBackend + 临时键）；桌面端到端 51/51，本机原值（Clash Verge 127.0.0.1:7897）已核对恢复，详见任务卡 / D-026 | 2026-12-23 |
+| I-017 | 强制结束应用后 Mihomo sidecar 成为孤儿进程占用核心端口 | P1-006：Windows Job Object（KILL_ON_JOB_CLOSE）守护核心进程，强杀应用时内核终止核心；桌面端验证强杀后核心退出 / 端口释放 / 重启可直接启动核心，单测与全量测试通过 | 2026-12-24 |
+| I-018 | 本机 D 盘空间耗尽导致默认 target 链接失败 | 项目迁至 `E:\project\loom_pc`；用户手动清理回收站后 D 盘可用约 23.6 GB；后续构建均使用 E 盘默认 target，不再需要 `C:/lanbridge-target` | 2026-12-24 |
+| I-020 | 第三方安全控件追加 ProxyOverride 绕过项导致系统代理误判冲突 | P2 验收中发现并修复：`matches_applied` 改为绕过项集合包含判定；新增 2 项单测，验收 37/37 通过，详见 D-028 | 2026-12-24 |

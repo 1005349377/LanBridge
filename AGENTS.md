@@ -6,7 +6,7 @@
 
 - **产品**：LanBridge（岚桥），Windows 10/11 x64 专业级网络代理客户端（Advanced）。
 - **代理内核**：Mihomo（Sidecar 分发，由 Rust 后端管理生命周期）。
-- **当前阶段**：P1 Mihomo 核心集成已完成并验收；P2 基础代理任务全部完成（P2-001 SQLite 数据层、P2-002 配置导入 / 合并 / 校验备份、P2-003 代理运行时 / 延迟测试 / Selector 切换、P2-004 Windows 系统代理管理与恢复），待 P2 验收；P3 未开始。详见 `.agent/current-task.md`。
+- **当前阶段**：P1 Mihomo 核心集成已完成并验收（含 P1-006 Job Object 守护修复 I-017）；P2 基础代理全部完成并通过整体验收（P2-001 SQLite 数据层、P2-002 配置导入 / 合并 / 校验备份、P2-003 代理运行时 / 延迟测试 / Selector 切换、P2-004 Windows 系统代理管理与恢复，2026-12-24）；P3 未开始。详见 `.agent/current-task.md`。
 - **核心原则**：所有功能必须接入真实运行时能力；严禁用模拟数据、静态假数值或未生效的开关冒充已完成功能。
 
 ## 2. 每次任务的上下文加载规则
@@ -63,7 +63,7 @@ cd src-tauri && cargo check   # Rust 编译检查（需 MSVC 工具链）
 cd src-tauri && cargo test    # Rust 测试
 ```
 
-> 本机环境提示：cargo / rustc 位于 `~/.cargo/bin`，若终端 PATH 未包含需手动加入。当前 D 盘空间已满（默认 target 链接报 `LNK1318`），构建 / 测试请加 `--target-dir "C:/lanbridge-target"`（C 盘，约 3.8 GB，可删除），或先释放 D 盘空间；`reg.exe` 被本机安全策略拦截，注册表读写用系统 API / 脚本宿主；全量 `cargo test --lib` 前清除 `HTTP_PROXY` / `HTTPS_PROXY` 等环境变量（见 `.agent/issues.md` I-016 / I-018 / I-019）。
+> 本机环境提示：工作区位于 `E:\project\loom_pc`（原 D 盘项目已迁移删除，D 盘空间问题 I-018 已关闭），直接使用 E 盘默认 `src-tauri/target` 构建 / 测试即可；cargo / rustc 位于 `~/.cargo/bin`，若终端 PATH 未包含需手动加入；`reg.exe` 被本机安全策略拦截，注册表读写用系统 API / 脚本宿主；全量 `cargo test --lib` 与 pnpm 网络请求前清除 `HTTP_PROXY` / `HTTPS_PROXY` 等环境变量（见 `.agent/issues.md` I-016 / I-019）；本机系统代理原值 `127.0.0.1:7897`（Clash Verge），真实系统代理验证前后需核对恢复，且安全控件可能向 `ProxyOverride` 追加 `windows10.microdone.cn`（D-028 已兼容）。
 
 ## 6. 开发规则
 
@@ -114,8 +114,8 @@ cd src-tauri && cargo test    # Rust 测试
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | 工程初始化：脚手架、布局路由、Rust 骨架、文档 | 已完成 |
-| P1 | Mihomo 核心集成：Sidecar、启动/停止、状态、Controller API、端口检查、日志 | 已完成（P1-001 ~ P1-005） |
-| P2 | 基础代理：订阅/本地配置导入、节点切换、代理组、延迟测试、系统代理 | 任务全部完成（P2-001 ~ P2-004），待验收 |
+| P1 | Mihomo 核心集成：Sidecar、启动/停止、状态、Controller API、端口检查、日志 | 已完成并验收（P1-001 ~ P1-005；P1-006 Job Object 守护 2026-12-24） |
+| P2 | 基础代理：订阅/本地配置导入、节点切换、代理组、延迟测试、系统代理 | 已完成并通过验收（P2-001 ~ P2-004，2026-12-24） |
 | P3 | 专业功能：规则、DNS、TUN、进程分流、开机启动、托盘、备份恢复 | 未开始 |
 | P4 | 特色功能：链式代理、链路诊断、出口 IP、连接监控、流量统计 | 未开始 |
 | P5 | 发布与稳定性：安装包、图标、自动更新、崩溃日志、迁移、安全审查 | 未开始 |

@@ -1,17 +1,17 @@
 # 当前任务
 
-## 状态：P2 基础代理任务 P2-001 ~ P2-004 全部 ✅ 完成 —— 待 P2 验收；下一步 P3（待用户确认）
+## 状态：P1、P2 全部完成并通过验收；P1-006（I-017 修复）✅ 完成；下一步 P3 专业功能（待用户确认）
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005）；P2 ✅ 任务全部完成（P2-001、P2-002、P2-003、P2-004），待整体验收；P3 未开始
-- **更新日期**：2026-12-23
-- **版本管理**：P2-004 代码与文档提交并推送至 `origin/main`（提交哈希见 `git log`）；工作区保持干净。
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 未开始
+- **更新日期**：2026-12-24
+- **版本管理**：P2 验收、ProxyOverride 兼容修复与 P1-006 提交并推送至 `origin/main`（提交哈希见 `git log`）；工作区保持干净。
 
 ## 已完成阶段
 
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | P0 工程初始化 | ✅ 完成 | 脚手架、布局路由、Rust 骨架、文档 |
-| P1 Mihomo 核心集成 | ✅ 完成并验收（2026-12-23） | P1-001 二进制检测、P1-002 配置/端口、P1-003 进程生命周期、P1-004 Controller 客户端、P1-005 核心日志与前端集成；`cargo test --lib` 34 passed |
+| P1 Mihomo 核心集成 | ✅ 完成并验收（2026-12-23）；P1-006 补充修复 2026-12-24 | P1-001 二进制检测、P1-002 配置/端口、P1-003 进程生命周期、P1-004 Controller 客户端、P1-005 核心日志与前端集成；P1-006 Job Object 守护（I-017）；全量 `cargo test --lib` 122 passed |
 
 ## P2 任务拆分与进度
 
@@ -59,6 +59,13 @@
 - **前端**：`types/system.ts`、`utils/system-proxy.ts`、`hooks/use-system-proxy.ts`（2.5s 状态轮询 + enable/disable/forget mutation）、`services/tauri.ts` 4 个 IPC 函数、`use-mihomo-control.ts` 联动刷新；`SettingsPage.tsx` 真实「系统代理」区块（徽标、当前系统代理 / 本应用地址 / 原始设置快照 / 核心状态、按钮禁用 + 原因、PAC 警告、冲突面板「放弃接管」/「重试」、错误提示、其余设置 P3 占位）；新增仪表盘 `SystemProxyCard.tsx`（状态 + 快捷启停 + 冲突引导设置）；`DashboardPage.tsx` / `nav-items.ts` 文案。
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **118 passed**（新增 12 项系统代理测试，自动测试不触碰真实 `Internet Settings`；过程中既有回环桩测试偶发失败见 I-019，最终全量 118 passed）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + 真实 Mihomo + 真实系统代理端到端 **51 / 51 通过**、0 控制台错误、截图 01–09（`E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/results.json`）：真实启用写入 `127.0.0.1:7893`、`.NET` 系统代理识别与真实 HTTP 经核心转发（204）、幂等、外部修改冲突与放弃接管、停止核心恢复、正常关闭窗口退出恢复、强杀重启崩溃兜底、强杀 + 外部修改仅释放、PAC 临时清空与恢复、凭据脱敏、IPC 字段白名单且不含 PAC 原文。测试后本机注册表精确恢复原始快照（`ProxyServer=127.0.0.1:7897` 等，Clash Verge 正常）。详见任务卡与 D-026。
 
+## P2 验收与 P1-006 实际结果（2026-12-24）
+
+- **P2 验收**（`.agent/tasks/P2-acceptance.md`）：通过。`pnpm typecheck` / `pnpm build`、`cargo check --lib` 0 warning、`cargo test --lib` 122 passed；桌面端真实核心 + 真实系统代理整体验收 **37 / 37 通过**（`E:/WorkBuddy/2026-12-22-16-51-19/p2-accept-e2e/`，截图 `01-profiles` ~ `08-dashboard-stopped`），覆盖：空数据 → 非法 YAML 拒绝 → 远程订阅（DPAPI 密文 + 无明文 token）→ 本地导入 → 启用（真实 `mihomo -t`、7893 + 随机 Secret）→ 更新 / 备份 → 核心就绪 → 单点延迟 / 超时 / 批量 / Selector 切换 / UI 测速 → 系统代理启用（注册表 7893 + 状态文件）→ `.NET` 识别 + 真实 HTTP 经核心转发返回 204 → 设置页 / 仪表盘状态 → 关闭恢复原始快照 → 停止核心 → 正常退出。测试后本机系统代理原值 `127.0.0.1:7897` 已恢复，无残留进程与测试数据。
+- **验收中发现并修复 I-020**：安全控件在刷新后向 `ProxyOverride` 追加 `windows10.microdone.cn`，原严格相等判定误报冲突；`matches_applied` 改为绕过项集合包含判定（追加容忍、缺项仍冲突、关闭仍精确恢复），新增 2 项单测（D-028）。
+- **P1-006（修复 I-017，`.agent/tasks/P1-006-sidecar-orphan-job-object.md`）**：`mihomo/job.rs` 使用 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），首次启动创建、每次 `spawn()` 后绑定核心 PID，应用无论被强杀 / 崩溃都会触发内核终止核心。`cargo check --lib` 0 warning、`cargo test --lib` 122 passed（新增 2 项 `mihomo::job` 测试）、桌面端端到端 **14 / 14 通过**（`E:/WorkBuddy/2026-12-22-16-51-19/p1-006-e2e/`）：强杀后核心退出、端口释放、重启应用崩溃恢复系统代理并可直接再次启动核心；停止核心 / 正常退出恢复不回归。
+- **I-018 已关闭**：用户手动清理回收站后 D 盘可用约 23.6 GB；构建全部使用 E 盘默认 target。
+
 ## 当前未解决问题（详见 `.agent/issues.md`）
 
 - I-002：crates.io 直连超时，依赖用户级 rsproxy 镜像。
@@ -70,9 +77,10 @@
 - I-012：WorkBuddy 会话沙盒内子进程受限；GUI 验证使用桌面会话 + CDP。
 - I-013：✅ 已关闭（P2-002 落地 DPAPI 与 URL 脱敏，端到端全文件扫描确认无明文 token）。
 - I-014：✅ 已关闭（P2-004 端到端完成，自动测试不触碰真实注册表，本机原值已核对恢复）。
-- I-017：强杀应用后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 成为孤儿进程占用核心端口，重启应用后再次启动核心需先清理（属 P1-003 进程生命周期，待修复）。
-- I-018：D 盘仅剩约 5.58 GB；项目已迁至 `E:\project\loom_pc` 并改用 E 盘默认 target 构建验证通过；旧副本 / 缓存删除后进入回收站（D 盘约 21.19 GB、C 盘约 6.88 GB），待用户确认清空回收站释放空间。
-- I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过，最终全量 118 passed）；非 P2-004 引入，待专项排查测试桩。
+- I-017：✅ 已关闭（P1-006 Job Object 守护；强杀后核心随应用退出，重启可直接启动核心）。
+- I-018：✅ 已关闭（用户手动清理回收站后 D 盘可用约 23.6 GB，E 盘默认 target 构建正常）。
+- I-020：✅ 已关闭（P2 验收修复 ProxyOverride 集合包含匹配，见 D-028）。
+- I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过；P2 验收期间再次复现，最终全量 122 passed）；非 P2-004 引入，待专项排查测试桩。
 - I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置。
 - I-016：父进程环境中的 `HTTP_PROXY` 等代理变量会影响核心测速请求（Agent 探测/脚本启动核心前需清除）；从桌面正常启动应用不受影响。
 
@@ -83,10 +91,17 @@
 - 环境注意：`reg.exe` 被本机安全策略拦截，注册表读写用系统 API / 脚本宿主；`HTTP_PROXY` 等变量需在跑全量测试前清除（I-016 / I-019），pnpm 安装网络慢 / 卡住时同样清除；桌面端调试二进制位于 `src-tauri/target/debug/lanbridge.exe`。
 - D 盘释放：项目已迁至 E 盘；旧项目副本与历史构建缓存删除后进入回收站（`D:\$RECYCLE.BIN` 约 21.19 GB 可释放），**清空回收站需用户明确确认**（I-018）。
 
+## 清理约定
+
+- 工作目录（2026-12-23 起）：`E:\project\loom_pc`（原 `D:\project\loom_pc` 已迁移并删除）；cargo 构建 / 测试使用 E 盘默认 `src-tauri/target`（原 `C:/lanbridge-target` 已删除；D 盘已由用户清理回收站，可用约 23.6 GB）。
+- 关闭验证用应用后，只删除 `src-tauri/target/debug/incremental` 与 `src-tauri/target/debug/build/lanbridge`，保留依赖缓存；不再整体 `cargo clean`。
+- 环境注意：`reg.exe` 被本机安全策略拦截，注册表读写用系统 API / 脚本宿主；全量测试与 pnpm / cargo 网络请求前清除 `HTTP_PROXY` / `HTTPS_PROXY` 等变量（I-016 / I-019）；桌面端调试二进制位于 `src-tauri/target/debug/lanbridge.exe`，桌面会话启动可用临时启动器 exe（设置 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` 后经 `explorer.exe` 启动），验证后删除临时启动器。
+- 系统代理验证前后必须核对本机原值（`original-proxy.json`：`ProxyEnable=1`、`ProxyServer=127.0.0.1:7897`、完整原始 `ProxyOverride` 含 `windows10.microdone.cn`、无 `AutoConfigURL`）；本机 `ProxyOverride` 可能在 WinINet 刷新后被安全控件追加 `windows10.microdone.cn`（已由 D-028 兼容）。
+
 ## 下一步
 
-**P2 基础代理阶段任务（P2-001 ~ P2-004）已全部完成，等待用户确认 P2 验收。** 后续可选方向（需用户确认后再开始，不自动提前进入）：
+**P1 与 P2 全部完成并通过验收。** 后续需用户确认后再开始，不自动提前进入：
 
-1. 优先修复 I-017（强杀后 sidecar 孤儿进程，建议 Job Object 或启动清理）、清空回收站释放 D 盘空间（需用户确认）并评估排查 I-019。
-2. P3 专业功能：规则、DNS、TUN、进程分流、开机启动、系统托盘、备份恢复（按 `PROJECT_SPEC.md` 拆分任务卡）。
-3. 回归方式：`cargo check --lib`、`cargo test --lib`、`pnpm typecheck`、`pnpm build`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/` 脚本）。
+1. **P3 专业功能**：规则（Rules）、DNS、TUN、进程分流、开机启动、系统托盘、备份恢复等（按 `PROJECT_SPEC.md` 拆分任务卡逐项推进）。
+2. 可选清理：I-019 既有回环桩测试偶发失败专项排查；I-009 核心优雅关闭。
+3. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p2-accept-e2e/`、`p1-006-e2e/` 脚本）。

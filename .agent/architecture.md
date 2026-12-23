@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P2-004 完成时的真实代码结构；后续任务随实现更新。
+> 当前文档描述 P2 验收与 P1-006 完成时的真实代码结构（2026-12-24）；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -98,14 +98,15 @@ src-tauri/
 │  ├─ profile.rs      ProfileSourceType、ProfileRecord（内部）、ProfileSummary（IPC，不含 credential_ref）、DeletedProfile（含 restart_required）、ProfileMutationResult、ConfigBackupEntry、ConfigRestoreResult
 │  └─ system.rs       SystemProxyStatus（platformSupported / managedByApp / enabled / appliedActive / currentProxyServer? / appliedAddress? / appliedAtMs? / snapshotAtMs? / conflict / hasAutoConfigUrl / disabledAutoConfig / coreRunning / coreReady / canEnable / canDisable / message?；camelCase，不含 AutoConfigURL 原文与凭据）
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
+├─ mihomo/job.rs      ChildJobGuard：Windows Job Object（`CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `AssignProcessToJobObject`），应用被强杀 / 崩溃时随 Job 句柄关闭终止核心进程；非 Windows 空操作（P1-006）
 ├─ mihomo/config.rs   最小托管配置生成（复用 compose）、随机 Secret、`ensure_runtime_config` 复用已有合法配置、原子写入
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
-├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取 → 脱敏 → LogStore、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`、`logs(limit)`
+├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取 → 脱敏 → LogStore、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`、`logs(limit)`；首次启动创建 Job、每次 `spawn()` 后立即 `assign(pid)` 绑定 Job（失败仅日志，不阻断启动，P1-006）
 ├─ mihomo/controller.rs  ControllerClient（可克隆）：固定回环基址 + Bearer Secret，`/version`、`/configs`、`/proxies`（白名单字段）、`/proxies/{name}/delay`、`PUT /proxies/{name}`；URL path segment 编码；`ControllerError` 分类与脱敏（不读取非 2xx 响应体）
 ├─ mihomo/proxies.rs  代理业务：load_static_endpoints（只读静态 server/port）、classify_entries（内置过滤 / Selector 判定 / 延迟取 history 末项 >0）、query_proxies（/proxies + /configs，未运行/未就绪返回空视图 + message）、normalize_test_url / normalize_timeout_ms、test_delay / test_batch_delays（Semaphore(4) + JoinSet，≤200，顺序落位与失败隔离）、select_proxy（校验组/Selector/成员 → PUT → 重读确认 now）
 ├─ mihomo/runtime.rs  query_runtime：进程状态 + Controller API → MihomoRuntimeStatus（就绪判定、失败复查）
 ├─ mihomo/logs.rs     LogStore：内存环形缓冲（500 条）+ 追加落盘 `logs/core.log` + 2 MiB 轮转（`core.log.1`）；落盘失败记 `fileError` 不阻断内存缓冲
-├─ mihomo/mod.rs      P1~P2 模块入口（binary/config/ports/process/controller/runtime/logs/proxies）
+├─ mihomo/mod.rs      P1~P2 模块入口（binary/config/ports/process/controller/runtime/logs/proxies/job）
 ├─ profiles/
 │  ├─ mod.rs          ProfilePaths（data_dir/mihomo/custom/profiles/<id>/source.yaml）、常量（5 MiB、自动更新间隔 60s–30 天、sub- 前缀）、安全 id 校验、原子写/读辅助
 │  ├─ compose.rs      ManagedRuntime、ComposeError、compose_runtime_config（托管键优先、剥离 tun/listeners、override 覆盖与 rules 前置、store-selected）、结构校验
@@ -172,7 +173,7 @@ src-tauri/
 
 - `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
 - `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
-- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`）；未引入 `tauri-plugin-sql`。
+- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`）；未引入 `tauri-plugin-sql`。
 
 ## 4. 数据流（P0 示例：后端状态展示）
 
@@ -215,7 +216,7 @@ src-tauri/
 
 1. `SettingsPage` 的系统代理区块与仪表盘 `SystemProxyCard` 均通过 `useSystemProxyStatus()`（2.5s）调用 `get_system_proxy_status` → Rust `SystemProxyManager::status(core)`。
 2. `status` 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`WindowsRegistryBackend`）与 `<app_data>/system_proxy_state.json`，计算 `enabled / appliedActive / conflict / disabledAutoConfig / hasAutoConfigUrl` 等；无状态文件时 `canEnable = core.ready`；受管时 `canEnable = core.ready && !conflict && !appliedActive`、`canDisable = !conflict`；损坏状态文件视为冲突并禁止启用 / 关闭。
-3. 启用：`useEnableSystemProxy()` → `enable_system_proxy` → 校验核心运行 / 就绪 / 回环地址 → 首次快照（`backup` 4 键存在性 + 值）写状态文件 → 写 `ProxyEnable=1`、`ProxyServer=127.0.0.1:<mixed>`、`ProxyOverride=localhost;127.*;<local>`、删除 `AutoConfigURL` → `InternetSetOptionW` 通知 → 返回新状态；重复启用且当前等于 applied 幂等；外部修改返回可读错误。
+3. 启用：`useEnableSystemProxy()` → `enable_system_proxy` → 校验核心运行 / 就绪 / 回环地址 → 首次快照（`backup` 4 键存在性 + 值）写状态文件 → 写 `ProxyEnable=1`、`ProxyServer=127.0.0.1:<mixed>`、`ProxyOverride=localhost;127.*;<local>`、删除 `AutoConfigURL` → `InternetSetOptionW` 通知 → 返回新状态；重复启用且当前等于 applied 幂等；外部修改返回可读错误。`matches_applied` 对 `ProxyOverride` 按绕过项集合包含判定（`override_covers_applied`，容忍安全控件追加的额外绕过项；缺项 / 替换仍判冲突，P2 验收 D-028）。
 4. 关闭 / 放弃接管：`disable_system_proxy` 仅在当前等于 applied 时按快照精确恢复（保留 / 删除键、PAC 恢复）并删状态文件；`forget_system_proxy_management` 仅删状态文件；冲突时 UI 展示「放弃接管」与「重试」，不提供覆盖。
 5. 生命周期：`stop_mihomo` 在终止核心前调用 `restore_before_core_stop()`；`RunEvent::Exit` 在 `shutdown()` 前调用 `restore_on_exit()`；两者仅当注册表仍等于 applied 时恢复；`setup` 执行 `startup_recovery()`：残留且匹配 applied → 恢复并清状态；已被修改 / 损坏 → 仅清状态不写注册表。
 6. 状态文件 `<app_data>/system_proxy_state.json` 带 `version: 1`，原子写（临时文件 + rename）；不保存凭据或 PAC 内容。

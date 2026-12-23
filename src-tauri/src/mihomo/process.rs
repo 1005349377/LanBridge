@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use crate::core::error::{AppError, AppResult};
 use crate::core::time::now_ms;
+use crate::mihomo::job::ChildJobGuard;
 use crate::mihomo::logs::{self, LogStore};
 use crate::mihomo::{binary, config, ports};
 use crate::models::mihomo::{
@@ -59,6 +60,8 @@ struct Inner {
     reader_threads: Vec<JoinHandle<()>>,
     last_exit: Option<MihomoExitInfo>,
     monitor_started: bool,
+    /// Windows Job Object（KILL_ON_JOB_CLOSE）：应用被强制结束 / 崩溃时由内核终止核心子进程
+    job: Option<ChildJobGuard>,
 }
 
 fn lock_inner(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
@@ -88,6 +91,7 @@ impl MihomoProcessManager {
                 reader_threads: Vec::new(),
                 last_exit: None,
                 monitor_started: false,
+                job: None,
             })),
         }
     }
@@ -153,6 +157,24 @@ impl MihomoProcessManager {
             AppError::Internal(format!("启动 Mihomo 进程失败：{err}"))
         })?;
         let pid = child.id();
+
+        // 4.1 尽早把核心进程加入 Job Object：此后即使应用被强制结束 / 崩溃，内核也会随最后一个
+        // Job 句柄关闭而终止核心进程，避免孤儿进程继续占用端口（失败仅记录，不阻断启动）
+        if inner.job.is_none() {
+            match ChildJobGuard::create() {
+                Ok(job) => inner.job = Some(job),
+                Err(err) => eprintln!(
+                    "[lanbridge] 创建核心进程 Job Object 失败（强制结束应用时可能遗留核心进程）：{err}"
+                ),
+            }
+        }
+        if let Some(job) = inner.job.as_mut() {
+            if let Err(err) = job.assign(pid) {
+                eprintln!(
+                    "[lanbridge] 将核心进程（PID {pid}）绑定到 Job Object 失败（强制结束应用时可能遗留核心进程）：{err}"
+                );
+            }
+        }
 
         // 5. 读取线程：持续排空管道，脱敏后写入内存缓冲并落盘
         lock_logs(&inner.logs).prepare_for_run(&working_dir);

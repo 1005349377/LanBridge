@@ -300,3 +300,28 @@
 - **文档**：5 个历史任务卡的验证命令 `cd /d/project/loom_pc` 更新为 `cd /e/project/loom_pc`；`current-task`、`project`、`issues` 与本决策更新路径 / target / 回收站约定。
 - **回收站**：删除旧项目副本与历史缓存后进入 Windows 回收站（未即时释放 D 盘空间）：`D:\$RECYCLE.BIN` 约 21.19 GB（12,477 项）、`C:\$Recycle.Bin` 约 6.88 GB（6,845 项），均为本机本用户回收站；**清空需用户明确确认**，清空后 D 盘预计可用约 27 GB。
 - **环境注意**：WorkBuddy 会话 / IDE 需重新打开 `E:\project\loom_pc` 作为工作区；旧 `D:\project\loom_pc` 已不存在。pnpm / cargo 的网络请求同样受 `HTTP_PROXY` 环境变量影响。
+
+## D-028 · 2026-12-24 · P2 验收：ProxyOverride 匹配改为绕过项集合包含判定
+
+- **背景**：P2 整体验收（桌面端真实系统代理）发现：启用系统代理并触发 WinINet 刷新后，本机安全控件（代理绕过项 `windows10.microdone.cn` 的来源）会自动向 `HKCU\...\Internet Settings\ProxyOverride` 追加自己的域名，实际值变为 `localhost;127.*;<local>;windows10.microdone.cn`。原 `matches_applied` 要求当前值与 `applied.proxyOverride` 字符串完全相等，导致 `appliedActive=false` → `conflict=true`：设置页误报接管冲突、`disable_system_proxy` 拒绝恢复（且重复启用被拒）。
+- **决策**：`matches_applied` 对 `ProxyOverride` 使用 `override_covers_applied(current, applied)`：将当前值与 `applied` 值均按 `;` 拆分、去空项与首尾空白、不区分大小写比较；只要 `applied` 的每个绕过项仍存在于当前值，即视为本应用接管仍生效（额外追加的绕过项不影响系统代理指向本应用端口）。
+  - `ProxyEnable`、`ProxyServer`、`AutoConfigURL` 仍要求精确匹配（`ProxyEnable == 1`、`ProxyServer == applied.proxyServer`、`AutoConfigURL` 不存在）。
+  - 删除 / 替换本应用写入的绕过项（`applied` 条目缺失）仍判定为外部修改 → `conflict=true`，不覆盖、不恢复。
+  - 关闭 / 停止核心 / 退出 / 崩溃恢复仍按原始快照精确恢复（写回原始 `ProxyOverride`，包含原本存在的第三方绕过项；原本不存在的则删除 / 恢复为本应用写入的原始值语义），因此不会丢失安全控件条目。
+  - `matches_backup` 保持逐键精确（原始快照匹配），用于判断「外部已恢复原值」或「外部修改」。
+- **测试**：`system::proxy::tests` 新增 `applied_override_tolerates_extra_bypass_entries_from_other_software`（追加后仍 appliedActive、重复启用幂等、关闭精确恢复原始值）、`override_missing_applied_entries_is_still_a_conflict`（缺项 → 冲突、关闭不覆盖、启用拒绝）；`cargo test --lib` 122 passed；桌面验收 37/37 通过。登记 I-020（已关闭）。
+- **备注**：验收脚本中断言启用后的 `ProxyOverride` 接受 `localhost;127.*;<local>` 或其追加扩展（比较前三段并记录实际值），同时校验状态文件 `applied.proxyOverride` 仍为常量。
+
+## D-029 · 2026-12-24 · P1-006：用 Windows Job Object（KILL_ON_JOB_CLOSE）防止 Sidecar 孤儿进程
+
+- **背景**：I-017——强杀 `lanbridge.exe` 后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 成为孤儿继续占用 7890/7891/7893/9090，重启应用无法直接再次启动核心。原方案依赖应用主动 `shutdown()`，强杀 / 崩溃时无机会执行。
+- **决策**：新增 `src-tauri/src/mihomo/job.rs::ChildJobGuard`：
+  - 首次启动核心时 `CreateJobObjectW(null, null)` 创建匿名 Job，并用 `SetInformationJobObject(JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)` 启用「最后一个句柄关闭即终止 Job 内全部进程」。
+  - 每次 `spawn()` 后立即 `OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid)` + `AssignProcessToJobObject`（随后关闭临时进程句柄）；加入动作在管道读取线程创建前完成，尽量缩小竞态窗口。`ChildJobGuard` 存于 `MihomoProcessManager::Inner`，随管理器存活且 `Drop` 时 `CloseHandle`。
+  - 应用正常退出、被 `taskkill /F` / 任务管理器结束、崩溃等任意方式终止时，内核关闭其持有的 Job 句柄并终止 Job 内核心进程；不依赖 `RunEvent::Exit` 或 `shutdown()` 被调用。
+  - 绑定失败（如受限环境 `AssignProcessToJobObject` 失败）仅 `eprintln!` 记录，不阻断核心启动；非 Windows 平台 `ChildJobGuard` 为空操作（首期仅 Windows）。
+  - 正常 `stop()` / `shutdown()` 仍保持显式 `child.kill()` + `wait()` 与退出记录，不改为 `TerminateJobObject`（避免作业终止后复用语义不确定，且现有测试依赖退出码 / 日志收集）。
+  - 系统代理崩遗恢复仍由下次 `setup.startup_recovery()` 负责（强杀后注册表保留 `7893` 与状态文件，重启应用即恢复为原始快照 `127.0.0.1:7897`）。
+- **依赖**：`windows-sys 0.101.0` 新增 `Win32_System_JobObjects`、`Win32_System_Threading` feature，不引入新 crate。
+- **验证**：`mihomo::job::tests`（真实 `ping` 子进程：Job 句柄释放即被终止；无效 PID 报错）；`mihomo::process::tests` 无回归；桌面端强杀应用后核心进程自动退出、端口释放，重启应用可直接再次启动核心（14/14 通过）；全量 `cargo test --lib` 122 passed。
+- **后续**：若未来核心会派生子进程，Job 会一并管理；如需要更早绑定可考虑 `CREATE_SUSPENDED` + 主线程恢复（当前无必要）。

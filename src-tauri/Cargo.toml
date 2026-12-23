@@ -40,4 +40,4 @@ strip = true
 
 [target."cfg(windows)".dependencies]
 # DPAPI（当前用户范围，禁止 UI 提示）：订阅 URL 等凭据密文保存
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Registry", "Win32_Networking_WinInet"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Registry", "Win32_Networking_WinInet", "Win32_System_JobObjects", "Win32_System_Threading"] }
