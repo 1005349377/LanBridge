@@ -1,63 +1,62 @@
 # 当前任务
 
-## 状态：P1 Mihomo 核心集成已完成（P1-001 ~ P1-005 全部完成），下一步进入 P2 基础代理
+## 状态：P2 基础代理任务卡已拆分（P2-001 ~ P2-004，均待开始）；下一步执行 P2-001
 
-- **阶段**：P1 · Mihomo 核心集成（✅ 完成）
+- **阶段**：P1 ✅ 完成并验收通过（P1-001 ~ P1-005）；P2 ⬜ 待开始（已拆分）
 - **更新日期**：2026-12-23
-- **版本管理**：仓库 `main` 已推送至 `origin`（https://github.com/1005349377/LanBridge.git），最近提交 `908b4cb`；Sidecar 二进制不入库，由 `scripts/fetch-mihomo.ps1` 下载（`.gitignore` 忽略 `*.exe`）。本轮 P1-005 改动待提交（含首次纳入版本管理的 `src/features/logs/LogsPage.tsx`）。
+- **版本管理**：仓库 `main` 与 `origin` 同步，最近提交 `1854c46`（P1-005）；工作区干净（本任务仅新增任务卡与文档，尚未提交）。
 
-## P1 任务拆分（全部完成）
+## 已完成阶段
 
-| 编号 | 名称 | 状态 | 说明 |
-|---|---|---|---|
-| P1-001 | Sidecar 二进制与核心信息检测 | ✅ 完成 | v1.19.35 固定版本 + SHA-256 校验 + `get_mihomo_core_info` + 仪表盘核心卡片 |
-| P1-002 | 运行配置生成与端口冲突检查 | ✅ 完成 | `config.yaml` 生成（随机 Secret、仅回环）、端口真实 bind 探测、`prepare_mihomo_config` 等命令 |
-| P1-003 | Mihomo 进程生命周期与异常退出 | ✅ 完成 | `MihomoProcessManager`：启动/停止/状态、隐藏控制台、管道读取、200 ms 轮询记录意外退出、应用退出清理 |
-| P1-004 | Controller API 客户端 | ✅ 完成 | `ControllerClient`（回环 + Bearer Secret）请求 `/version`、`/configs`；`get_mihomo_runtime_status` 判定就绪 |
-| P1-005 | 核心日志采集与前端集成 | ✅ 完成 | `security::redact` 完整脱敏；`mihomo::logs` 缓冲 + `logs/core.log` 落盘/轮转；`get_mihomo_logs`；仪表盘启停与状态/退出记录/最近日志；日志页核心日志 |
+| 阶段 | 状态 | 说明 |
+|---|---|---|
+| P0 工程初始化 | ✅ 完成 | 脚手架、布局路由、Rust 骨架、文档 |
+| P1 Mihomo 核心集成 | ✅ 完成并验收（2026-12-23） | P1-001 二进制检测、P1-002 配置/端口、P1-003 进程生命周期、P1-004 Controller 客户端、P1-005 核心日志与前端集成；`cargo test --lib` 34 passed；台账见 `.agent/completed.md` |
 
-## P1-005 实际结果
+## P2 任务拆分（待开始）
 
-- **脱敏**（`src-tauri/src/security/redact.rs`）：无新增依赖的手写扫描器。去 ANSI / 控制字符；替换已知 Secret（长度 ≥ 4）；URL 用户信息 `://user:pass@` → `://***@`；敏感键值（`token/access_token/secret/api_key/password/authorization/...`，支持 `=` `:`、引号、JSON、URL 查询参数）；`Authorization: Bearer/Basic <token>` 保留方案名；独立 `Bearer <token>`；单行 2000 字符截断。
-- **日志存储**（`src-tauri/src/mihomo/logs.rs`）：`LogStore` 内存环形缓冲 500 条（`seq` / `timestampMs` / `stream` / `message`）+ 追加写入 `<app_data>/mihomo/logs/core.log`；超过 2 MiB 轮转为 `core.log.1`（保留 1 份）；落盘 / 轮转失败记录 `logFileError` 且不阻断内存采集；每次启动核心清空内存缓冲、保留历史文件。
-- **命令**：`get_mihomo_logs(limit?)`（0 → 默认 200，上限 500）已注册 `lib.rs`；`get_mihomo_status` 增加 `logs(limit)` 内部查询。
-- **前端**：
-  - 类型 / 服务：`MihomoStatus`、`MihomoExitInfo`、`MihomoRuntimeConfig`、`MihomoRuntimeStatus`、`MihomoLogsReport` 等；`getMihomoStatus` / `getMihomoRuntimeStatus` / `getMihomoLogs` / `startMihomo` / `stopMihomo`。
-  - hooks：`useMihomoStatus`（2 s）、`useMihomoRuntimeStatus`（2.5 s）、`useMihomoLogs`（可配置间隔 / 关闭）、`useStartMihomo` / `useStopMihomo`（`onSettled` 仅刷新 status / runtime / logs，不重跑 SHA-256 核心校验）。
-  - 仪表盘：保留「桌面后端」「Mihomo 核心」「模块路线」；新增「核心控制」（启停按钮与 pending 文案、失败原因、运行状态横幅、Controller 可达 / 版本一致 / 模式 / 日志等级 / 端口 / 监听地址 / 配置路径、上次退出记录含异常高亮与脱敏日志片段）与「最近核心日志」（最近 12 条、文件路径与大小、落盘异常提示、跳转日志页）。
-  - 日志页：真实核心日志列表（时间 / 来源 / 文本）、关键词过滤、自动刷新开关（每 2 秒）、手动刷新、缓冲 / 显示 / 文件大小统计、加载 / 失败 / 空状态 / 无匹配状态、落盘路径。
-  - 文案清理：仪表盘描述与徽标、核心卡片说明、`TopBar` 阶段标签（`P1`）、`Sidebar` 底部（阶段 P1 · 核心集成）、`nav-items` 日志描述。
-- **`.gitignore` 修复**：原 `logs` 规则误忽略 `src/features/logs/`，导致日志页从未入库；改为 `/logs` 后该目录首次进入版本管理。
-- **验证**：
-  - `cargo check`：通过，0 warning。
-  - `cargo test --lib`：**34 passed**（新增 10 项；含真实 Mihomo 日志采集落盘端到端）。
-  - `pnpm typecheck`、`pnpm build`：通过。
-  - `cargo build`：通过；窗口 `LanBridge` 正常。
-  - **桌面会话 + WebView2 CDP 端到端验证**：启动 → Controller 就绪 → 日志页 10 条真实日志（core.log 1001 B）→ 过滤 → 停止（手动退出记录）→ 重启后外部 taskkill（异常退出记录）→ 最终启动并停止；截图核对仪表盘运行 / 停止 / 日志页界面，无运行时异常（仅既有 favicon 404）。
+| 编号 | 名称 | 依赖 | 核心交付 | 状态 |
+|---|---|---|---|---|
+| P2-001 | 配置元数据与 SQLite 数据层 | P1-005 | 迁移执行器、`profiles`/`app_settings`、配置仓储与最小命令、`ProfileSummary`、清理 `cn` 依赖 | ⬜ |
+| P2-002 | 订阅 / 本地配置导入、合并与备份（Profiles） | P2-001 | DPAPI URL 凭据、`source.yaml`/`override.yaml`/`config.yaml` 三层合并、`mihomo -t` 校验与备份恢复、自动更新、配置页 | ⬜ |
+| P2-003 | 代理组与节点运行时、真实延迟测试与切换（Proxies） | P2-002、P1-004 | `/proxies` 白名单读取、节点 server/port 补充、真实延迟测试（单 / 批量）、Selector 切换、代理页 | ⬜ |
+| P2-004 | Windows 系统代理管理与恢复 | P2-003、P1-003 | 注册表快照 / 恢复 / 外部修改冲突、PAC 处理、停核心与退出 / 崩溃恢复、设置页与仪表盘状态 | ⬜ |
 
-## 验证命令
+任务卡（开工前已具备：编号、目标、范围、实施方案、验收标准、测试命令）：
 
-```bash
-cd src-tauri && cargo test --lib && cargo check
-cd /d/project/loom_pc && pnpm typecheck && pnpm build
-```
+- `.agent/tasks/P2-001-config-database.md`
+- `.agent/tasks/P2-002-profiles-import-merge.md`
+- `.agent/tasks/P2-003-proxies-delay-switch.md`
+- `.agent/tasks/P2-004-system-proxy.md`
 
-## 当前未解决问题
+## P2 阶段验收目标（PROJECT_SPEC 第 9 节）
 
-- **I-002**：crates.io 直连超时，依赖用户级 rsproxy 镜像。
-- **I-006**：GitHub Release 直连极慢；后续核心在线更新需设计可靠下载 + 校验链路。
-- **I-009**：`stop_mihomo` 为强制终止，无优雅关闭；P2 启用系统代理前需设计清理顺序。
-- **I-010**：运行配置 `config.yaml` 中 Controller Secret 为明文落盘（仅用户目录、仅回环监听、不进 IPC/日志）；P2 接入凭据管理时评估收紧文件权限或临时配置。
-- **I-011**：日志模块当前仅核心日志；应用日志 / 操作日志、级别筛选、清空与导出待后续阶段；查询只覆盖当前会话内存缓冲（历史在 `core.log` / `core.log.1`）。
-- **I-012**：WorkBuddy 会话沙盒内由工具启动的 `lanbridge.exe` 所有子进程以退出码 5 立即退出；从桌面会话启动正常，属环境限制，非应用缺陷。
-- **I-004 / I-005**：shadcn `cn` 导入需手工修正；`scroll-area`、`tooltip` 暂未使用（`input` 已在日志页使用）。
+导入真实配置后能切换节点，通过系统代理访问网络；订阅更新不会破坏用户自定义配置。
 
-## 下一步（P2 基础代理 · 建议拆分）
+- 导入与合并 → P2-002；节点 / 代理组 / 真实延迟 / 切换 → P2-003；系统代理与恢复 → P2-004；P2-004 结束后按此做阶段验收。
+- 节点、延迟、可用状态与系统代理状态必须来自真实 Mihomo / 真实注册表，不得用模拟数据；未就绪、失败、冲突需如实展示。
 
-按 `PROJECT_SPEC.md` 第 9 节与第 4.2 / 4.3 / 5.1 节进入 P2；建议先做最小任务：
-- P2-001：配置/订阅数据模型与 SQLite 初始化（migration、`profiles` 表等）；
-- P2-002：本地 YAML 导入 / 远程订阅下载与校验、原始订阅与运行配置合并策略；
-- P2-003：通过 Controller API 读取 `/proxies` 展示节点与代理组、真实延迟测试；
-- P2-004：节点 / 策略切换与系统代理管理（变更前记录原始状态、退出恢复）。
+## 跨任务约束与设计要点
 
-开始前先按规则补充任务卡与设计说明；不得用模拟数据冒充真实节点 / 延迟。
+1. **凭据**：订阅 URL 中的凭据 / 敏感查询参数不得以明文进入 SQLite、IPC、界面、错误与日志；P2-002 用 DPAPI（当前用户）加密后仅存引用；`source_url` 只存脱敏可展示 URL。
+2. **合并安全**：托管运行参数（端口、Controller、Secret、allow-lan、bind-address、mode、log-level、profile）始终以应用值为准；P3 之前剥离订阅中的 `tun`、`listeners`；用户自定义层 `custom/override.yaml` 独立于订阅原文，更新订阅不得覆盖。
+3. **配置生效**：候选配置先经真实 `mihomo -t` 校验，通过后备份旧配置再原子替换；失败保留上一个可用配置；运行中改配置不自动重启核心，返回 `restartRequired` 由界面提示。
+4. **测试隔离**：P2-001 数据测试使用临时目录；P2-004 系统代理逻辑测试用内存后端，自动测试不得修改真实 `HKCU\...\Internet Settings`，真实注册表仅验证临时测试键；真实系统代理端到端验证需用户知情并确保恢复原值（见 I-014）。
+5. **不提前实现**：规则管理、TUN、托盘、开机启动属 P3；链式代理 / 连接 / 统计属 P4，P2 不触碰。
+6. **新增依赖**：`rusqlite`（bundled）、`uuid`（v4）→ P2-001；YAML 解析库（优先维护中的分支，以 rsproxy 可得版本为准）与 `windows-sys`（DPAPI）→ P2-002；`windows-sys` 注册表 / WinINet feature → P2-004；最终选型记入 `decisions.md`。
+
+## 当前未解决问题（详见 `.agent/issues.md`）
+
+- I-002：crates.io 直连超时，依赖用户级 rsproxy 镜像。
+- I-004 / I-005：shadcn `cn` 导入需手工修正；`scroll-area`、`tooltip` 暂未使用。
+- I-006：GitHub Release 直连极慢；后续核心在线更新需可靠下载 + 校验链路。
+- I-009：`stop_mihomo` 为强制终止（无优雅关闭）；P2-004 恢复系统代理须在强杀前由应用层完成。
+- I-010：运行配置 `config.yaml` 中 Controller Secret 明文落盘（仅用户目录、仅回环）。
+- I-011：日志仅核心日志；应用 / 操作日志、级别筛选、清空导出后续接入。
+- I-012：WorkBuddy 会话沙盒内子进程退出码 5 限制；GUI 验证用桌面会话 + CDP。
+- I-013：订阅 URL 凭据尚未落地 DPAPI（必须在 P2-002 完成）。
+- I-014：系统代理真实写操作影响当前用户环境（P2-004 需隔离测试 + 知情 + 恢复原值）。
+
+## 下一步
+
+从 **P2-001** 开始：读取 `AGENTS.md`、`.agent/project.md`、本文件与 `.agent/tasks/P2-001-config-database.md`，先接入 `rusqlite`（bundled）与迁移，再实现 `profiles` 仓储、命令与测试。

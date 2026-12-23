@@ -80,6 +80,21 @@
 - **影响**：仅影响 Agent 在会话沙盒内直接启动应用做启停验证；用户正常双击/从桌面启动不受影响。后续 Agent 验证启停请使用桌面会话启动，或直接以 `cargo test` 覆盖。
 - **后续**：若后续自动化测试需要 GUI 级验证，可改用桌面会话启动 + 远程调试，不再依赖会话沙盒内的子进程创建。
 
+### I-013 · OPEN（高）· 订阅 URL 凭据尚未落地 DPAPI，禁止明文入库
+
+- **现状**：P1 阶段尚无订阅功能与 SQLite；`profiles` 表计划包含 `source_url` / `credential_ref`，但 DPAPI 封装尚未实现。
+- **约束**：P2-001 仅建表并预留 `credential_ref`，不得写入真实订阅 URL；P2-002 必须完成 `security/credentials.rs`（当前用户范围 DPAPI + 密文文件），`source_url` 只保存脱敏 URL，完整 URL（含 token / 账号密码 / 订阅路径敏感段）仅以密文文件保存。
+- **检查**：P2-002 完成后需有测试断言 SQLite、IPC 返回值、`last_error`、日志中均不含完整 URL 与凭据值。
+
+### I-014 · OPEN（高）· P2-004 真实系统代理写操作影响当前用户环境
+
+- **现状**：系统代理通过 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 生效；本机可能有其他代理软件（如常驻 Clash 7897）正在使用同一组键。
+- **约束**：
+  - 自动测试不得修改真实 `Internet Settings`：逻辑测试用内存后端，真实注册表适配器仅验证临时测试键（如 `HKCU\Software\LanBridge\TestProxySettings`）并清理。
+  - 启用前必须记录原始值（含存在性）并在停止核心 / 退出 / 崩溃恢复时按规则恢复；检测到外部修改时不得覆盖。
+  - 桌面会话真实端到端验证前需确认当前原值并告知风险，验证结束核对原值已恢复，不残留指向本应用端口的代理。
+- **后续**：P2-004 完成后关闭本问题并在 `issues.md` 记录实测结果。
+
 ## 已关闭
 
 | 编号 | 问题 | 处理 | 关闭日期 |
