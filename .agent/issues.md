@@ -116,7 +116,7 @@
 
 ### I-018 · OPEN（环境 / 高）· 本机 D 盘空间耗尽导致默认 target 链接失败
 
-- **现象**：本机 `D:` 约 74 GB 已用满（仅剩约 12 MB），`cargo build` 链接阶段报 `LNK1318: 非意外的 PDB 错误: FILE_SYSTEM`；删除仓库内自有构建产物后空间几乎不回收（D 盘还有用户自有数据，未清理）。
+- **现象**：本机 `D:` 约 74 GB 已用满（P2-004 构建/测试期间仅剩约 12 MB），`cargo build` 链接阶段报 `LNK1318: 非意外的 PDB 错误: FILE_SYSTEM`；删除仓库内自有构建产物后空间几乎不回收（D 盘还有用户自有数据，未清理）。收尾复核时 D 盘可用约 5.58 GB（空间有回收，但仍偏低，后续可再确认是否恢复默认 target）。
 - **当前处置**：本轮全部构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（C 盘约 39 GB 可用），产物约 3.8 GB，保留以加速后续构建（位于仓库外，可安全删除）；调试可执行文件位于 `C:/lanbridge-target/debug/lanbridge.exe`。
 - **影响**：后续任务若直接运行 `cargo check/test/build` 仍会在 D 盘链接失败；桌面端验证启动器需指向 C 盘 target 产物。
 - **后续**：释放 D 盘空间（至少数 GB）后恢复默认 target；或在用户确认后统一配置 `CARGO_TARGET_DIR` / `.cargo/config.toml`；建议定期清理 D 盘非本项目大文件但不得在未确认时删除。

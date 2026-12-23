@@ -289,6 +289,6 @@
 - **前端**：状态查询键 `["system","proxy","status"]`，2.5s 轮询（`retry:false`、`staleTime:0`、`refetchOnWindowFocus:false`）；enable / disable / forget mutation `onSuccess` 直接写入返回状态、`onSettled` invalidate 系统代理状态 + `["mihomo","status"]` + `["mihomo","runtime-status"]`；`use-mihomo-control` 启停核心后也 invalidate 系统代理状态。按钮禁用条件直接用后端 `canEnable` / `canDisable`，并在 UI 由 `systemProxyEnableHint` / `systemProxyDisableHint` 给出原因（核心未运行 / 未就绪 / 已开启 / 冲突 / 未接管）；冲突时设置页提供「放弃接管」「重试」，仪表盘卡片仅提示并链接到设置页，不提供覆盖按钮。
 - **测试与实测经验**：
   - 本机真实系统代理由常驻 Clash Verge 占用（`127.0.0.1:7897`）；端到端前用只读脚本记录 `original-proxy.json`，测试注入 PAC 等操作后逐项恢复并最终核对原值完全一致。强杀应用后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 不会随父进程退出（需手工清理才能再次启动核心），登记 I-017。
-  - 本机 D 盘已满（约 12 MB），默认 target 链接报 `LNK1318`；改用 `--target-dir "C:/lanbridge-target"` 完成构建与全部测试（登记 I-018）。
+  - 本机 D 盘测试期间近满（约 12 MB，收尾复核约 5.58 GB），默认 target 链接报 `LNK1318`；改用 `--target-dir "C:/lanbridge-target"` 完成构建与全部测试（登记 I-018）。
   - 全量 `cargo test --lib` 前清除 `HTTP_PROXY` / `HTTPS_PROXY` 等环境变量（订阅下载测试使用 reqwest system-proxy，见 I-016）；既有回环桩测试在全量运行中偶发 `error sending request`（单独运行通过，最终全量 118 passed），登记 I-019，不计入 P2-004 回归。
 

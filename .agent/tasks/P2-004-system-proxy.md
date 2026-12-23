@@ -101,5 +101,5 @@ cd /d/project/loom_pc && pnpm typecheck && pnpm build
   - **测试后核对**：注册表精确恢复为原始快照（`ProxyEnable=1`、`ProxyServer=127.0.0.1:7897`、完整原始 `ProxyOverride`、无 `AutoConfigURL` / `AutoDetect`），Clash Verge 进程（`clash-verge.exe` / `verge-mihomo.exe`）与 `127.0.0.1:7897` 监听均正常；无残留 `lanbridge.exe` / `mihomo*.exe`；测试数据目录、Vite、测试桩与临时 `launch_with_env` 启动器已清理。
 - **已知问题 / 后续（已登记 `issues.md`）**：
   - I-017：强杀应用后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 会成为孤儿进程继续占用 7890/7891/7893/9090，重启应用后再次启动核心会报端口占用（系统代理恢复不受影响）；端到端中强杀后手工清理孤儿进程。后续需在进程管理器（P1-003 范围）用 Job Object 或启动对账清理孤儿。
-  - I-018：本机 D 盘空间耗尽（约 12 MB），默认 target 链接失败 `LNK1318`；本轮全部用 `--target-dir "C:/lanbridge-target"`（约 3.8 GB，位于 C 盘，保留可加速后续构建，可删除）完成构建与测试；需释放 D 盘空间或后续统一 `CARGO_TARGET_DIR`。
+  - I-018：本机 D 盘空间耗尽（实测期间约 12 MB，收尾复核约 5.58 GB），默认 target 链接失败 `LNK1318`；本轮全部用 `--target-dir "C:/lanbridge-target"`（约 3.8 GB，位于 C 盘，保留可加速后续构建，可删除）完成构建与测试；需确认 D 盘空间充足后再用默认 target，或统一 `CARGO_TARGET_DIR`。
   - I-019：既有本地回环桩单测在全量并行 / 串行运行时偶发 `error sending request`，单独运行通过，最终全量 118 passed；待后续排查测试桩独占绑定 / 重试。

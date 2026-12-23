@@ -71,7 +71,7 @@
 - I-013：✅ 已关闭（P2-002 落地 DPAPI 与 URL 脱敏，端到端全文件扫描确认无明文 token）。
 - I-014：✅ 已关闭（P2-004 端到端完成，自动测试不触碰真实注册表，本机原值已核对恢复）。
 - I-017：强杀应用后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 成为孤儿进程占用核心端口，重启应用后再次启动核心需先清理（属 P1-003 进程生命周期，待修复）。
-- I-018：本机 D 盘空间耗尽（约 12 MB），默认 target 链接报 `LNK1318`；当前构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（约 3.8 GB，在 C 盘，可删除），需释放 D 盘或统一配置 target-dir。
+- I-018：本机 D 盘空间测试期间仅剩约 12 MB（收尾复核约 5.58 GB，仍偏低），默认 target 链接报 `LNK1318`；当前构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（约 3.8 GB，在 C 盘，可删除），需确认 D 盘空间或统一配置 target-dir。
 - I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过，最终全量 118 passed）；非 P2-004 引入，待专项排查测试桩。
 - I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置。
 - I-016：父进程环境中的 `HTTP_PROXY` 等代理变量会影响核心测速请求（Agent 探测/脚本启动核心前需清除）；从桌面正常启动应用不受影响。
