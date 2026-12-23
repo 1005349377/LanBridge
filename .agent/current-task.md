@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P2 基础代理进行中 —— P2-001 ✅、P2-002 ✅、P2-003 ✅ 完成；下一步 P2-004
+## 状态：P2 基础代理任务 P2-001 ~ P2-004 全部 ✅ 完成 —— 待 P2 验收；下一步 P3（待用户确认）
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005）；P2 🔄 进行中（P2-001、P2-002、P2-003 完成，P2-004 待开始）
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005）；P2 ✅ 任务全部完成（P2-001、P2-002、P2-003、P2-004），待整体验收；P3 未开始
 - **更新日期**：2026-12-23
-- **版本管理**：P2-003 代码与文档将提交并推送至 `origin/main`（提交哈希见 `git log`）；工作区保持干净。
+- **版本管理**：P2-004 代码与文档提交并推送至 `origin/main`（提交哈希见 `git log`）；工作区保持干净。
 
 ## 已完成阶段
 
@@ -20,14 +20,14 @@
 | P2-001 | 配置元数据与 SQLite 数据层 | P1-005 | 迁移执行器、`profiles`/`app_settings`、配置仓储与最小命令、`ProfileSummary`、清理 `cn` 依赖 | ✅ 完成（2026-12-23） |
 | P2-002 | 订阅 / 本地配置导入、合并与备份（Profiles） | P2-001 | DPAPI URL 凭据、`source.yaml`/`override.yaml`/`config.yaml` 三层合并、`mihomo -t` 校验与备份恢复、自动更新、配置页 | ✅ 完成（2026-12-23） |
 | P2-003 | 代理组与节点运行时、真实延迟测试与切换（Proxies） | P2-002、P1-004 | `/proxies` 白名单读取、节点 server/port 补充、真实延迟测试（单 / 批量）、Selector 切换、代理页 | ✅ 完成（2026-12-23） |
-| P2-004 | Windows 系统代理管理与恢复 | P2-003、P1-003 | 注册表快照 / 恢复 / 外部修改冲突、PAC 处理、停核心与退出 / 崩溃恢复、设置页与仪表盘状态 | ⬜ 待开始 |
+| P2-004 | Windows 系统代理管理与恢复 | P2-003、P1-003 | 注册表快照 / 恢复 / 外部修改冲突、PAC 处理、停核心与退出 / 崩溃恢复、设置页与仪表盘状态 | ✅ 完成（2026-12-23） |
 
 任务卡：
 
 - `.agent/tasks/P2-001-config-database.md`（✅ 实际结果已记录）
 - `.agent/tasks/P2-002-profiles-import-merge.md`（✅ 实际结果已记录）
 - `.agent/tasks/P2-003-proxies-delay-switch.md`（✅ 实际结果与实测结论已记录）
-- `.agent/tasks/P2-004-system-proxy.md`
+- `.agent/tasks/P2-004-system-proxy.md`（✅ 实际结果已记录）
 
 ## P2-002 实际结果（2026-12-23）
 
@@ -53,24 +53,38 @@
 - **前端**：`types/proxy.ts`、`services/tauri.ts` 4 个函数、`hooks/use-proxies.ts`（3s 轮询与测速/切换 mutation）、`features/proxies/ProxiesPage.tsx` 重写（代理组卡片与 Selector 切换、非选择组只读；节点搜索/协议筛选/按延迟排序/单测与批量测速/延迟分档/未测试不显示 0 ms；未运行/未就绪/骨架/失败/空配置状态）、`nav-items.ts` 描述更新。
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **106 passed**（新增 10 项）；`pnpm typecheck` / `pnpm build` 通过；桌面会话 + CDP 端到端 **38 / 38 通过**（未运行/启动就绪/白名单与凭据扫描/搜索筛选排序/真实毫秒与 5152 ms 超时/批量 2 成功 3 失败/参数校验/切换 `PROXY` 与含空格斜杠组名/停止与重启持久化/重启后真实测速）；验证后已关闭应用与桩、清理测试数据、临时启动器与构建缓存。详见任务卡与 D-025。
 
+## P2-004 实际结果（2026-12-23）
+
+- **Rust**：`system/proxy.rs`（`ProxySettingsBackend` + `WindowsRegistryBackend` / `UnsupportedBackend`、`SystemProxyManager` 状态机、状态文件 `<app_data>/system_proxy_state.json` version=1 原子写、存在性快照、冲突不覆盖、PAC 临时清空与恢复、写失败回滚、`sanitize_proxy_server_text` 脱敏）；`models/system.rs`（`SystemProxyStatus` 16 字段含 `appliedActive` / `disabledAutoConfig`）；`AppError::System`；`commands/system.rs` 4 个命令；`stop_mihomo` 终止前恢复 + `RunEvent::Exit` 恢复 + `setup` 启动崩溃兜底；`Cargo.toml` `windows-sys` 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`。
+- **前端**：`types/system.ts`、`utils/system-proxy.ts`、`hooks/use-system-proxy.ts`（2.5s 状态轮询 + enable/disable/forget mutation）、`services/tauri.ts` 4 个 IPC 函数、`use-mihomo-control.ts` 联动刷新；`SettingsPage.tsx` 真实「系统代理」区块（徽标、当前系统代理 / 本应用地址 / 原始设置快照 / 核心状态、按钮禁用 + 原因、PAC 警告、冲突面板「放弃接管」/「重试」、错误提示、其余设置 P3 占位）；新增仪表盘 `SystemProxyCard.tsx`（状态 + 快捷启停 + 冲突引导设置）；`DashboardPage.tsx` / `nav-items.ts` 文案。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **118 passed**（新增 12 项系统代理测试，自动测试不触碰真实 `Internet Settings`；过程中既有回环桩测试偶发失败见 I-019，最终全量 118 passed）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + 真实 Mihomo + 真实系统代理端到端 **51 / 51 通过**、0 控制台错误、截图 01–09（`E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/results.json`）：真实启用写入 `127.0.0.1:7893`、`.NET` 系统代理识别与真实 HTTP 经核心转发（204）、幂等、外部修改冲突与放弃接管、停止核心恢复、正常关闭窗口退出恢复、强杀重启崩溃兜底、强杀 + 外部修改仅释放、PAC 临时清空与恢复、凭据脱敏、IPC 字段白名单且不含 PAC 原文。测试后本机注册表精确恢复原始快照（`ProxyServer=127.0.0.1:7897` 等，Clash Verge 正常）。详见任务卡与 D-026。
+
 ## 当前未解决问题（详见 `.agent/issues.md`）
 
 - I-002：crates.io 直连超时，依赖用户级 rsproxy 镜像。
 - I-004 / I-005：shadcn `cn` 导入需手工修正（`cn` npm 包已移除）；`scroll-area`、`tooltip` 暂未使用。
 - I-006：GitHub Release 直连极慢；核心在线更新需可靠下载 + 校验链路。
-- I-009：`stop_mihomo` 为强制终止（无优雅关闭）；P2-004 恢复系统代理须在强杀前由应用层完成。
+- I-009：`stop_mihomo` 仍为强制终止（无优雅关闭）；P2-004 已在终止前由应用层恢复系统代理（`stop_mihomo` / `RunEvent::Exit`），核心自身落盘完整性仍待优雅关闭。
 - I-010：运行配置 `config.yaml` 中 Controller Secret 明文落盘（仅用户目录、仅回环）。
 - I-011：日志仅核心日志；应用 / 操作日志、级别筛选、清空导出后续接入。
 - I-012：WorkBuddy 会话沙盒内子进程受限；GUI 验证使用桌面会话 + CDP。
 - I-013：✅ 已关闭（P2-002 落地 DPAPI 与 URL 脱敏，端到端全文件扫描确认无明文 token）。
-- I-014：系统代理真实写操作影响当前用户环境（P2-004 需隔离测试 + 知情 + 恢复原值）。
+- I-014：✅ 已关闭（P2-004 端到端完成，自动测试不触碰真实注册表，本机原值已核对恢复）。
+- I-017：强杀应用后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 成为孤儿进程占用核心端口，重启应用后再次启动核心需先清理（属 P1-003 进程生命周期，待修复）。
+- I-018：本机 D 盘空间耗尽（约 12 MB），默认 target 链接报 `LNK1318`；当前构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（约 3.8 GB，在 C 盘，可删除），需释放 D 盘或统一配置 target-dir。
+- I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过，最终全量 118 passed）；非 P2-004 引入，待专项排查测试桩。
 - I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置。
 - I-016：父进程环境中的 `HTTP_PROXY` 等代理变量会影响核心测速请求（Agent 探测/脚本启动核心前需清除）；从桌面正常启动应用不受影响。
 
 ## 清理约定
 
 - 关闭验证用应用后，只删除 `src-tauri/target/debug/incremental` 与 `src-tauri/target/debug/build/lanbridge`，保留依赖缓存；不再整体 `cargo clean`。
+- 环境注意（P2-004 起）：D 盘已满，cargo 构建 / 测试请加 `--target-dir "C:/lanbridge-target"`；`reg.exe` 被本机安全策略拦截，注册表读写用系统 API / 脚本宿主；`HTTP_PROXY` 等变量需在跑全量测试前清除（I-016 / I-019）；桌面端调试二进制位于 `C:/lanbridge-target/debug/lanbridge.exe`（临时启动器需指向该路径）。
 
 ## 下一步
 
-从 **P2-004** 开始：先读 `AGENTS.md`、`.agent/project.md`、本文件与 `.agent/tasks/P2-004-system-proxy.md`（Windows 系统代理管理：HKCU Internet Settings 快照 / 恢复 / 外部修改冲突、PAC 处理、停核心与退出 / 崩溃恢复、设置页与仪表盘状态）。注意 I-014：真实注册表写操作须先记录原值、告知风险并在验证后恢复；自动测试使用内存后端与临时测试键，不修改真实 `Internet Settings`。测试命令：`cargo check`、`cargo test --lib`、`pnpm typecheck`、`pnpm build`，并用桌面会话 + CDP 做验证。
+**P2 基础代理阶段任务（P2-001 ~ P2-004）已全部完成，等待用户确认 P2 验收。** 后续可选方向（需用户确认后再开始，不自动提前进入）：
+
+1. 优先修复 I-017（强杀后 sidecar 孤儿进程，建议 Job Object 或启动清理）与 I-018（释放 D 盘 / 统一 target-dir），并评估排查 I-019。
+2. P3 专业功能：规则、DNS、TUN、进程分流、开机启动、系统托盘、备份恢复（按 `PROJECT_SPEC.md` 拆分任务卡）。
+3. 回归方式：`cargo check --lib`、`cargo test --lib`、`pnpm typecheck`、`pnpm build`，桌面会话 + CDP 端到端（参考本目录 `E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/` 脚本与 `--target-dir` 约定）。

@@ -5,11 +5,11 @@
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
 //! 当前阶段：P2 基础代理（P2-001 配置元数据与 SQLite 数据层、P2-002 配置导入 / 合并 / 备份与自动更新、
-//! P2-003 代理组与节点运行时 / 真实延迟测试 / 切换）。
+//! P2-003 代理组与节点运行时 / 真实延迟测试 / 切换、P2-004 Windows 系统代理管理与恢复）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
-//! 以及配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
-//! 立即更新、备份列表与恢复）。
+//! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
+//! 立即更新、备份列表与恢复），以及系统代理状态查询 / 启用 / 关闭 / 放弃接管命令。
 
 use tauri::Manager;
 
@@ -28,6 +28,7 @@ use crate::database::Database;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::profiles::service as profile_service;
 use crate::profiles::ProfilePaths;
+use crate::system::proxy::SystemProxyManager;
 
 pub fn run() {
     let app = tauri::Builder::default()
@@ -41,8 +42,16 @@ pub fn run() {
                 .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
             let database = Database::open(&data_dir)?;
             // 启动时尽力让运行配置与当前启用配置一致（失败不阻断启动，保留原配置）
-            profile_service::reconcile_startup_config(&ProfilePaths::new(data_dir), &database);
+            profile_service::reconcile_startup_config(&ProfilePaths::new(data_dir.clone()), &database);
             app.manage(database);
+
+            // 系统代理崩溃兜底恢复：仅当存在上次异常退出残留的状态文件且注册表仍等于本应用
+            // 写入值时恢复原始设置；已被外部修改 / 文件损坏时放弃接管且不改写注册表。
+            let proxy_manager = SystemProxyManager::new(&data_dir);
+            if let Some(message) = proxy_manager.startup_recovery().message() {
+                eprintln!("[lanbridge] 启动系统代理恢复：{message}");
+            }
+            app.manage(proxy_manager);
 
             // 后台自动更新：每 60 秒检查一次到期的远程订阅（失败记录 last_error 并按间隔重试）
             let handle = app.handle().clone();
@@ -76,14 +85,22 @@ pub fn run() {
             commands::profiles::disable_profile,
             commands::profiles::refresh_profile,
             commands::profiles::list_config_backups,
-            commands::profiles::restore_config_backup
+            commands::profiles::restore_config_backup,
+            commands::system::get_system_proxy_status,
+            commands::system::enable_system_proxy,
+            commands::system::disable_system_proxy,
+            commands::system::forget_system_proxy_management
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");
 
     app.run(|app_handle, event| {
-        // 应用退出时确保不遗留 Mihomo 子进程
+        // 应用退出时先按条件恢复本应用接管的系统代理，再确保不遗留 Mihomo 子进程
         if let tauri::RunEvent::Exit = event {
+            let proxy = app_handle.state::<SystemProxyManager>();
+            if let Some(message) = proxy.restore_on_exit().message() {
+                eprintln!("[lanbridge] 应用退出系统代理处理：{message}");
+            }
             app_handle.state::<MihomoProcessManager>().shutdown();
         }
     });

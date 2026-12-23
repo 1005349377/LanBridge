@@ -31,14 +31,15 @@ import { cn } from "@/utils/cn";
 import { formatUptime } from "@/utils/format";
 import { CoreControlCard } from "./CoreControlCard";
 import { RecentLogsCard } from "./RecentLogsCard";
+import { SystemProxyCard } from "./SystemProxyCard";
 
 export function DashboardPage() {
   return (
     <>
       <PageHeader
         title="仪表盘"
-        description="LanBridge 运行总览：后端与核心二进制的真实检测结果、Mihomo 进程启停、Controller 运行状态、异常退出记录与最近核心日志。"
-        badge={<Badge variant="secondary">P1 · 核心已集成</Badge>}
+        description="LanBridge 运行总览：后端与核心二进制的真实检测结果、Mihomo 进程启停、Controller 运行状态、系统代理状态与快捷开关、异常退出记录与最近核心日志。"
+        badge={<Badge variant="secondary">P2 · 核心与系统代理</Badge>}
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -46,6 +47,7 @@ export function DashboardPage() {
         <MihomoCard />
         <CoreControlCard />
         <RecentLogsCard />
+        <SystemProxyCard />
         <RoadmapCard />
       </div>
     </>
@@ -331,7 +333,7 @@ function RoadmapCard() {
       <CardHeader>
         <CardTitle className="text-base">模块路线</CardTitle>
         <CardDescription>
-          按开发阶段划分的功能模块。仪表盘与核心日志已接入真实能力，其余模块在对应阶段接入真实能力前仅提供页面占位。
+          按开发阶段划分的功能模块。仪表盘、代理、配置、核心日志与设置（系统代理）已接入真实能力；其余模块在对应阶段接入真实能力前仅提供页面占位。
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">

@@ -4,9 +4,10 @@
 |---|---|
 | 编号 | P2-004 |
 | 阶段 | P2 · 基础代理 |
-| 状态 | ⬜ 待开始 |
+| 状态 | ✅ 已完成（2026-12-23） |
 | 依赖 | P2-003（代理可用与节点切换）、P1-003（核心停启） |
-| 开始日期 | — |
+| 开始日期 | 2026-12-23 |
+| 完成日期 | 2026-12-23 |
 
 ## 目标
 
@@ -52,13 +53,13 @@
 
 ## 验收标准
 
-- [ ] 核心运行且就绪时可真实启用 / 关闭当前用户系统代理，`ProxyEnable`、`ProxyServer`、`ProxyOverride` 按预期写入并恢复；`AutoConfigURL` 被临时接管后能恢复
-- [ ] 核心未运行 / 未就绪时拒绝启用并给出明确原因；界面按钮禁用并解释
-- [ ] 外部修改检测生效：冲突时不覆盖其他软件设置，界面给出冲突说明与“放弃接管”入口
-- [ ] 停止核心、正常退出应用、强制结束进程后重启三种路径均能恢复原始系统代理；不遗留指向已停止端口的代理地址
-- [ ] 仪表盘与设置页状态来自真实查询，加载 / 失败 / 冲突 / 未就绪 / pending 状态齐全，无伪造开关
-- [ ] 自动测试不修改真实 `Internet Settings`；`cargo check` 0 warning、`cargo test --lib` 通过、`pnpm typecheck` / `pnpm build` 通过；桌面会话端到端验证记录完整（含本机原代理值已恢复的确认）
-- [ ] 文档更新
+- [x] 核心运行且就绪时可真实启用 / 关闭当前用户系统代理，`ProxyEnable`、`ProxyServer`、`ProxyOverride` 按预期写入并恢复；`AutoConfigURL` 被临时接管后能恢复
+- [x] 核心未运行 / 未就绪时拒绝启用并给出明确原因；界面按钮禁用并解释
+- [x] 外部修改检测生效：冲突时不覆盖其他软件设置，界面给出冲突说明与“放弃接管”入口
+- [x] 停止核心、正常退出应用、强制结束进程后重启三种路径均能恢复原始系统代理；不遗留指向已停止端口的代理地址
+- [x] 仪表盘与设置页状态来自真实查询，加载 / 失败 / 冲突 / 未就绪 / pending 状态齐全，无伪造开关
+- [x] 自动测试不修改真实 `Internet Settings`；`cargo check` 0 warning、`cargo test --lib` 通过、`pnpm typecheck` / `pnpm build` 通过；桌面会话端到端验证记录完整（含本机原代理值已恢复的确认）
+- [x] 文档更新
 
 ## 测试命令
 
@@ -66,3 +67,39 @@
 cd src-tauri && cargo check && cargo test --lib
 cd /d/project/loom_pc && pnpm typecheck && pnpm build
 ```
+
+
+---
+
+## 实际结果（2026-12-23）
+
+### 实现
+
+- **后端（Rust）**：
+  - `src-tauri/src/system/proxy.rs`（新）：`ProxySettingsBackend`（`read/write/delete/notify_changed`，键 `ProxyEnable` DWORD、`ProxyServer` / `ProxyOverride` / `AutoConfigURL` SZ，区分存在 / 不存在）；`WindowsRegistryBackend` 使用 `windows-sys`（`RegOpenKeyExW` / `RegQueryValueExW` / `RegCreateKeyExW` / `RegSetValueExW` / `RegDeleteValueW`，RAII 关闭句柄；写后调用 `InternetSetOptionW(INTERNET_OPTION_SETTINGS_CHANGED)` 与 `INTERNET_OPTION_REFRESH`）；非 Windows 使用 `UnsupportedBackend`。`SystemProxyManager`：`status` / `enable` / `disable` / `forget` / `restore_before_core_stop` / `restore_on_exit` / `startup_recovery`；状态文件 `<app_data>/system_proxy_state.json`（version=1、`backup` 记录 4 键原值与存在性、`applied { proxyServer, proxyOverride, disabledAutoConfig, proxyEnable: 1 }`、`appliedAtMs`、`snapshotAtMs`，临时文件 + rename 原子写）；写注册表失败时尝试回滚原值：回滚成功清除状态文件，回滚失败保留快照并返回可重试 / 重启恢复说明。`sanitize_proxy_server_text`：控制字符转空格、按 `;` 分段、`userinfo@` → `***@`（`scheme=userinfo@host` 保留 `scheme=`）、整体截断 ≤256 字符含省略号；状态不返回 `AutoConfigURL` 原文。
+  - `src-tauri/src/models/system.rs`（新）：`SystemProxyStatus`（camelCase）：任务卡字段 + `appliedActive`（当前注册表仍等于本应用 `applied`）与 `disabledAutoConfig`（供前端徽标 / 警告区分状态）。
+  - `src-tauri/src/core/error.rs`：新增 `AppError::System(String)`（「系统错误：…」）。
+  - `src-tauri/src/commands/system.rs`（新）：`get_system_proxy_status`、`enable_system_proxy`、`disable_system_proxy`、`forget_system_proxy_management`（async；`core_availability` 复用 `runtime::query_runtime` 取真实运行 / 就绪与运行时 `mixedPort`，缺失时回退 `MihomoPorts::default().mixed = 7893`，目标 `127.0.0.1:<mixed>`）。
+  - 生命周期：`commands/mihomo.rs::stop_mihomo` 在 `manager.stop()` **之前**调用 `restore_before_core_stop()`（仅注册表仍等于 `applied` 时恢复）；`lib.rs` 的 `setup` 在数据库打开 / 配置对账后创建 `SystemProxyManager` 并执行 `startup_recovery()`（匹配 applied → 恢复并清状态；已被外部修改或状态文件损坏 → 仅清状态不写注册表）；`RunEvent::Exit` 在 `MihomoProcessManager::shutdown()` 之前调用 `restore_on_exit()`；`invoke_handler` 注册 4 个命令。
+  - `Cargo.toml`：`windows-sys` 增加 `Win32_System_Registry`、`Win32_Networking_WinInet` feature（复用既有 `0.101.0` 与 DPAPI 依赖）。
+- **前端**：
+  - `src/types/system.ts`、`src/services/tauri.ts`（4 个 IPC 函数）、`src/utils/system-proxy.ts`（状态徽标语义、启用 / 关闭禁用原因、语义色类名）、`src/hooks/use-system-proxy.ts`（状态 2.5s 轮询；enable / disable / forget mutation，`onSuccess` 写回状态、`onSettled` invalidate 系统代理状态与核心 status / runtime-status）。
+  - `src/features/settings/SettingsPage.tsx`：占位替换为真实「系统代理」区块（状态徽标、当前系统代理 / 本应用应用地址 / 原始设置快照 / 核心状态、启用与关闭按钮（按 `canEnable` / `canDisable` 禁用并说明原因）、PAC 接管提示、冲突 `role="alert"` 与「放弃接管」/「重试」、错误 `role="alert"`、其余设置 P3 占位卡片）；`nav-items.ts` 设置描述更新。
+  - `src/features/dashboard/SystemProxyCard.tsx`（新）：仪表盘真实状态卡片（徽标、当前系统代理、本应用地址、PAC 接管中徽标、快捷启停、冲突时仅提示并跳转设置处理），插入 `RecentLogsCard` 与 `RoadmapCard` 之间；`DashboardPage.tsx` 副标题与路线卡描述更新。
+- **关键行为**：
+  - 首次启用先原子写快照状态文件再写注册表；重复启用且注册表等于 `applied` 幂等（不改 `appliedAtMs` / 文件 / 注册表）；端口变化更新 `applied` 并保留原快照；外部将注册表恢复到备份原值时复用原快照重新接管。
+  - 外部修改（既不等于 `applied` 也不等于备份）时：`enable` 拒绝；`disable` 不覆盖并返回 `conflict=true` 状态；状态文件保留；`forget` 仅删除状态文件。状态文件损坏时禁止启用 / 关闭，仅允许放弃接管。
+  - `AutoConfigURL`：快照记录存在性；启用时仅有原本存在才删除并记 `disabledAutoConfig=true`，关闭 / 停止 / 退出恢复写回；原本不存在则恢复时保持删除。
+  - 核心未运行 / 未就绪时 `enable_system_proxy` 返回可读错误（含「核心未运行」/「尚未就绪」），不触碰注册表。
+- **测试**：
+  - 新增 12 项 `system::proxy::tests`（全部使用 `FakeBackend` 临时目录，不触碰真实 `Internet Settings`，仅适配器测试使用临时键 `HKCU\Software\LanBridge\TestProxySettings` 并在结束时删除）：快照与精确恢复（含原本不存在的键）、空注册表恢复为删除、重复启用幂等与端口变更、备份恢复后重新接管、冲突 / 放弃接管、核心未就绪与非法地址拒绝、停止 / 退出条件恢复、崩溃兜底恢复 / 外部修改释放、损坏状态文件、凭据脱敏与 PAC 原文不泄露、写失败回滚一致性、真实临时注册表键适配器往返与类型校验。
+  - `cargo check --lib`：0 warning；`cargo test --lib`：**118 passed**（最终全量运行；含新增 12 项）。过程中 3 次全量运行出现互不相同的既有本地回环桩测试偶发失败（`mihomo::proxies::tests::stub_batch_limits_concurrency_and_isolates_failures`、`profiles::service::tests::refresh_*`，`error sending request` / 并发时序断言），单独运行均通过、与系统代理新测试无关（见 I-019）。
+  - `pnpm typecheck`、`pnpm build`：通过。
+- **桌面端到端（真实 Mihomo + 真实 Windows 系统代理，桌面会话 + CDP）**：**51 / 51 通过**，0 控制台错误，截图 01–09，结果保存在 `E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/results.json`，原值快照 `original-proxy.json`。
+  - 本机原始值（测试前只读采集）：`ProxyEnable=1`（DWORD）、`ProxyServer=127.0.0.1:7897`、`ProxyOverride=localhost;127.*;192.168.*;10.*;172.16.*;…;172.31.*;*.local;<local>;windows10.microdone.cn`、`AutoConfigURL` / `AutoDetect` 不存在（常驻 Clash Verge 使用 7897）。
+  - 覆盖：未接管状态与按钮禁用原因；导入本地测试配置并启动真实核心（实际 `mixedPort=7893`）；设置页点击启用 → 注册表写入 `127.0.0.1:7893` / `ProxyOverride=localhost;127.*;<local>` / 无 PAC，状态文件结构（`proxyEnable`、`proxyServer`、`proxyOverride`、`autoConfigUrl.exists=false`、`applied`、时间戳）；`.NET GetSystemWebProxy().GetProxy(http://example.test/probe)` 返回 `http://127.0.0.1:7893/`，真实 HTTP 请求经核心转发至本地 HTTP 代理桩（`CONNECT example.test:80` + 隧道内 `GET /probe`，状态 204）；重复启用幂等；外部把 `ProxyServer` 改为 `127.0.0.1:7899` 后状态冲突、关闭不覆盖、启用被拒、设置页冲突面板与仪表盘提示、UI 点击「放弃接管」仅清状态文件、手工恢复原值；`stop_mihomo` 先恢复原值并清状态；关闭窗口正常退出（`RunEvent::Exit`）恢复原值并清状态且核心子进程退出；强杀 `lanbridge.exe` 后注册表保持 `7893`、状态文件保留，重启应用 `setup` 崩溃兜底恢复原值并清状态；强杀 + 外部修改后重启仅释放状态文件不覆盖；注入 `AutoConfigURL=http://127.0.0.1:18873/proxy.pac` 后启用 → 原 PAC 临时清空、`disabledAutoConfig=true` 与状态提示、关闭 → `AutoConfigURL` / `ProxyServer` / `ProxyOverride` 精确恢复；外部 `ProxyServer=http://alice:s3cret-pass@127.0.0.1:7897` 时状态脱敏为 `***@127.0.0.1:7897` 且不含凭据；所有 IPC 返回值字段白名单且不含 PAC 原文。
+  - **测试后核对**：注册表精确恢复为原始快照（`ProxyEnable=1`、`ProxyServer=127.0.0.1:7897`、完整原始 `ProxyOverride`、无 `AutoConfigURL` / `AutoDetect`），Clash Verge 进程（`clash-verge.exe` / `verge-mihomo.exe`）与 `127.0.0.1:7897` 监听均正常；无残留 `lanbridge.exe` / `mihomo*.exe`；测试数据目录、Vite、测试桩与临时 `launch_with_env` 启动器已清理。
+- **已知问题 / 后续（已登记 `issues.md`）**：
+  - I-017：强杀应用后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 会成为孤儿进程继续占用 7890/7891/7893/9090，重启应用后再次启动核心会报端口占用（系统代理恢复不受影响）；端到端中强杀后手工清理孤儿进程。后续需在进程管理器（P1-003 范围）用 Job Object 或启动对账清理孤儿。
+  - I-018：本机 D 盘空间耗尽（约 12 MB），默认 target 链接失败 `LNK1318`；本轮全部用 `--target-dir "C:/lanbridge-target"`（约 3.8 GB，位于 C 盘，保留可加速后续构建，可删除）完成构建与测试；需释放 D 盘空间或后续统一 `CARGO_TARGET_DIR`。
+  - I-019：既有本地回环桩单测在全量并行 / 串行运行时偶发 `error sending request`，单独运行通过，最终全量 118 passed；待后续排查测试桩独占绑定 / 重试。

@@ -87,7 +87,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         path: "/settings",
         title: "设置",
-        description: "基础、代理、核心与网络设置",
+        description: "Windows 系统代理管理与后续设置",
         icon: Settings,
         phase: "P2",
       },

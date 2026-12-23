@@ -20,6 +20,7 @@ use crate::models::mihomo::{
     MihomoConfigInfo, MihomoCoreInfo, MihomoLogsReport, MihomoPorts, MihomoProxiesView,
     MihomoRuntimeStatus, MihomoStatus, PortCheckReport, ProxyDelayBatchResult, ProxyDelayResult,
 };
+use crate::system::proxy::SystemProxyManager;
 
 /// 返回 Mihomo Sidecar 二进制的真实信息：定位路径、SHA-256 校验、`-v` 版本探测。
 /// 找不到文件、校验失败或探测失败时仍返回 `Ok`，由 `status` / `available` / `message` 描述，
@@ -95,8 +96,17 @@ pub fn start_mihomo(app: tauri::AppHandle) -> AppResult<MihomoStatus> {
 }
 
 /// 停止 Mihomo 核心进程（幂等：未运行时直接返回当前状态）。
+///
+/// 在终止核心进程**之前**先按条件恢复本应用接管的 Windows 系统代理（仅当注册表仍等于本应用
+/// 写入值时恢复；检测到外部修改时不覆盖、保留接管状态供设置页展示冲突）；恢复失败不会阻止
+/// 核心停止，核心是否成功停止以返回状态为准。
 #[tauri::command]
-pub fn stop_mihomo(manager: tauri::State<'_, MihomoProcessManager>) -> AppResult<MihomoStatus> {
+pub fn stop_mihomo(app: tauri::AppHandle) -> AppResult<MihomoStatus> {
+    let proxy = app.state::<SystemProxyManager>();
+    if let Some(message) = proxy.restore_before_core_stop().message() {
+        eprintln!("[lanbridge] 停止核心前系统代理处理：{message}");
+    }
+    let manager = app.state::<MihomoProcessManager>();
     manager.stop()
 }
 

@@ -8,3 +8,4 @@
 pub mod app;
 pub mod mihomo;
 pub mod profiles;
+pub mod system;

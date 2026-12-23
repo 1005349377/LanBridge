@@ -61,6 +61,7 @@
 - **原因**：Windows 无窗口控制台子进程缺少可靠关闭信号通道，详见 D-020。
 - **影响**：当前未启用系统代理/TUN，强杀无系统级残留；P1-004 Controller API 无 shutdown 端点。
 - **后续**：若 P2 启用系统代理后需要确保退出前恢复系统设置，应先在应用层恢复代理再终止子进程，或设计独立的优雅关闭通道。
+- **P2-004 现状（2026-12-23）**：系统代理恢复已接入应用层：`stop_mihomo` 在终止核心前调用 `restore_before_core_stop()`，`RunEvent::Exit` 在 `shutdown()` 前调用 `restore_on_exit()`（仅注册表仍等于本应用写入值时恢复，外部修改不覆盖）；核心仍为强制终止（退出码 1），优雅关闭通道未实现，I-009 保留 OPEN（影响仅为核心自身缓存 / 落盘状态，不再影响系统代理恢复）。
 
 ### I-010 · OPEN（低）· Mihomo 运行配置中的 Controller Secret 为明文落盘
 
@@ -99,14 +100,32 @@
 - **处置**：P2-003 探测与桌面端到端脚本启动核心前清除 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` 及小写形式，已记录于 D-025；应用代码保持原样。
 - **后续**：若后续需要支持「核心走系统代理出站」等场景，可在设置中显式配置并说明与延迟测试的相互影响；或在启动核心时评估是否剥离继承的代理环境变量（需避免影响用户预期，待产品决策）。
 
-### I-014 · OPEN（高）· P2-004 真实系统代理写操作影响当前用户环境
+### ~~I-014 · 已关闭（2026-12-23）· P2-004 真实系统代理写操作影响当前用户环境~~
 
-- **现状**：系统代理通过 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 生效；本机可能有其他代理软件（如常驻 Clash 7897）正在使用同一组键。
-- **约束**：
-  - 自动测试不得修改真实 `Internet Settings`：逻辑测试用内存后端，真实注册表适配器仅验证临时测试键（如 `HKCU\Software\LanBridge\TestProxySettings`）并清理。
-  - 启用前必须记录原始值（含存在性）并在停止核心 / 退出 / 崩溃恢复时按规则恢复；检测到外部修改时不得覆盖。
-  - 桌面会话真实端到端验证前需确认当前原值并告知风险，验证结束核对原值已恢复，不残留指向本应用端口的代理。
-- **后续**：P2-004 完成后关闭本问题并在 `issues.md` 记录实测结果。
+- **已完成（P2-004）**：
+  - 自动测试完全不修改真实 `Internet Settings`：状态机测试使用 `FakeBackend` + 临时目录；真实注册表适配器仅在 `HKCU\Software\LanBridge\TestProxySettings` 验证读写 / 删除 / 类型校验并在测试结束清理。
+  - 桌面会话真实端到端（需用户知情）前用只读脚本采集 `original-proxy.json`（本机原值：`ProxyEnable=1`、`ProxyServer=127.0.0.1:7897`、完整 `ProxyOverride`、`AutoConfigURL` / `AutoDetect` 不存在，常驻 Clash Verge 使用 7897）；测试中注入外部修改 / PAC / 带凭据地址后逐项恢复，测试结束核对该快照完全一致，Clash Verge 与 7897 监听正常，无残留 `lanbridge.exe` / `mihomo*.exe` 与测试数据。
+  - 端到端 **51 / 51 通过**：设置页启用写入 `127.0.0.1:7893`（实际 mixedPort）、`.NET GetSystemWebProxy()` 识别并真实 HTTP 经核心转发至本地桩返回 204；冲突不覆盖、`forget` 仅清状态；`stop_mihomo` / 正常退出 / 强杀重启崩溃兜底三种路径恢复原值；PAC 临时清空并恢复；凭据脱敏。详见 P2-004 任务卡、D-026 与 `E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/results.json`。
+
+### I-017 · OPEN（中）· 强制结束应用后 Mihomo sidecar 成为孤儿进程
+
+- **现象**：`taskkill /F` / `Stop-Process -Force` 结束 `lanbridge.exe` 后，由应用启动的 sidecar 进程（实际进程名 `mihomo-x86_64-pc-windows-msvc.exe`）不会随父进程退出，继续监听 7890 / 7891 / 7893 / 9090；重启应用后 `start_mihomo` 因端口被占用失败（「端口 7890 / 7891 / 7893 / 9090 已被其他程序占用」），需手工结束孤儿进程后才能再次启动核心。正常退出应用时 `shutdown()` 会终止 sidecar（端到端 G3 已验证）。
+- **影响**：仅强杀 / 崩溃场景；系统代理本身仍由 `setup` 崩溃兜底恢复（H2 / I1 已验证），但用户强杀后重启应用无法立即启动核心。属 P1-003 进程生命周期遗留缺口。
+- **当前处置**：P2-004 端到端在强杀后记录并手工清理孤儿进程后继续测试；应用代码未改进程管理。
+- **后续**：在 `mihomo/process.rs` 使用 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）或将 sidecar 绑定到父进程生命周期，或在启动对账时按 PID / 端口识别并清理本应用遗留的 sidecar；需在 P1-003 范围补测试。
+
+### I-018 · OPEN（环境 / 高）· 本机 D 盘空间耗尽导致默认 target 链接失败
+
+- **现象**：本机 `D:` 约 74 GB 已用满（仅剩约 12 MB），`cargo build` 链接阶段报 `LNK1318: 非意外的 PDB 错误: FILE_SYSTEM`；删除仓库内自有构建产物后空间几乎不回收（D 盘还有用户自有数据，未清理）。
+- **当前处置**：本轮全部构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（C 盘约 39 GB 可用），产物约 3.8 GB，保留以加速后续构建（位于仓库外，可安全删除）；调试可执行文件位于 `C:/lanbridge-target/debug/lanbridge.exe`。
+- **影响**：后续任务若直接运行 `cargo check/test/build` 仍会在 D 盘链接失败；桌面端验证启动器需指向 C 盘 target 产物。
+- **后续**：释放 D 盘空间（至少数 GB）后恢复默认 target；或在用户确认后统一配置 `CARGO_TARGET_DIR` / `.cargo/config.toml`；建议定期清理 D 盘非本项目大文件但不得在未确认时删除。
+
+### I-019 · OPEN（低）· 既有本地回环桩单测在全量运行时偶发 `error sending request`
+
+- **现象**：2026-12-23 运行 `cargo test --lib` 全量（默认并行与 `--test-threads=1` 均出现过）时，偶尔有 1–2 个既有测试失败且每次不同：`mihomo::proxies::tests::stub_batch_limits_concurrency_and_isolates_failures`（`slow-*` 请求 `error sending request` 或并发时序断言）、`profiles::service::tests::refresh_updates_source_and_reports_failure_without_corrupting_state` / `refresh_of_enabled_profile_updates_runtime_config_and_backs_up`（`订阅下载失败：请求失败（error sending request）`）。单独运行对应测试均通过；P2-004 新增 12 项测试每次全量均通过；最终全量运行 **118 passed / 0 failed**。
+- **排查**：相关客户端已 `.no_proxy()`（Controller 与测试桩客户端）；失败集中在本地 `127.0.0.1` 临时端口桩服务，疑为 Windows 回环临时端口 / 监听冲突或桩服务端并发接受 / 关闭时序；非 P2-004 引入。全量测试前需清除 `HTTP_PROXY` 等环境变量（订阅下载使用 system-proxy，见 I-016）。
+- **后续**：后续专项排查测试桩（监听独占标志 / 端口重试 / 服务端响应写完后的关闭时序），或为易受时序影响的桩测试增加单测重试；不影响应用功能与系统代理验收。
 
 ## 已关闭
 
@@ -127,3 +146,4 @@
 | — | P1-005 退出记录退出码重复显示 | 前端在 `message` 已含「退出码」时不再追加 | 2026-12-23 |
 | — | `package.json` 误装未使用的 `cn` 依赖 | P2-001 执行 `pnpm remove cn`，`typecheck` / `build` 复验通过 | 2026-12-23 |
 | I-013 | 订阅 URL 凭据未落地 DPAPI | P2-002 落地 DPAPI 密文 + URL 脱敏；测试与桌面端到端全文件扫描确认无明文 token | 2026-12-23 |
+| I-014 | P2-004 真实系统代理写操作影响当前用户环境 | P2-004 实测完成：自动测试不触碰真实 Internet Settings（FakeBackend + 临时键）；桌面端到端 51/51，本机原值（Clash Verge 127.0.0.1:7897）已核对恢复，详见任务卡 / D-026 | 2026-12-23 |

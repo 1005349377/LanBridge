@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P2-003 完成时的真实代码结构；后续任务随实现更新。
+> 当前文档描述 P2-004 完成时的真实代码结构；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -22,7 +22,7 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-## 2. 前端结构（P2-003 实际）
+## 2. 前端结构（P2-004 实际）
 
 | 路径 | 职责 |
 |---|---|
@@ -38,18 +38,20 @@
 | `src/components/layout/nav-items.ts` | 导航配置（路径、标题、图标、计划阶段）——单一数据源 |
 | `src/components/common/PageHeader.tsx` | 页头（标题/描述/徽标/操作区） |
 | `src/components/common/ModulePlaceholder.tsx` | 未实现模块占位：仅展示计划能力，声明无演示数据 |
-| `src/features/dashboard/DashboardPage.tsx` | 仪表盘：接入真实后端信息、核心二进制检测、核心控制与最近核心日志 |
+| `src/features/dashboard/DashboardPage.tsx` | 仪表盘：接入真实后端信息、核心二进制检测、核心控制、最近核心日志与系统代理状态卡片（`SystemProxyCard` 位于最近日志与路线卡之间）；副标题 / 路线卡说明同步 |
 | `src/features/dashboard/CoreControlCard.tsx` | 核心启停：启动/停止按钮、运行状态横幅、PID/运行时长/Controller 可达/版本一致/配置摘要、上次退出记录（手动停止/异常） |
 | `src/features/dashboard/RecentLogsCard.tsx` | 最近 12 条真实核心日志、落盘错误提示、日志文件路径与大小、跳转日志页 |
+| `src/features/dashboard/SystemProxyCard.tsx` | 系统代理概览卡片：状态徽标（外部开启 / 本应用已开启 / 接管冲突 / 未开启）、当前系统代理、本应用地址、PAC 接管中徽标、快捷启用 / 关闭（不可用时禁用并说明原因）、冲突提示并引导前往设置页（不提供覆盖按钮），与设置页共用 `get_system_proxy_status` 查询 |
 | `src/features/logs/LogsPage.tsx` | 核心日志页：最近 500 条、2s 自动刷新开关、关键词过滤、落盘路径/大小、加载/失败/空/无匹配状态 |
 | `src/features/profiles/ProfilesPage.tsx` | 配置页：本地 YAML / 远程订阅导入卡片（文件读取、5 MB 前端预检、自动更新档位）、配置列表（骨架/错误重试/空态；启用/停用/立即更新/重命名/删除二次确认；来源/启用/自动更新徽标、脱敏地址、缺凭据与 `lastError` 提示）、运行配置备份（时间/大小/恢复二次确认）、页面级 success/warning `notice`（`restartRequired` 提示重启核心）与 `ErrorBanner` |
+| `src/features/settings/SettingsPage.tsx` | 设置页：`PageHeader`「P2 · 系统代理」+ 真实「系统代理」区块（状态徽标、当前系统代理 / 本应用应用地址 / 原始设置快照 / 核心状态、启用 / 关闭按钮按 `canEnable` / `canDisable` 禁用并解释、PAC 临时清空警告、冲突 `role=alert` 面板含「放弃接管」/「重试」、操作失败 `role=alert`、非冲突 message 横幅）+「其余设置（未开放）」P3 / 后续阶段占位卡片，不展示假开关 |
 | `src/features/proxies/ProxiesPage.tsx` | 代理页：真实代理组卡片（类型徽标、可手动切换 / 由核心自动选择、当前选择；Selector 成员点击切换与切换中状态；非 Selector 只读）、节点列表（搜索名称 / 服务器、协议筛选、按延迟排序、单测 / 批量测速、延迟语义分档与未测试状态、失败原因）、未运行 / 未就绪 / 骨架 / 失败重试 / 空配置引导状态与底部说明 |
-| 其余 `src/features/<模块>/` | 仅占位（rules / chains / connections / settings，声明计划阶段，无演示数据） |
-| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`）；`use-proxies`（`PROXIES_VIEW_KEY = ["proxies","view"]` 3s 轮询、单测 / 批测 mutation `onSettled` 刷新视图、切换 mutation `onSuccess` 写入最新视图并 `onSettled` 刷新视图与核心运行状态） |
+| 其余 `src/features/<模块>/` | 仅占位（rules / chains / connections，声明计划阶段，无演示数据） |
+| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop，`onSettled` 同时 invalidate 系统代理状态）；`use-system-proxy`（`SYSTEM_PROXY_STATUS_KEY = ["system","proxy","status"]` 2.5s 轮询、`useEnableSystemProxy` / `useDisableSystemProxy` / `useForgetSystemProxyManagement` mutation：`onSuccess` 写入返回状态、`onSettled` invalidate 系统代理状态与核心 status / runtime-status）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`）；`use-proxies`（`PROXIES_VIEW_KEY = ["proxies","view"]` 3s 轮询、单测 / 批测 mutation `onSettled` 刷新视图、切换 mutation `onSuccess` 写入最新视图并 `onSettled` 刷新视图与核心运行状态） |
 | `src/stores/app-store.ts` | Zustand + persist：`theme`、`sidebarCollapsed`（localStorage key `lanbridge-ui`） |
-| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()`、`getMihomoProxies()`、`testProxyDelay()`、`testProxiesDelay()`、`selectProxy()` |
-| `src/types/app.ts` / `mihomo.ts` / `profile.ts` / `proxy.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult`、`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult` 等，均 camelCase） |
-| `src/utils/cn.ts` / `error.ts` / `format.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化（`formatTime` / `formatDateTime` 用于备份与视图更新时间） |
+| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()`、`getMihomoProxies()`、`testProxyDelay()`、`testProxiesDelay()`、`selectProxy()`、`getSystemProxyStatus()`、`enableSystemProxy()`、`disableSystemProxy()`、`forgetSystemProxyManagement()` |
+| `src/types/app.ts` / `mihomo.ts` / `profile.ts` / `proxy.ts` / `system.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult`、`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult`、`SystemProxyStatus` 等，均 camelCase） |
+| `src/utils/cn.ts` / `error.ts` / `format.ts` / `system-proxy.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化（`formatTime` / `formatDateTime` 用于备份、视图更新时间与快照时间）；系统代理状态徽标语义（`summarizeSystemProxy`）、禁用原因（`systemProxyEnableHint` / `systemProxyDisableHint`）与静态语义色类 `SYSTEM_PROXY_TONE_CLASS` |
 | `src/index.css` | Tailwind v4 入口、shadcn 语义变量（neutral + 蓝色强调、明暗双主题、状态色） |
 
 ### 状态分工
@@ -57,6 +59,7 @@
 - **Zustand**：纯客户端 UI 偏好（主题、侧边栏折叠），持久化到 localStorage。
 - **TanStack Query**：所有来自 Rust 后端的异步数据，不做本地副本写回。
 - 业务数据后续统一由 Rust 为唯一事实来源；SQLite 只存业务元数据与设置。
+- **P2-004 现状**：系统代理状态只来自 `get_system_proxy_status`（设置页与仪表盘卡片共用 `useSystemProxyStatus` 2.5s 轮询，按钮禁用依据后端 `canEnable` / `canDisable` 并展示原因）；启用 / 关闭 / 放弃接管经 IPC mutation 后刷新系统代理状态与核心运行状态；`AutoConfigURL` 原文与凭据永不进入前端。
 - **P2-003 现状**：配置页与代理页均接入真实 IPC；`ProxiesPage` 通过 `use-proxies` 轮询 `get_mihomo_proxies`（3s），测速与切换 mutation 刷新视图与核心运行状态；节点与延迟全部来自运行中 Mihomo，未测节点显示「未测试」而非 0 ms；切换后的选择由核心 `store-selected` 持久化。`src/types/proxy.ts` 与 Rust 模型对应；业务数据以后端 + SQLite / 核心为唯一事实来源，前端不做本地副本写回（测速结果仅作为会话内展示缓存，核心未就绪即清空）。
 
 ### 路由表
@@ -70,28 +73,30 @@
 | `/chains` | 链式代理 | P4 |
 | `/connections` | 连接 | P4 |
 | `/logs` | 日志 | P1（核心日志已接入；应用/操作日志后续接入） |
-| `/settings` | 设置 | P2 起逐步开放 |
+| `/settings` | 设置 | P2（系统代理真实管理已接入；其余设置后续阶段开放） |
 
-## 3. Rust 桌面服务层（P2-003 实际）
+## 3. Rust 桌面服务层（P2-004 实际）
 
 ```text
 src-tauri/
 ├─ migrations/0001_init.sql  初始 Schema：schema_migrations、profiles、app_settings、部分唯一索引
 ├─ src/
 ├─ main.rs            仅调用 lanbridge_lib::run()（release 隐藏控制台）
-├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → reconcile_startup_config → manage(Database)（失败中止启动）+ 后台 auto_update_loop + invoke_handler；RunEvent::Exit 清理子进程
+├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → reconcile_startup_config → SystemProxyManager::new + startup_recovery（崩溃兜底恢复 / 释放，日志）→ manage(Database) / manage(SystemProxyManager)（失败中止启动）+ 后台 auto_update_loop + invoke_handler（含系统代理 4 命令）；RunEvent::Exit 先 restore_on_exit 再 MihomoProcessManager::shutdown
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs、get_mihomo_proxies、test_proxy_delay、test_proxies_delay、select_proxy（P2-003）
+│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo、stop_mihomo（终止核心前调用 restore_before_core_stop）、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs、get_mihomo_proxies、test_proxy_delay、test_proxies_delay、select_proxy（P2-003）、系统代理恢复编排（P2-004）
+│  ├─ system.rs       get_system_proxy_status、enable_system_proxy、disable_system_proxy、forget_system_proxy_management；core_availability 复用 runtime::query_runtime 取真实运行 / 就绪与 mixedPort（缺失回退 MihomoPorts::default().mixed），启用地址 127.0.0.1:<mixed>（P2-004）
 │  └─ profiles.rs     list_profiles、rename_profile、delete_profile、import_local_profile、import_remote_profile、enable_profile、disable_profile、refresh_profile、list_config_backups、restore_config_backup（P2-002）
 ├─ core/
-│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）、Proxy（「代理错误：」）等变体
+│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）、Proxy（「代理错误：」）、System（「系统错误：」，P2-004）等变体
 │  └─ time.rs         统一 now_ms()（Unix 毫秒）
 ├─ models/
 │  ├─ app_info.rs     AppInfo、BackendHealth（camelCase 序列化）
 │  ├─ mihomo.rs       MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo、ControllerVersion、MihomoRuntimeConfig、MihomoRuntimeStatus、MihomoLogStream、MihomoLogEntry、MihomoLogsReport、MihomoProxiesView、ProxyGroupView、ProxyNodeView、ProxyDelayResult、ProxyDelayBatchResult
-│  └─ profile.rs      ProfileSourceType、ProfileRecord（内部）、ProfileSummary（IPC，不含 credential_ref）、DeletedProfile（含 restart_required）、ProfileMutationResult、ConfigBackupEntry、ConfigRestoreResult
+│  ├─ profile.rs      ProfileSourceType、ProfileRecord（内部）、ProfileSummary（IPC，不含 credential_ref）、DeletedProfile（含 restart_required）、ProfileMutationResult、ConfigBackupEntry、ConfigRestoreResult
+│  └─ system.rs       SystemProxyStatus（platformSupported / managedByApp / enabled / appliedActive / currentProxyServer? / appliedAddress? / appliedAtMs? / snapshotAtMs? / conflict / hasAutoConfigUrl / disabledAutoConfig / coreRunning / coreReady / canEnable / canDisable / message?；camelCase，不含 AutoConfigURL 原文与凭据）
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/config.rs   最小托管配置生成（复用 compose）、随机 Secret、`ensure_runtime_config` 复用已有合法配置、原子写入
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
@@ -112,7 +117,9 @@ src-tauri/
 │  ├─ mod.rs          Database（Mutex<Connection>，foreign_keys=ON、WAL、busy_timeout=5s）、DatabaseError
 │  ├─ migrations.rs   内嵌迁移列表（include_str!）、schema_migrations 幂等执行、逐版本事务、拒绝高版本数据库
 │  └─ profiles.rs     NewProfile、名称校验（trim、1–120 字符）、insert/get/list/rename/delete/set_enabled/update_source_state/update_file_path；事务内唯一启用 + 部分唯一索引兜底
-├─ system/mod.rs      P2/P3 占位：系统代理、TUN、开机启动、托盘
+├─ system/
+│  ├─ mod.rs          P2-004 已实现模块入口（proxy）；TUN / 开机启动 / 托盘为 P3 占位
+│  └─ proxy.rs        ProxySettingsBackend（read/write/delete/notify_changed）、WindowsRegistryBackend（windows-sys：HKCU Internet Settings 4 键读写 / 删除 + InternetSetOptionW 通知，非 Windows UnsupportedBackend）、SystemProxyManager（status/enable/disable/forget/restore_before_core_stop/restore_on_exit/startup_recovery）、<app_data>/system_proxy_state.json（version=1、backup 存在性快照、applied、appliedAtMs/snapshotAtMs 原子写）、写入失败回滚、currentProxyServer 脱敏；FakeBackend 测试不触碰真实 Internet Settings
 ├─ chain/mod.rs       P4 占位：链式代理（先验证 dialer-proxy）
 └─ security/
    ├─ mod.rs          安全模块入口（redact / credentials）
@@ -127,7 +134,7 @@ src-tauri/
 3. `LogStore::record`：追加写入 `<data_dir>/mihomo/logs/core.log`（UTF-8 文本，超 2 MiB 轮转为 `core.log.1`），同时进入内存环形缓冲；写失败记录 `fileError` 并继续保留内存数据。
 4. 前端通过 `get_mihomo_logs(limit)` 读取内存缓冲快照（`MihomoLogsReport`，含 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`）；只读内存，不解析历史文件（I-011）。
 
-### IPC 契约（P2-003）
+### IPC 契约（P2-004）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -156,12 +163,16 @@ src-tauri/
 | `test_proxy_delay` | `name: string`, `url?: string`, `timeoutMs?: number`（1000–10000，默认 5000；url 默认 `http://www.gstatic.com/generate_204`） | `AppResult<ProxyDelayResult { name, ok, delayMs, error, testedAtMs, url }>` | 核心侧 `GET /proxies/{name}/delay` 真实测速（节点 / 组均可）；超时与失败以 `ok=false` + 分类后可读 `error` 返回；非法参数 / 未运行返回 `AppError::Proxy`；不伪造延迟 |
 | `test_proxies_delay` | `names: string[]`（1–200）, `url?: string`, `timeoutMs?: number` | `AppResult<ProxyDelayBatchResult { results: ProxyDelayResult[], url, timeoutMs, testedAtMs }>` | 并发上限 4（`Semaphore`），结果顺序与 `names` 一致，单项失败隔离；空列表 / 超 200 / 非法名称、URL、超时返回可读错误 |
 | `select_proxy` | `group: string`, `name: string` | `AppResult<MihomoProxiesView>` | 读取确认组存在且为 `Selector`、目标在 `all` 内 → 必要时 `PUT /proxies/{group}`（UTF-8 JSON，路径编码）→ 重读确认 `now == name` 并返回最新视图；非 Selector / 非成员 / 组不存在 / 核心拒绝均返回可读错误；持久化交核心 `store-selected` |
+| `get_system_proxy_status` | 无（`AppHandle` 解析托管状态） | `SystemProxyStatus` | async；只读查询当前用户注册表与本应用接管状态；`coreRunning/coreReady` 来自 `runtime::query_runtime`；不回传 `AutoConfigURL` 原文（仅 `hasAutoConfigUrl`）；`currentProxyServer` 脱敏且 ≤256 字符；损坏状态返回 `conflict=true, managedByApp=true` 并提示放弃接管 |
+| `enable_system_proxy` | 无（`AppHandle`） | `AppResult<SystemProxyStatus>` | async；要求核心运行且 Controller 就绪（否则「系统错误：Mihomo 核心未运行… / 尚未就绪…」）；目标 `127.0.0.1:<运行时 mixedPort 或默认 7893>`；首次先写状态文件快照（含 `AutoConfigURL` 存在性）再写注册表；当前等于 applied 时幂等；外部修改 / 损坏状态拒绝且不覆盖；有 PAC 被临时清空时 `disabledAutoConfig=true` 与提示 |
+| `disable_system_proxy` | 无（`AppHandle`） | `AppResult<SystemProxyStatus>` | async；未受管幂等返回；当前等于 applied 时按快照精确恢复（写回存在的原值 / 删除原本不存在的键 / 恢复 PAC）并删状态文件；已被外部修改时不写注册表并返回 `conflict=true` 状态；损坏状态返回错误引导放弃接管 |
+| `forget_system_proxy_management` | 无（`AppHandle`） | `AppResult<SystemProxyStatus>` | async；放弃接管：仅删除状态文件，不修改注册表，返回最新状态 |
 
 ### 安全配置
 
 - `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
 - `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
-- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起）；未引入 `tauri-plugin-sql`。
+- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`）；未引入 `tauri-plugin-sql`。
 
 ## 4. 数据流（P0 示例：后端状态展示）
 
@@ -200,11 +211,20 @@ src-tauri/
 4. 切换：`useSelectProxy` → `select_proxy` 读取 `/proxies` 校验组与成员 → `PUT /proxies/{group}`（UTF-8 JSON）→ 重新读取完整视图确认 `now` 已变为目标 → 返回最新视图供前端直接写入缓存并刷新运行状态。
 5. 选择持久化由 Mihomo `profile.store-selected: true` 写 `<app_data_dir>/mihomo/cache.db` 完成；应用不写 SQLite、不保存选择副本。
 
+### 系统代理管理与恢复数据流（P2-004 已接入）
+
+1. `SettingsPage` 的系统代理区块与仪表盘 `SystemProxyCard` 均通过 `useSystemProxyStatus()`（2.5s）调用 `get_system_proxy_status` → Rust `SystemProxyManager::status(core)`。
+2. `status` 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`WindowsRegistryBackend`）与 `<app_data>/system_proxy_state.json`，计算 `enabled / appliedActive / conflict / disabledAutoConfig / hasAutoConfigUrl` 等；无状态文件时 `canEnable = core.ready`；受管时 `canEnable = core.ready && !conflict && !appliedActive`、`canDisable = !conflict`；损坏状态文件视为冲突并禁止启用 / 关闭。
+3. 启用：`useEnableSystemProxy()` → `enable_system_proxy` → 校验核心运行 / 就绪 / 回环地址 → 首次快照（`backup` 4 键存在性 + 值）写状态文件 → 写 `ProxyEnable=1`、`ProxyServer=127.0.0.1:<mixed>`、`ProxyOverride=localhost;127.*;<local>`、删除 `AutoConfigURL` → `InternetSetOptionW` 通知 → 返回新状态；重复启用且当前等于 applied 幂等；外部修改返回可读错误。
+4. 关闭 / 放弃接管：`disable_system_proxy` 仅在当前等于 applied 时按快照精确恢复（保留 / 删除键、PAC 恢复）并删状态文件；`forget_system_proxy_management` 仅删状态文件；冲突时 UI 展示「放弃接管」与「重试」，不提供覆盖。
+5. 生命周期：`stop_mihomo` 在终止核心前调用 `restore_before_core_stop()`；`RunEvent::Exit` 在 `shutdown()` 前调用 `restore_on_exit()`；两者仅当注册表仍等于 applied 时恢复；`setup` 执行 `startup_recovery()`：残留且匹配 applied → 恢复并清状态；已被修改 / 损坏 → 仅清状态不写注册表。
+6. 状态文件 `<app_data>/system_proxy_state.json` 带 `version: 1`，原子写（临时文件 + rename）；不保存凭据或 PAC 内容。
+
 ## 5. 构建与打包
 
 - 开发：`pnpm tauri dev`（Vite 固定端口 1420，Rust debug 构建）。
 - 前端构建：`pnpm build` → `dist/`。
 - 打包配置：`bundle.active = true`，`targets = "all"`（P5 阶段细化 Windows 安装包配置）。
 - `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`：固定的 Mihomo v1.19.35 Sidecar（SHA-256 见 `mihomo/binary.rs`）；`bundle.externalBin = ["binaries/mihomo"]`；**不纳入 Git**（`.gitignore` 忽略 `*.exe`），克隆后用 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）按固定版本 + SHA-256 下载。
-- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3 提供编辑 UI）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
+- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/system_proxy_state.json`（系统代理接管快照 / 期望状态，P2-004，仅本机）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3 提供编辑 UI）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
 - `src-tauri/migrations/0001_init.sql` 为当前初始 Schema，新迁移按版本递增新增文件并在 `database/migrations.rs` 的 `MIGRATIONS` 中登记。

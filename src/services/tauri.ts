@@ -18,6 +18,7 @@ import type {
   ProxyDelayBatchResult,
   ProxyDelayResult,
 } from "@/types/proxy";
+import type { SystemProxyStatus } from "@/types/system";
 
 /**
  * 前端访问 Rust 后端的唯一入口。
@@ -170,4 +171,26 @@ export function testProxiesDelay(
 /** 切换 Selector 组当前节点；返回重新读取后的最新代理视图 */
 export function selectProxy(group: string, name: string): Promise<MihomoProxiesView> {
   return call<MihomoProxiesView>("select_proxy", { group, name });
+}
+
+/* ------------------------------ 系统代理（system proxy） ------------------------------ */
+
+/** 读取当前用户系统代理与本应用接管状态（只读；不含 AutoConfigURL 原文） */
+export function getSystemProxyStatus(): Promise<SystemProxyStatus> {
+  return call<SystemProxyStatus>("get_system_proxy_status");
+}
+
+/** 启用系统代理（要求核心运行且 Controller 就绪；首次接管先记录原始设置快照） */
+export function enableSystemProxy(): Promise<SystemProxyStatus> {
+  return call<SystemProxyStatus>("enable_system_proxy");
+}
+
+/** 关闭系统代理（仅在注册表仍等于本应用写入值时按原始快照恢复；外部修改不覆盖） */
+export function disableSystemProxy(): Promise<SystemProxyStatus> {
+  return call<SystemProxyStatus>("disable_system_proxy");
+}
+
+/** 放弃系统代理接管（只清除状态文件，不修改当前注册表） */
+export function forgetSystemProxyManagement(): Promise<SystemProxyStatus> {
+  return call<SystemProxyStatus>("forget_system_proxy_management");
 }

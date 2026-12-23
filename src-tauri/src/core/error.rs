@@ -36,6 +36,10 @@ pub enum AppError {
     #[error("代理错误：{0}")]
     Proxy(String),
 
+    /// Windows 系统代理读取 / 修改 / 恢复失败（消息不含任何凭据或 Secret）
+    #[error("系统错误：{0}")]
+    System(String),
+
     /// 本地数据层错误（消息由数据层生成，不包含 SQL 参数值或凭据）
     #[error("数据错误：{0}")]
     Database(String),

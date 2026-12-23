@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { startMihomo, stopMihomo } from "@/services/tauri";
 import type { MihomoStatus } from "@/types/mihomo";
+import { SYSTEM_PROXY_STATUS_KEY } from "@/hooks/use-system-proxy";
 
 /**
  * 仅刷新与核心运行态相关的查询，避免触发核心二进制校验（SHA-256）等昂贵查询重跑。
@@ -15,6 +16,8 @@ function useMihomoControlMutation(mutationFn: () => Promise<MihomoStatus>) {
         queryClient.invalidateQueries({ queryKey: ["mihomo", "status"] }),
         queryClient.invalidateQueries({ queryKey: ["mihomo", "runtime-status"] }),
         queryClient.invalidateQueries({ queryKey: ["mihomo", "logs"] }),
+        // 停止核心会在终止进程前按条件恢复系统代理，启动 / 停止后同步刷新系统代理状态
+        queryClient.invalidateQueries({ queryKey: SYSTEM_PROXY_STATUS_KEY }),
       ]);
     },
   });

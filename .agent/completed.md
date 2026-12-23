@@ -4,6 +4,29 @@
 
 ---
 
+## P2-004 · 2026-12-23 · Windows 系统代理管理与恢复
+
+- **任务卡**：`.agent/tasks/P2-004-system-proxy.md`
+- **范围**：
+  - `src-tauri/src/system/proxy.rs`（新）：`ProxySettingsBackend` 可替换后端 + 真实 `WindowsRegistryBackend`（`windows-sys`：`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` DWORD / `ProxyServer` / `ProxyOverride` / `AutoConfigURL` SZ，区分值存在 / 不存在；写后 `InternetSetOptionW(INTERNET_OPTION_SETTINGS_CHANGED)` + `(INTERNET_OPTION_REFRESH)`；RAII 关闭句柄；非 Windows `UnsupportedBackend`）；`SystemProxyManager`（`status` / `enable` / `disable` / `forget` / `restore_before_core_stop` / `restore_on_exit` / `startup_recovery`）；状态文件 `<app_data>/system_proxy_state.json`（原子写，`version: 1`、`backup` 记录 4 键原值与存在性、`applied { proxyServer, proxyOverride, disabledAutoConfig, proxyEnable: 1 }`、`appliedAtMs`、`snapshotAtMs`）；`ProxyEnable` 仅接受 DWORD、其余仅接受 SZ，类型异常可读报错；`ProxyOverride = localhost;127.*;<local>`；写失败回滚原值，回滚失败保留快照并提示重试 / 重启恢复；`sanitize_proxy_server_text` 脱敏凭据并截断 ≤256 字符。
+  - `src-tauri/src/models/system.rs`（新）：`SystemProxyStatus`（16 字段，任务卡字段 + `appliedActive` / `disabledAutoConfig`）；`core/error.rs` 新增 `AppError::System`（「系统错误：…」）。
+  - `src-tauri/src/commands/system.rs`（新）：`get_system_proxy_status`、`enable_system_proxy`、`disable_system_proxy`、`forget_system_proxy_management`；`core_availability` 复用 `runtime::query_runtime` 取真实核心运行 / 就绪与运行时 `mixedPort`（回退 `MihomoPorts::default().mixed = 7893`），目标 `127.0.0.1:<mixed>`。
+  - 生命周期：`commands/mihomo.rs::stop_mihomo` 在终止核心前调用 `restore_before_core_stop()`；`lib.rs` 的 `setup` 打开数据库 / 配置对账后创建 `SystemProxyManager` 并执行 `startup_recovery()`、`app.manage`；`RunEvent::Exit` 在 `MihomoProcessManager::shutdown()` 前调用 `restore_on_exit()`；`invoke_handler` 注册 4 个命令。
+  - `Cargo.toml`：`windows-sys` 增加 `Win32_System_Registry`、`Win32_Networking_WinInet`。
+  - 前端：`types/system.ts`、`services/tauri.ts` 4 个 IPC 函数、`utils/system-proxy.ts`（徽标语义 / 禁用原因）、`hooks/use-system-proxy.ts`（状态 2.5s 轮询，enable/disable/forget mutation，`onSuccess` 写回状态、`onSettled` invalidate 状态与核心 status/runtime-status）、`hooks/use-mihomo-control.ts` 刷新时同时 invalidate 系统代理状态；`SettingsPage.tsx` 占位替换为真实「系统代理」区块（状态徽标、当前系统代理 / 本应用应用地址 / 原始设置快照 / 核心状态、启用 / 关闭按钮禁用与原因、PAC 接管提示、冲突面板「放弃接管」/「重试」、错误提示、其余设置 P3 占位卡片）；新增 `features/dashboard/SystemProxyCard.tsx`（仪表盘状态与快捷启停，冲突时引导到设置处理）；`DashboardPage.tsx`、`nav-items.ts` 文案更新。
+- **关键行为**：
+  - 启用要求核心运行且 Controller 就绪；首次接管先写快照状态文件再写注册表；重复启用且注册表仍等于 applied 幂等（不改 `appliedAtMs` / 文件 / 注册表）；目标端口变化时更新 applied 并保留原快照；外部已把注册表恢复为备份原值时沿用原快照重新接管。
+  - 外部修改（既不等于 applied 也不等于备份）时：启用被拒；关闭不覆盖且返回 `conflict=true`；状态文件保留；状态文件损坏时禁止启用 / 关闭；`forget`（放弃接管）仅清状态文件、从不写注册表。
+  - PAC：快照记录 `AutoConfigURL` 存在性；原本存在则启用期间临时删除并记 `disabledAutoConfig=true`，关闭 / 停止核心 / 退出时写回；原本不存在则恢复时保持删除。状态只返回 `hasAutoConfigUrl` 布尔，从不返回 PAC 原文。
+  - 恢复条件严格：仅当前注册表等于 applied 时才按快照精确恢复（写回存在的原值、删除原本不存在的键、恢复 DWORD / SZ 类型）；正常退出由 `RunEvent::Exit`、异常退出由下次 `setup` 的 `startup_recovery` 兜底；外部修改或损坏状态在启动时仅释放状态文件不覆盖。
+- **验证**：
+  - `cargo check --lib` 0 warning；`cargo test --lib` **118 passed**（新增 12 项 `system::proxy::tests`：FakeBackend 状态机全套 + 临时注册表键适配器真实读写/删除/类型校验并清理；自动测试不触碰真实 `Internet Settings`）；`pnpm typecheck`、`pnpm build` 通过。
+  - 桌面会话 + CDP 真实核心 + 真实系统代理端到端 **51 / 51 通过**、0 控制台错误、截图 01–09（`E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/results.json`）：设置页启用 → 注册表 `ProxyEnable=1` / `ProxyServer=127.0.0.1:7893`（实际 mixedPort）/ `ProxyOverride=localhost;127.*;<local>`、状态文件结构正确；`.NET GetSystemWebProxy().GetProxy` 指向 7893，真实 HTTP 请求经核心转发到本地代理桩返回 204；重复启用幂等；外部修改冲突（UI + IPC 均不覆盖，`forget` 仅清状态）；`stop_mihomo` 前恢复；正常关闭窗口退出恢复；强杀重启崩溃兜底恢复；强杀 + 外部修改重启仅释放；注入 PAC 后启用临时清空并可关闭恢复；外部带凭据 `ProxyServer` 脱敏；IPC 不泄露 PAC 原文。
+  - **本机原值已恢复**：`ProxyEnable=1`、`ProxyServer=127.0.0.1:7897`、完整原始 `ProxyOverride`（含 `windows10.microdone.cn`）、`AutoConfigURL` / `AutoDetect` 不存在；Clash Verge 运行正常；无遗留测试进程 / 数据目录。
+- **遗留 / 后续**：I-017（强杀应用后 sidecar mihomo 成为孤儿进程占用端口，需在进程管理器侧修复）；I-018（本机 D 盘耗尽，构建改用 `--target-dir C:/lanbridge-target`）；I-019（既有回环桩单测在全量运行时偶发失败，最终 118 passed）；I-014 已关闭。
+
+---
+
 ## P2-003 · 2026-12-23 · 代理组与节点运行时、真实延迟测试与切换（Proxies）
 
 - **任务卡**：`.agent/tasks/P2-003-proxies-delay-switch.md`
