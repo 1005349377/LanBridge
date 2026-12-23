@@ -4,6 +4,32 @@
 
 ---
 
+## P2-002 · 2026-12-23 · 订阅 / 本地配置导入、合并与备份（Profiles）
+
+- **任务卡**：`.agent/tasks/P2-002-profiles-import-merge.md`
+- **范围**：
+  - 依赖：`serde_yaml_ng 0.10.0`（有序 YAML 解析 / 输出）、`windows-sys 0.101.0`（DPAPI 最小 feature）、`reqwest 0.12` 增加 `system-proxy`。
+  - 安全：`security/credentials.rs`（当前用户 DPAPI `CryptProtectData` / `CryptUnprotectData` + `CRYPTPROTECT_UI_FORBIDDEN`，密文 `secrets/<ref>.bin` 原子写，明文 ≤8 KiB / 密文 ≤64 KiB，ref 校验）；`redact::sanitize_url`（userinfo / 敏感查询参数 / 敏感 fragment → `***`）。
+  - 配置域：`profiles/{mod,compose,validate,backup,remote,service}.rs`；`models/profile.rs` 新增 `ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult` 与 `DeletedProfile.restart_required`；`AppError::Profile`；`mihomo/config.rs` 复用合并器并新增 `ensure_runtime_config`（启动不覆盖合并配置）。
+  - 命令（`commands/profiles.rs` 重写并注册）：`list_profiles`、`rename_profile`、`delete_profile`、`import_local_profile`、`import_remote_profile`、`enable_profile`、`disable_profile`、`refresh_profile`、`list_config_backups`、`restore_config_backup`（移除 `set_enabled_profile`）。
+  - 启动与后台：`lib.rs` 启动对账 `reconcile_startup_config` + `auto_update_loop`（60 s，首 tick 跳过）。
+  - 前端：`types/profile.ts`、`services/tauri.ts`、`hooks/use-profiles.ts`、`features/profiles/ProfilesPage.tsx` 重写（导入 / 列表 / 启用停用 / 立即更新 / 重命名 / 删除二次确认 / 备份恢复 / 状态横幅）；`Sidebar` 阶段 `P2`、`nav-items.ts` 配置页描述更新。
+- **关键行为**：
+  - 合并优先级：应用托管参数 > `custom/override.yaml` > `source.yaml`；托管键（端口、allow-lan、bind-address、`external-controller*`、secret、mode、log-level、profile）恒为应用值；订阅 `tun` / `listeners` 剥离；`rules` = override 在前 + 订阅在后；输出 `profile.store-selected: true`；无启用配置回退 P1 最小配置。
+  - 启用 / 恢复 / 停用 / 删除：候选写 `mihomo/config.yaml.candidate` → 真实 `mihomo -t`（`VALIDATE_TIMEOUT = 40s`）→ 通过后备份当前 `config.yaml`（`mihomo/backups/config-<ms>.yaml`，≤5 份）→ 原子 rename；失败保留旧配置并返回脱敏的关键错误行；核心运行中变更返回 `restartRequired`，不自动重启。
+  - 远程订阅：仅 http/https，URL ≤2048，响应 ≤5 MiB（Content-Length 预检 + 流式计数），重定向 ≤5，连接 10s / 总 40s；完整 URL 经 DPAPI 加密保存，仅脱敏 URL 进 DB / IPC / 界面；错误与 `last_error` 脱敏且不含 URL。
+  - 刷新：单飞守卫防并发；启用配置刷新成功且运行配置变化时更新 `source.yaml` 与 `config.yaml`（安装失败回滚 `source.yaml`），失败保留旧源文件与旧配置并写脱敏 `lastError`。
+  - 自动更新：仅 `remote + enabled + interval > 0`；以 `max(updated_at, last_updated_at)` 起算，失败后从 `updated_at` 重新计时；写 `lastError` 后按间隔重试。
+- **验证**：
+  - `cargo check --lib`：0 warning；`cargo test --lib`：**96 passed**（新增 43 项，含真实 `mihomo -t` 与真实 `mihomo` 进程用例）。
+  - `pnpm typecheck`、`pnpm build`：通过。
+  - 桌面会话 + WebView2 CDP 端到端（真实应用 + 真实核心 + 本地 stub 订阅服务，43 项断言 42 通过，唯一未计数项为脚本错误文案断言过严，拒绝行为正确）：本地合法 / 非法 / 残缺配置导入与 `mihomo -t` 拒绝；远程订阅导入脱敏、HTTP 500 / 非法协议失败不落库；启用生成合并运行配置并启动核心（`v1.19.35`，`ready=true`，`mode=rule/allowLan=false/mixedPort=7893`）；核心运行中更新提示重启并同步 `source.yaml` / `config.yaml`；本地配置启用、备份（≤5 份）与 UI 恢复；UI 停用回退最小配置；UI 删除清理源目录、密文与记录；无明文 token、无控制台异常。
+  - 补充验收 11/11：真实 `custom/override.yaml` 合并（非托管键生效、规则前置、托管键不可覆写、更新订阅后 override 保留）；`secrets/sub-*.bin` 为 DPAPI 密文且全数据目录（15 文件）无明文 token；删除后密文清理。
+  - 自动更新真实循环实测（`p2-002-e2e/auto-update-live.mjs`，pass）：间隔 60 s 的启用远程订阅前 8 s 不立即触发，启用后约 92 s 由后台循环自动刷新 1 次（stub 请求 +1），`lastUpdatedAt` 更新、`lastError=null`，运行配置仍有效、备份保持 5 份；验证后清理成功。
+- **未做/遗留**：`override.yaml` 无编辑 UI（P3）；订阅含 GEOIP 规则且无本地 geodata 时校验会联网下载失败（I-015）；配置 diff / 剪贴板导入未做。
+
+---
+
 ## P2-001 · 2026-12-23 · 配置元数据与 SQLite 数据层
 
 - **任务卡**：`.agent/tasks/P2-001-config-database.md`

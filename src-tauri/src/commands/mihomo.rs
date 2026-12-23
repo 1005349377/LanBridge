@@ -52,7 +52,7 @@ pub fn prepare_mihomo_config(app: tauri::AppHandle) -> AppResult<MihomoConfigInf
     let working_dir = data_dir.join(config::WORKING_DIR_NAME);
     let ports_config = MihomoPorts::default();
 
-    let outcome = config::write_runtime_config(&working_dir, &ports_config)
+    let outcome = config::ensure_runtime_config(&working_dir, &ports_config)
         .map_err(|err| AppError::Internal(format!("写入 Mihomo 运行配置失败：{err}")))?;
 
     let port_check = ports::check_ports(&ports_config);

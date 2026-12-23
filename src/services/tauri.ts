@@ -6,6 +6,13 @@ import type {
   MihomoRuntimeStatus,
   MihomoStatus,
 } from "@/types/mihomo";
+import type {
+  ConfigBackupEntry,
+  ConfigRestoreResult,
+  DeletedProfile,
+  ProfileMutationResult,
+  ProfileSummary,
+} from "@/types/profile";
 
 /**
  * 前端访问 Rust 后端的唯一入口。
@@ -60,4 +67,64 @@ export function stopMihomo(): Promise<MihomoStatus> {
 /** 读取本次会话的核心日志（已脱敏）与落盘信息；limit 省略时后端默认返回 200 条 */
 export function getMihomoLogs(limit = 200): Promise<MihomoLogsReport> {
   return call<MihomoLogsReport>("get_mihomo_logs", { limit });
+}
+
+/* ------------------------------ 配置（profile） ------------------------------ */
+
+/** 列出全部配置（不含凭据与完整 URL） */
+export function listProfiles(): Promise<ProfileSummary[]> {
+  return call<ProfileSummary[]>("list_profiles");
+}
+
+/** 重命名配置 */
+export function renameProfile(id: string, name: string): Promise<ProfileSummary> {
+  return call<ProfileSummary>("rename_profile", { id, name });
+}
+
+/** 删除配置（清理源文件、凭据密文；启用中的配置会回退运行配置） */
+export function deleteProfile(id: string): Promise<DeletedProfile> {
+  return call<DeletedProfile>("delete_profile", { id });
+}
+
+/** 导入本地 YAML 文本（内容由前端读取文件后传入，后端校验大小与格式） */
+export function importLocalProfile(name: string, content: string): Promise<ProfileSummary> {
+  return call<ProfileSummary>("import_local_profile", { name, content });
+}
+
+/** 导入远程订阅（完整 URL 仅经 IPC 传给 Rust 并用 DPAPI 加密保存） */
+export function importRemoteProfile(
+  name: string,
+  url: string,
+  autoUpdateInterval: number,
+): Promise<ProfileSummary> {
+  return call<ProfileSummary>("import_remote_profile", {
+    name,
+    url,
+    autoUpdateInterval,
+  });
+}
+
+/** 启用配置（合并 + 真实 mihomo -t 校验 + 备份替换运行配置） */
+export function enableProfile(id: string): Promise<ProfileMutationResult> {
+  return call<ProfileMutationResult>("enable_profile", { id });
+}
+
+/** 停用配置（若为启用配置，运行配置回退为最小托管配置） */
+export function disableProfile(id: string): Promise<ProfileMutationResult> {
+  return call<ProfileMutationResult>("disable_profile", { id });
+}
+
+/** 立即更新远程订阅（与后台自动更新共用逻辑） */
+export function refreshProfile(id: string): Promise<ProfileMutationResult> {
+  return call<ProfileMutationResult>("refresh_profile", { id });
+}
+
+/** 列出运行配置备份（最新在前，最多 5 份） */
+export function listConfigBackups(): Promise<ConfigBackupEntry[]> {
+  return call<ConfigBackupEntry[]>("list_config_backups");
+}
+
+/** 恢复指定运行配置备份（先校验、再备份当前配置并替换） */
+export function restoreConfigBackup(fileName: string): Promise<ConfigRestoreResult> {
+  return call<ConfigRestoreResult>("restore_config_backup", { fileName });
 }

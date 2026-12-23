@@ -47,7 +47,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         path: "/profiles",
         title: "配置",
-        description: "订阅与本地 YAML 配置管理",
+        description: "订阅导入、三层合并、自动更新与配置备份",
         icon: Layers,
         phase: "P2",
       },

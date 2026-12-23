@@ -222,3 +222,28 @@
 - **`core/time.rs`**：统一 `now_ms()`，`mihomo/{logs,process,runtime}.rs` 与数据库共用，移除三处重复实现。
 - **预留未调用项**：`NewProfile`、`NewProfile::new`、`insert_profile`、`update_profile_source_state`、`update_profile_file_path`、`ProfileSourceType::as_str` 在 P2-001 非测试构建中暂无调用方，暂以 `#[allow(dead_code)]` 标注并注明 P2-002 使用；P2-002 接入后应移除标注。
 - **验证**：`cargo test --lib` 53 passed；`pnpm typecheck` / `pnpm build` 通过；桌面会话启动后真实 DB 文件、WAL、表、索引、迁移记录与重启幂等均已实测（CDP 实测 4 个命令与错误文本）。
+
+## D-024 · 2026-12-23 · P2-002 配置导入、三层合并、真实校验与凭据保护
+
+- **YAML 库选型**：`serde_yaml_ng 0.10.0`（`serde_yaml` 停更后的维护分支；`Mapping` 为有序映射，保留顶层键顺序；解析错误通过 `location()` 提供行列）。注意其 `to_string` 对普通字符串不再加引号，`mihomo/config.rs` 的 `secret: <value>` 测试断言同步调整；YAML 内容按字符串原样保存，不做回写。
+- **三层合并（`profiles/compose.rs`）**：
+  - 优先级（高 → 低）：应用托管运行参数 → `custom/override.yaml` → 启用配置 `source.yaml`。
+  - 托管键集合 `MANAGED_KEYS`：`port`、`socks-port`、`mixed-port`、`allow-lan`、`bind-address`、`external-controller`（及 `external-controller*` 前缀）、`secret`、`mode`、`log-level`、`profile`；始终由应用值写入，订阅 / override 中的同名键被忽略。`ipv6` 仅在合并层无显式值时才写入托管默认值（避免覆盖合法显式配置）。
+  - 订阅与 override 中 `tun` / `listeners` 一律剥离（P3 前不允许经订阅启用入站 / TUN）。
+  - 非托管顶层键：override 覆盖同名键（大小写不敏感匹配），未提及的保留；`rules` 单独合并为 override 规则在前 + 订阅规则在后（用户规则优先）；`profile.store-selected: true` 固定写入；输出带中文说明头注释。
+  - 无启用配置或源为空时回退最小托管配置，兼容 P1 测试；`mihomo/config.rs::render_config` 与 `ensure_runtime_config` 复用同一合并器，`process.rs` / `prepare_mihomo_config` 启动前不再覆盖已有合法合并配置。
+  - 结构校验 `validate_structure` 在导入时执行（顶层映射、`rules` 字符串列表、`proxies` / `proxy-groups` 项非空 `name`、已知段类型等）；语义合法性交给真实 `mihomo -t`。
+- **校验与替换**：候选写入 `mihomo/config.yaml.candidate` → `mihomo -t -d <working_dir> -f <candidate>`（隐藏窗口、并发读取输出、25 ms 轮询、`VALIDATE_TIMEOUT = 40s`）→ 失败删除候选并保留旧 `config.yaml`，汇总 error 关键行（≤5 行、每行 ≤300 字符、统一脱敏）；成功后备份当前 `config.yaml` 到 `mihomo/backups/config-<ms>.yaml`（保留最新 5 份）→ 原子 rename。恢复备份走同一校验流程，先备份当前配置再替换；内容相同则跳过替换。
+- **超时取 40s 的原因**：Mihomo 在配置含 `GEOIP` / `GEOSITE` 等规则且本地缺少 geodata 时，`-t` 阶段会尝试联网下载 geodata，单次连接超时约 20 s；20 s 上限会得到笼统的「校验超时」且存在竞态，40 s 可返回 Mihomo 的真实错误行（如 `rules[...] error: can't download MMDB`）。离线环境该配置仍会校验失败，这是 Mihomo 自身行为（I-015 / I-006）。
+- **凭据保护**：`security/credentials.rs` 使用 Windows DPAPI 当前用户范围 + `CRYPTPROTECT_UI_FORBIDDEN`；明文上限 8 KiB、密文文件上限 64 KiB；引用名 `sub-<uuid.simple()>` 仅允许 `[A-Za-z0-9_-]{1,64}`；密文 `secrets/<ref>.bin` 通过 `.tmp` 原子写；错误不含明文。完整订阅 URL 只存在于内存与密文文件中，`source_url` 仅存 `sanitize_url` 结果；`credential_ref` 不进入 IPC / 日志。
+- **URL 脱敏**：`sanitize_url` 保留 scheme/host/path，authority 中 `userinfo@` 替换为 `***@`，敏感查询参数（复用 `SENSITIVE_KEYS`）值替换为 `***`，含敏感键值的 fragment 整体替换；非 URL 或解析失败文本截断兜底。
+- **远程下载**：`reqwest 0.12` 开启 `system-proxy`（仍保留 rustls 证书校验）；仅 http/https，URL ≤2048 字符，响应 ≤5 MiB（Content-Length 预检 + 流式累计），重定向 ≤5，连接 10s / 总 40s，UA `LanBridge/<version>`；非 2xx 返回状态码错误；空响应体、非法 UTF-8、超限均分类报错；错误构造经 `without_url()` + 脱敏，测试断言错误不含 URL / token；下载成功先做结构校验再入库，失败清理目录 / 凭据 / 记录。
+- **刷新与自动更新**：
+  - 单飞：`OnceLock<Mutex<HashSet<String>>>` + RAII `FlightGuard`，同一配置并发刷新直接返回「该配置正在更新中」。
+  - 刷新成功更新 `source.yaml`；启用配置还需重新合成 + `mihomo -t` + 替换 `config.yaml`（先写源再安装，安装失败回滚源文件）；任一步失败保留旧源与旧配置，`last_error` 记录脱敏摘要（`sanitize_log_line`，≤500 字符），`last_updated_at` 保持旧值；成功后清空 `last_error` 并写 `last_updated_at`。
+  - 到期判定 `is_auto_update_due`：仅 `source_type = remote`、`enabled` 且 `auto_update_interval > 0`；以 `max(updated_at, last_updated_at)` 为上次尝试时间，失败后从 `updated_at` 重算重试窗口；间隔校验 0 或 60 s–30 天。
+  - 后台循环 `auto_update_loop` 每 60 s 检查（tokio interval 首次 tick 立即完成，先消费一次避免启动即触发）；`auto_update_tick` 为同步测试入口；核心运行状态只影响结果语义（核心运行中不自动重启核心，仅更新文件，由界面提示重启）。
+  - 删除启用配置时先回退最小托管配置再删记录并清理 `profiles/<id>` 与 `secrets/<ref>.bin`。
+- **启动对账**：`lib.rs` 打开数据库后调用 `reconcile_startup_config`，存在启用配置时尽力重新合成 `config.yaml`（失败不阻断启动，沿用旧文件）。
+- **前端**：TanStack Query 键 `["profiles","list"]`（5 s，感知后台自动更新与 `lastError`）与 `["profiles","backups"]`（15 s）；所有写操作 `onSettled` 同时刷新两类查询（含失败：可能已部分生效）；`useProfileMutation` 错误类型定为 `Error` 以便 JSX 渲染。`restartRequired` 仅在页面顶部 warning 横幅提示到仪表盘停止并重启核心，不自动重启；备份恢复与删除均需二次确认；`ErrorBanner` 使用 `role="alert"`。
+- **未做**：`override.yaml` 编辑 UI 属 P3；配置 diff、多配置并行、剪贴板导入暂不做。

@@ -2,10 +2,12 @@
 //!
 //! 已实现：
 //! - `redact`：日志脱敏（ANSI 清理、已知 Secret 替换、URL 凭据与查询参数、
-//!   敏感键值、Authorization / Bearer 令牌、单行截断），供核心日志采集与后续日志模块复用。
+//!   敏感键值、Authorization / Bearer 令牌、单行截断）与 `sanitize_url`（展示用脱敏 URL）；
+//! - `credentials`：Windows DPAPI（当前用户范围、禁止 UI 提示）密文保存订阅 URL 等凭据，
+//!   数据库仅保存引用名（`credential_ref`）。
 //!
 //! 计划职责：
-//! - Windows DPAPI / Credential Manager 封装，用于保存订阅凭据、代理密码等秘密；
 //! - Controller 随机 Secret 的安全存储与配置文件权限收紧。
 
+pub mod credentials;
 pub mod redact;

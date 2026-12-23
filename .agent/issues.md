@@ -81,11 +81,16 @@
 - **影响**：仅影响 Agent 在会话沙盒内直接启动应用做启停验证；用户正常双击/从桌面启动不受影响。后续 Agent 验证启停请使用桌面会话启动，或直接以 `cargo test` 覆盖。
 - **后续**：若后续自动化测试需要 GUI 级验证，可改用桌面会话启动 + 远程调试，不再依赖会话沙盒内的子进程创建。
 
-### I-013 · OPEN（高）· 订阅 URL 凭据尚未落地 DPAPI，禁止明文入库
+### ~~I-013 · 已关闭（2026-12-23）· 订阅 URL 凭据落地 DPAPI，禁止明文入库~~
 
-- **现状**：P2-001 已建立 `profiles` 表并预留 `credential_ref` 列，但尚无真实订阅 URL / 凭据写入（`source_url` 为可空、`credential_ref` 为空），DPAPI 封装尚未实现。
-- **约束**：P2-002 必须完成 `security/credentials.rs`（当前用户范围 DPAPI + 密文文件 `<app_data>/secrets/<ref>.bin`），`source_url` 只保存脱敏 URL，完整 URL（含 token / 账号密码 / 订阅路径敏感段）仅以密文文件保存；`credential_ref` 不进入 IPC（`ProfileSummary` 仅 `hasCredential`）。
-- **检查**：P2-002 完成后需有测试断言 SQLite、IPC 返回值、`last_error`、日志中均不含完整 URL 与凭据值。
+- **已完成（P2-002）**：`security/credentials.rs` 使用当前用户范围 DPAPI（`CryptProtectData` / `CryptUnprotectData` + `CRYPTPROTECT_UI_FORBIDDEN`）加密完整订阅 URL，密文写入 `<app_data>/secrets/sub-<uuid>.bin`（仅当前用户可解密）；`profiles.source_url` 只存 `sanitize_url` 后的脱敏地址，`credential_ref` 仅内部使用，`ProfileSummary` 只返回 `hasCredential`。
+- **验证**：`cargo test --lib` 覆盖 DPAPI 往返、密文文件不含明文、敏感 URL 脱敏、刷新失败 `last_error` 不含 URL；桌面端到端扫描 `%APPDATA%\com.lanbridge.desktop` 全部 15 个文件（DB / WAL / 密文 / 配置 / 日志 / 备份）无明文 token，IPC 列表与界面仅展示 `token=***`，删除配置后密文同步清理。详见任务卡 P2-002 与 D-024。
+
+### I-015 · OPEN（低）· 含 GEOIP / GEOSITE 规则的配置在缺少 geodata 时校验与启动需联网下载
+
+- **现象**：`mihomo -t` 或启动核心时，若配置包含 `GEOIP` / `GEOSITE` 规则且 `mihomo/` 工作目录下缺少 `geoip.metadb` / `geosite.dat`，Mihomo 会尝试从 GitHub 下载；本机对 GitHub 直连超时（同 I-006），约 20 s 后失败并报 `rules[...] error: can't download MMDB`。
+- **当前处置**：`VALIDATE_TIMEOUT` 设为 40 s，使该失败返回 Mihomo 的真实错误行而不是笼统的「校验超时」；校验失败保留旧运行配置。含此类规则的订阅在离线环境无法启用 / 启动核心，属核心自身依赖。
+- **后续**：后续阶段可考虑在设置中提供 geodata 预置 / 镜像下载（固定哈希校验）并放入 `mihomo/` 工作目录，或提示用户缺少 geodata；不在 P2 范围。
 
 ### I-014 · OPEN（高）· P2-004 真实系统代理写操作影响当前用户环境
 
@@ -114,3 +119,4 @@
 | — | `.gitignore` 的 `logs` 规则误忽略 `src/features/logs/` | 改为 `/logs`（仅忽略仓库根目录），日志页在 P1-005 首次入库 | 2026-12-23 |
 | — | P1-005 退出记录退出码重复显示 | 前端在 `message` 已含「退出码」时不再追加 | 2026-12-23 |
 | — | `package.json` 误装未使用的 `cn` 依赖 | P2-001 执行 `pnpm remove cn`，`typecheck` / `build` 复验通过 | 2026-12-23 |
+| I-013 | 订阅 URL 凭据未落地 DPAPI | P2-002 落地 DPAPI 密文 + URL 脱敏；测试与桌面端到端全文件扫描确认无明文 token | 2026-12-23 |

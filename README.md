@@ -6,9 +6,9 @@ Windows 10/11 x64 专业级网络代理客户端，基于 Tauri 2 + React 19 + R
 
 ## 当前状态
 
-- **阶段**：P0、P1 完成并验收；P2（基础代理）进行中：P2-001 配置元数据与 SQLite 数据层完成，下一步 P2-002 订阅/本地配置导入合并、P2-003 代理运行时与延迟测试、P2-004 系统代理
-- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`、`list_profiles`、`rename_profile`、`set_enabled_profile`、`delete_profile`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页；SQLite 数据层（`<app_data_dir>/lanbridge.db`，迁移管理、`profiles`/`app_settings` 表、配置元数据仓储）
-- **尚未实现**：订阅 / 本地配置导入与合并、配置页、节点与延迟测试、系统代理（P2-002 ~ P2-004）；规则/链式代理/连接等后续阶段功能；应用与操作日志、日志级别筛选/清空导出（后续任务，见 `.agent/issues.md` I-011）
+- **阶段**：P0、P1 完成并验收；P2（基础代理）进行中：P2-001 配置元数据与 SQLite 数据层、P2-002 订阅/本地配置导入、三层合并、真实 `mihomo -t` 校验与备份恢复、自动更新及配置页已完成，下一步 P2-003 代理运行时与延迟测试、P2-004 系统代理
+- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`、`list_profiles`、`rename_profile`、`delete_profile`、`import_local_profile`、`import_remote_profile`、`enable_profile`、`disable_profile`、`refresh_profile`、`list_config_backups`、`restore_config_backup`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页；SQLite 数据层（`<app_data_dir>/lanbridge.db`）；配置页（本地 YAML / 远程订阅导入、DPAPI 保护订阅 URL、`source.yaml` / `custom/override.yaml` / `config.yaml` 三层合并、真实 `mihomo -t` 校验与失败保留旧配置、运行配置备份与恢复、后台自动更新）
+- **尚未实现**：节点与延迟测试、代理组切换与代理页（P2-003）；系统代理管理（P2-004）；规则/链式代理/连接等后续阶段功能；应用与操作日志、日志级别筛选/清空导出（后续任务，见 `.agent/issues.md` I-011）
 
 ## 环境要求（Windows）
 
@@ -53,10 +53,11 @@ cd src-tauri && cargo check   # Rust 编译检查
 │     ├─ core/              核心基础设施（错误类型等）
 │     ├─ models/            跨层数据模型
 │     ├─ mihomo/            核心集成（P1）
-│     ├─ system/            系统集成（P2/P3）
+│     ├─ profiles/          配置导入、三层合并、真实校验、备份与自动更新（P2-002）
+│     ├─ system/            系统集成（P2/P4）
 │     ├─ chain/             链式代理（P4）
 │     ├─ database/          SQLite 数据层（P2-001：Database、迁移执行器、profiles 仓储）
-│     └─ security/          凭据与脱敏（P1/P2）
+│     └─ security/          凭据与脱敏（P1 redact / P2 DPAPI credentials）
 ├─ scripts/
 │  └─ fetch-mihomo.ps1      按固定版本 + SHA-256 下载 Mihomo 核心二进制
 └─ .agent/                  项目管理文档（进度、架构、决策、问题）

@@ -16,8 +16,7 @@ pub enum ProfileSourceType {
 }
 
 impl ProfileSourceType {
-    /// 写入数据库 / 展示用的稳定字符串值（P2-002 导入流程使用）。
-    #[allow(dead_code)]
+    /// 写入数据库 / 展示用的稳定字符串值（`profiles` 导入与仓储使用）。
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Local => "local",
@@ -101,12 +100,42 @@ impl From<&ProfileRecord> for ProfileSummary {
     }
 }
 
-/// 删除配置的结果：返回源文件路径供上层清理磁盘文件。
+/// 删除配置的结果：返回源文件路径供上层清理磁盘文件，以及是否需要重启核心。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedProfile {
     pub id: String,
     pub file_path: Option<String>,
+    /// 删除的是启用配置且核心正在运行时为 true（运行配置已回退为最小托管配置）
+    pub restart_required: bool,
+}
+
+/// 启用 / 停用 / 刷新配置的结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileMutationResult {
+    pub profile: ProfileSummary,
+    /// 运行配置已变更且核心正在运行：需要重启核心后生效（不自动重启）
+    pub restart_required: bool,
+    /// 本次操作是否修改了 `mihomo/config.yaml`
+    pub runtime_config_changed: bool,
+}
+
+/// 运行配置备份条目（`list_config_backups` 返回值）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigBackupEntry {
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub created_at_ms: u64,
+}
+
+/// 恢复运行配置备份的结果（`restore_config_backup` 返回值）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigRestoreResult {
+    pub restored_from: String,
+    pub restart_required: bool,
 }
 
 #[cfg(test)]

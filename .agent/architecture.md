@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P2-001 完成时的真实代码结构；后续任务随实现更新。
+> 当前文档描述 P2-002 完成时的真实代码结构；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -22,7 +22,7 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-## 2. 前端结构（P1-005 实际；P2-001 未改前端源码，仅 `pnpm remove cn`）
+## 2. 前端结构（P2-002 实际）
 
 | 路径 | 职责 |
 |---|---|
@@ -42,11 +42,13 @@
 | `src/features/dashboard/CoreControlCard.tsx` | 核心启停：启动/停止按钮、运行状态横幅、PID/运行时长/Controller 可达/版本一致/配置摘要、上次退出记录（手动停止/异常） |
 | `src/features/dashboard/RecentLogsCard.tsx` | 最近 12 条真实核心日志、落盘错误提示、日志文件路径与大小、跳转日志页 |
 | `src/features/logs/LogsPage.tsx` | 核心日志页：最近 500 条、2s 自动刷新开关、关键词过滤、落盘路径/大小、加载/失败/空/无匹配状态 |
-| 其余 `src/features/<模块>/` | 仅占位（声明计划阶段，无演示数据） |
-| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop mutation，`onSettled` 刷新状态/运行状态/日志） |
+| `src/features/profiles/ProfilesPage.tsx` | 配置页：本地 YAML / 远程订阅导入卡片（文件读取、5 MB 前端预检、自动更新档位）、配置列表（骨架/错误重试/空态；启用/停用/立即更新/重命名/删除二次确认；来源/启用/自动更新徽标、脱敏地址、缺凭据与 `lastError` 提示）、运行配置备份（时间/大小/恢复二次确认）、页面级 success/warning `notice`（`restartRequired` 提示重启核心）与 `ErrorBanner` |
+| 其余 `src/features/<模块>/` | 仅占位（proxies / rules / chains / connections / settings，声明计划阶段，无演示数据） |
+| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`） |
 | `src/stores/app-store.ts` | Zustand + persist：`theme`、`sidebarCollapsed`（localStorage key `lanbridge-ui`） |
-| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()` |
-| `src/types/app.ts` / `src/types/mihomo.ts` | 与 Rust 返回结构对应的 TS 类型（含 `MihomoLogEntry`、`MihomoLogsReport`、`MihomoRuntimeStatus` 等） |
+| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()` |
+| `src/types/app.ts` / `mihomo.ts` / `profile.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult` 等，均 camelCase） |
+| `src/utils/cn.ts` / `error.ts` / `format.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/日期格式化（`formatDateTime` 用于配置与备份时间） |
 | `src/utils/cn.ts` / `error.ts` / `format.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化 |
 | `src/index.css` | Tailwind v4 入口、shadcn 语义变量（neutral + 蓝色强调、明暗双主题、状态色） |
 
@@ -55,7 +57,7 @@
 - **Zustand**：纯客户端 UI 偏好（主题、侧边栏折叠），持久化到 localStorage。
 - **TanStack Query**：所有来自 Rust 后端的异步数据，不做本地副本写回。
 - 业务数据后续统一由 Rust 为唯一事实来源；SQLite 只存业务元数据与设置。
-- **P2-001 现状**：前端依赖已移除未使用的 `cn 0.5.2`；配置元数据 4 个命令（`list_profiles` 等）已注册但尚未接入任何页面，`ProfilesPage` 仍为占位，P2-002 接入。
+- **P2-002 现状**：配置页已接入真实 IPC；`ProfilesPage` 通过 `use-profiles` 轮询 `list_profiles`（5s）与 `list_config_backups`（15s），所有写操作 `onSettled` 同时刷新两类查询；`src/types/profile.ts` 与 Rust 模型对应；业务数据以后端 + SQLite 为唯一事实来源，前端不做本地副本写回。
 
 ### 路由表
 
@@ -63,48 +65,58 @@
 |---|---|---|
 | `/dashboard` | 仪表盘 | P1（真实后端信息、核心二进制检测、核心启停与运行状态、最近核心日志） |
 | `/proxies` | 代理 | P2 |
-| `/profiles` | 配置 | P2 |
+| `/profiles` | 配置 | P2（本地/远程导入、三层合并、真实校验、自动更新、备份恢复已接入） |
 | `/rules` | 规则 | P3 |
 | `/chains` | 链式代理 | P4 |
 | `/connections` | 连接 | P4 |
 | `/logs` | 日志 | P1（核心日志已接入；应用/操作日志后续接入） |
 | `/settings` | 设置 | P2 起逐步开放 |
 
-## 3. Rust 桌面服务层（P2-001 实际）
+## 3. Rust 桌面服务层（P2-002 实际）
 
 ```text
 src-tauri/
 ├─ migrations/0001_init.sql  初始 Schema：schema_migrations、profiles、app_settings、部分唯一索引
 ├─ src/
 ├─ main.rs            仅调用 lanbridge_lib::run()（release 隐藏控制台）
-├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → manage(Database)（失败中止启动）+ invoke_handler；RunEvent::Exit 清理子进程
+├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → reconcile_startup_config → manage(Database)（失败中止启动）+ 后台 auto_update_loop + invoke_handler；RunEvent::Exit 清理子进程
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs
-│  └─ profiles.rs     list_profiles、rename_profile、set_enabled_profile、delete_profile（P2-001）
+│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo、stop_mihomo、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs
+│  └─ profiles.rs     list_profiles、rename_profile、delete_profile、import_local_profile、import_remote_profile、enable_profile、disable_profile、refresh_profile、list_config_backups、restore_config_backup（P2-002）
 ├─ core/
-│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database 变体（前缀「数据错误：」）
+│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）等变体
 │  └─ time.rs         统一 now_ms()（Unix 毫秒）
 ├─ models/
 │  ├─ app_info.rs     AppInfo、BackendHealth（camelCase 序列化）
 │  ├─ mihomo.rs       MihomoCoreInfo/MihomoCoreStatus、MihomoPorts、PortRole、PortCheckItem/Report、MihomoConfigInfo、MihomoStatus、MihomoExitInfo、ControllerVersion、MihomoRuntimeConfig、MihomoRuntimeStatus、MihomoLogStream、MihomoLogEntry、MihomoLogsReport
-│  └─ profile.rs      ProfileSourceType、ProfileRecord（内部）、ProfileSummary（IPC，不含 credential_ref）、DeletedProfile
+│  └─ profile.rs      ProfileSourceType、ProfileRecord（内部）、ProfileSummary（IPC，不含 credential_ref）、DeletedProfile（含 restart_required）、ProfileMutationResult、ConfigBackupEntry、ConfigRestoreResult
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
-├─ mihomo/config.rs   运行配置 YAML 生成、随机 Secret、复用与原子写入
+├─ mihomo/config.rs   最小托管配置生成（复用 compose）、随机 Secret、`ensure_runtime_config` 复用已有合法配置、原子写入
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
 ├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取 → 脱敏 → LogStore、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`、`logs(limit)`
 ├─ mihomo/controller.rs  ControllerClient：固定回环基址 + Bearer Secret，`/version`、`/configs`（白名单字段）；`ControllerError` 分类与脱敏
 ├─ mihomo/runtime.rs  query_runtime：进程状态 + Controller API → MihomoRuntimeStatus（就绪判定、失败复查）
-├─ mihomo/logs.rs     LogStore：内存环形缓冲（500 条，seq/timestampMs/stream/message）+ 追加落盘 `logs/core.log` + 2 MiB 轮转（`core.log.1`）；落盘失败记 `fileError` 不阻断内存缓冲；`prepare_for_run` 每次启动清空缓冲、保留文件；`report(limit)` 默认 200 / 上限 500
+├─ mihomo/logs.rs     LogStore：内存环形缓冲（500 条）+ 追加落盘 `logs/core.log` + 2 MiB 轮转（`core.log.1`）；落盘失败记 `fileError` 不阻断内存缓冲
 ├─ mihomo/mod.rs      P1 模块入口
+├─ profiles/
+│  ├─ mod.rs          ProfilePaths（data_dir/mihomo/custom/profiles/<id>/source.yaml）、常量（5 MiB、自动更新间隔 60s–30 天、sub- 前缀）、安全 id 校验、原子写/读辅助
+│  ├─ compose.rs      ManagedRuntime、ComposeError、compose_runtime_config（托管键优先、剥离 tun/listeners、override 覆盖与 rules 前置、store-selected）、结构校验
+│  ├─ validate.rs     validate_with_mihomo：真实 `mihomo -t -d <working_dir> -f <candidate>`（并发读输出、25ms 轮询、40s 超时、脱敏关键错误行）
+│  ├─ backup.rs       backups/config-<ms>.yaml 列表（最新在前）、创建（≤5 份）、读文本、存在性/文件名校验
+│  ├─ remote.rs       订阅 URL 校验、reqwest 下载（仅 http/https、≤5 MiB 流式计数、≤5 重定向、连接 10s/总 40s、BOM、错误脱敏，system-proxy）；测试桩 StubServer
+│  └─ service.rs      导入（本地/远程）、启用/停用/删除、单飞刷新、备份恢复、自动更新调度（is_auto_update_due/due_profile_ids/auto_update_tick/auto_update_loop）、启动对账 reconcile_startup_config
 ├─ database/
-│  ├─ mod.rs          Database（Mutex<Connection>，foreign_keys=ON、WAL、busy_timeout=5s）、DatabaseError（Io/Constraint/Sqlite/InvalidInput/NotFound/SchemaTooNew）
+│  ├─ mod.rs          Database（Mutex<Connection>，foreign_keys=ON、WAL、busy_timeout=5s）、DatabaseError
 │  ├─ migrations.rs   内嵌迁移列表（include_str!）、schema_migrations 幂等执行、逐版本事务、拒绝高版本数据库
 │  └─ profiles.rs     NewProfile、名称校验（trim、1–120 字符）、insert/get/list/rename/delete/set_enabled/update_source_state/update_file_path；事务内唯一启用 + 部分唯一索引兜底
 ├─ system/mod.rs      P2/P3 占位：系统代理、TUN、开机启动、托盘
 ├─ chain/mod.rs       P4 占位：链式代理（先验证 dialer-proxy）
-└─ security/mod.rs    P1/P2 入口；`redact.rs`：统一日志脱敏（ANSI/控制字符去除、已知 Secret 替换、URL 凭据、敏感键值/认证头/JSON、Bearer token，单行上限 2000 字符）；DPAPI 凭据留 P2-002
+└─ security/
+   ├─ mod.rs          安全模块入口（redact / credentials）
+   ├─ redact.rs       统一脱敏：sanitize_log_line（ANSI/控制字符、已知 Secret、URL userinfo/敏感参数、敏感键值、Bearer token、2000 字符截断）+ sanitize_url（DB/IPC 展示用脱敏 URL）
+   └─ credentials.rs  Windows DPAPI 当前用户加密（CryptProtectData/CryptUnprotectData + UI_FORBIDDEN），secrets/<ref>.bin 原子读写、引用名与大小校验、错误不含明文
 ```
 
 ### 日志管道（P1-005）
@@ -114,7 +126,7 @@ src-tauri/
 3. `LogStore::record`：追加写入 `<data_dir>/mihomo/logs/core.log`（UTF-8 文本，超 2 MiB 轮转为 `core.log.1`），同时进入内存环形缓冲；写失败记录 `fileError` 并继续保留内存数据。
 4. 前端通过 `get_mihomo_logs(limit)` 读取内存缓冲快照（`MihomoLogsReport`，含 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`）；只读内存，不解析历史文件（I-011）。
 
-### IPC 契约（P2-001）
+### IPC 契约（P2-002）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -131,14 +143,20 @@ src-tauri/
 | `get_mihomo_logs` | `limit?: number`（缺省 200，0 取默认，上限 500） | `MihomoLogsReport { entries: [{ seq, timestampMs, stream: "stdout"\|"stderr", message }], totalBuffered, limit, logFilePath, logFileSizeBytes, logFileError, capturedAtMs }` | 同步返回内存环形缓冲最近 `limit` 条（已脱敏），并附带落盘文件路径/大小与落盘错误；不读取历史文件 |
 | `list_profiles` | 无 | `ProfileSummary[]`（按 `createdAt`、插入顺序升序） | 配置元数据列表；`ProfileSummary` 为 camelCase，含 `hasCredential`，**不含** `credentialRef` |
 | `rename_profile` | `id: string`, `name: string` | `ProfileSummary` | 名称 trim 后 1–120 字符；空名/超长/不存在返回可读错误 |
-| `set_enabled_profile` | `id: string`, `enabled: boolean` | `ProfileSummary` | 启用时事务内停用其余配置（全表最多 1 个启用）；不存在报错并回滚 |
-| `delete_profile` | `id: string` | `DeletedProfile { id, filePath: string \| null }` | 仅删元数据并返回源文件相对路径，磁盘文件由 P2-002 清理 |
+| `delete_profile` | `id: string` | `DeletedProfile { id, filePath: string \| null, restartRequired: boolean }` | 启用中的配置先回退最小托管配置再删除记录、源文件目录与 DPAPI 密文；核心运行中且配置变化时 `restartRequired=true` |
+| `import_local_profile` | `name: string`, `content: string` | `ProfileSummary` | 校验名称、≤5 MiB、YAML 顶层映射与结构；原文写 `profiles/<id>/source.yaml`；错误前缀「配置错误：」 |
+| `import_remote_profile` | `name: string`, `url: string`, `autoUpdateInterval?: number`（缺省沿用服务端默认） | `ProfileSummary` | async；仅 http/https，下载 ≤5 MiB / ≤5 重定向 / 超时，结构校验后入库；完整 URL 经 DPAPI 存 `secrets/sub-<uuid>.bin`，`sourceUrl` 为脱敏地址；失败不落库 |
+| `enable_profile` | `id: string` | `ProfileMutationResult { profile, restartRequired, runtimeConfigChanged }` | 合成 → 候选 `mihomo/config.yaml.candidate` → 真实 `mihomo -t` → 备份当前 `config.yaml` → 原子替换；失败保留旧配置；`restartRequired = 核心运行中 && 运行配置变化`；事务停用其它配置 |
+| `disable_profile` | `id: string` | `ProfileMutationResult` | 停用配置；若原为启用配置，运行配置回退最小托管配置（同样校验/备份/替换） |
+| `refresh_profile` | `id: string` | `ProfileMutationResult` | async；仅远程配置；单飞；DPAPI 解密 URL → 下载 → 结构校验 →（启用配置重新合成/校验/替换并回滚保护）→ 更新 `source.yaml`、`lastUpdatedAt`、清 `lastError`；失败保留旧源/旧配置并写脱敏 `lastError` |
+| `list_config_backups` | 无 | `ConfigBackupEntry[] { fileName, sizeBytes, createdAtMs }` | `mihomo/backups/config-<ms>.yaml`，最新在前，最多 5 份 |
+| `restore_config_backup` | `fileName: string` | `ConfigRestoreResult { restoredFrom, restartRequired }` | 校验文件名/存在性 + 真实 `mihomo -t`；先备份当前配置再原子替换；与当前内容相同则跳过替换 |
 
 ### 安全配置
 
 - `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
 - `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
-- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls`，P1-004 起用于 Controller API，见 D-006、D-011、D-021）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起，见 D-023）、`uuid 1.30`（`v4`，P2-001 起）；未引入 `tauri-plugin-sql`。
+- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起）；未引入 `tauri-plugin-sql`。
 
 ## 4. 数据流（P0 示例：后端状态展示）
 
@@ -159,12 +177,15 @@ src-tauri/
 2. `RecentLogsCard`（仪表盘，12 条）与 `LogsPage`（500 条）读取 `useMihomoLogs()`（2s，可手动关闭自动刷新），数据直接来自 `get_mihomo_logs`。
 3. 所有失败通过 `getErrorMessage` 转为可读文案展示，不伪造成功状态。
 
-### 配置元数据数据流（P2-001，前端尚未接入）
+### 配置导入 / 合并 / 自动更新数据流（P2-002 已接入）
 
-1. 应用启动：`lib.rs` 的 `setup` 解析 `app_data_dir` → `Database::open`（创建目录与 `lanbridge.db`、WAL / foreign_keys、执行内嵌迁移）→ `app.manage(Database)`；数据目录或数据库失败时启动中止并给出可读错误。
-2. 前端（P2-002 起）经 `services/tauri.ts` 调用 `list_profiles` / `rename_profile` / `set_enabled_profile` / `delete_profile`；命令只做编排，SQL 与事务在 `database::profiles`。
-3. 仓储返回内部 `ProfileRecord`（含 `credential_ref`），命令层转为 `ProfileSummary`（仅 `hasCredential`）后返回；前端拿不到凭据引用实体值。
-4. 启用切换在单个 SQLite 事务中完成，另有部分唯一索引兜底；错误经 `AppError::Database` 输出「数据错误：…」可读文本，不回传 SQL 参数。
+1. 应用启动：`lib.rs` 的 `setup` 解析 `app_data_dir` → `Database::open`（创建目录与 `lanbridge.db`、WAL / foreign_keys、执行内嵌迁移）→ `reconcile_startup_config`（存在启用配置时尽力重新合成 `config.yaml`，失败不阻断）→ `app.manage(Database)` → 启动后台 `auto_update_loop`（60s）。数据目录或数据库失败时启动中止并给出可读错误。
+2. 前端经 `services/tauri.ts` → `use-profiles` 调用命令；命令层只做参数解析与编排，业务逻辑在 `profiles::service`，SQL 与事务在 `database::profiles`。仓储返回内部 `ProfileRecord`（含 `credential_ref`），命令层转为 `ProfileSummary`（仅 `hasCredential`）后返回。
+3. 导入：本地内容来自页面 `<input type="file">` 的 `selected.text()`；远程由 `profiles::remote::download_text` 下载。两者都经 `validate_import_content`（5 MiB + YAML 解析 + 结构校验）后入库并原子写 `profiles/<id>/source.yaml`；远程额外把完整 URL 经 DPAPI 写入 `secrets/sub-<uuid>.bin`，仅脱敏 URL 入库。
+4. 启用：`compose_runtime_config(source.yaml, custom/override.yaml, ManagedRuntime)` 生成候选 → 写 `mihomo/config.yaml.candidate` → `validate_with_mihomo` 调真实 `mihomo -t` → 通过后备份当前 `config.yaml` 到 `mihomo/backups/` → 原子 rename 替换 → 事务停用其它配置并启用目标；失败删除候选并返回脱敏的关键错误行。核心启动流程（`process.rs` / `prepare_mihomo_config`）通过 `ensure_runtime_config` 复用已有合法配置，不会覆盖合并结果。
+5. 刷新 / 自动更新：`refresh_profile` 与后台 `auto_update_tick` 共用 `refresh_inner`；单飞保证同一配置不并发；启用配置刷新成功且运行配置变化时更新 `source.yaml` 与 `config.yaml`（失败回滚源文件）；失败写脱敏 `last_error`。后台循环仅刷新远程、已启用、间隔 >0 且到期的配置；核心运行中不自动重启核心，`restartRequired` 由前端提示用户到仪表盘重启。
+6. 恢复 / 停用 / 删除：均走同一校验与备份替换流程；删除启用配置先回退最小托管配置，再清理记录、`profiles/<id>` 与 `secrets/<ref>.bin`。
+7. 错误统一经 `AppError` 输出可读中文（「配置错误：…」/「数据错误：…」），不包含完整 URL、凭据、Secret 配置原文或 SQL 参数；前端通过 `getErrorMessage` 展示。
 
 ## 5. 构建与打包
 
@@ -172,5 +193,5 @@ src-tauri/
 - 前端构建：`pnpm build` → `dist/`。
 - 打包配置：`bundle.active = true`，`targets = "all"`（P5 阶段细化 Windows 安装包配置）。
 - `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`：固定的 Mihomo v1.19.35 Sidecar（SHA-256 见 `mihomo/binary.rs`）；`bundle.externalBin = ["binaries/mihomo"]`；**不纳入 Git**（`.gitignore` 忽略 `*.exe`），克隆后用 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）按固定版本 + SHA-256 下载。
-- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/mihomo/config.yaml`（仅本机，不纳入 Git）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及轮转文件 `core.log.1`，仅本机，不纳入 Git）。
+- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3 提供编辑 UI）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）——均仅本机，不纳入 Git。
 - `src-tauri/migrations/0001_init.sql` 为当前初始 Schema，新迁移按版本递增新增文件并在 `database/migrations.rs` 的 `MIGRATIONS` 中登记。

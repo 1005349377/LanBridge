@@ -110,6 +110,88 @@ fn strip_ansi(input: &str) -> String {
     output
 }
 
+/// 对单个 URL 做脱敏，用于 `source_url` 展示字段与错误信息：
+/// - `scheme://user:pass@host` → `scheme://***@host`；
+/// - 敏感查询参数 / fragment 参数（`token` / `password` / `key` 等，复用日志脱敏键集合）的值替换为 `***`；
+/// - 其余部分（scheme、主机、端口、路径、非敏感参数、fragment 其余文本）保持原样；
+/// - 非 URL 文本按普通敏感键值规则脱敏。
+///
+/// 完整 URL 仅通过 DPAPI 密文保存与取回，本函数只用于可展示的脱敏副本。
+pub fn sanitize_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return truncate_chars(&redact_sensitive(trimmed), MAX_LOG_LINE_CHARS);
+    };
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+    {
+        return truncate_chars(&redact_sensitive(trimmed), MAX_LOG_LINE_CHARS);
+    }
+
+    // authority 到第一个 '/'、'?' 或 '#' 为止
+    let auth_end = rest
+        .find(|ch: char| matches!(ch, '/' | '?' | '#'))
+        .unwrap_or(rest.len());
+    let authority = &rest[..auth_end];
+    let tail = &rest[auth_end..];
+
+    let mut out = String::with_capacity(trimmed.len());
+    out.push_str(scheme);
+    out.push_str("://");
+    match authority.rfind('@') {
+        Some(at) => {
+            out.push_str("***");
+            out.push_str(&authority[at..]);
+        }
+        None => out.push_str(authority),
+    }
+
+    let (before_fragment, fragment) = match tail.split_once('#') {
+        Some((left, frag)) => (left, Some(frag)),
+        None => (tail, None),
+    };
+    let (path, query) = match before_fragment.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (before_fragment, None),
+    };
+    out.push_str(path);
+    if let Some(query) = query {
+        out.push('?');
+        out.push_str(&redact_url_params(query));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(&redact_url_params(fragment));
+    }
+    truncate_chars(&out, MAX_LOG_LINE_CHARS)
+}
+
+/// 脱敏 `key=value&key2=value2`（或 fragment 中的同类参数）里的敏感值。
+fn redact_url_params(params: &str) -> String {
+    params
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((key, _)) if key_is_sensitive(key) => format!("{key}=***"),
+            _ => pair.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn key_is_sensitive(key: &str) -> bool {
+    let normalized: String = key
+        .chars()
+        .filter(|ch| *ch != '_' && *ch != '-')
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    is_sensitive_key(&normalized)
+}
+
 /// 按字符数截断（超出时追加省略号）。
 pub fn truncate_chars(input: &str, max_chars: usize) -> String {
     if input.chars().count() <= max_chars {
@@ -466,5 +548,43 @@ mod tests {
         let clean = sanitize_log_line(&raw, &[]);
         assert_eq!(clean.chars().count(), MAX_LOG_LINE_CHARS + 1);
         assert!(clean.ends_with('…'));
+    }
+
+    #[test]
+    fn sanitize_url_redacts_token_query_parameters() {
+        let clean = sanitize_url(
+            "  https://sub.example.com/api/v1/client/subscribe?token=abc123&flag=1&access_token=zzz  ",
+        );
+        assert_eq!(
+            clean,
+            "https://sub.example.com/api/v1/client/subscribe?token=***&flag=1&access_token=***"
+        );
+        assert!(!clean.contains("abc123"));
+        assert!(!clean.contains("zzz"));
+    }
+
+    #[test]
+    fn sanitize_url_redacts_userinfo_and_fragment() {
+        assert_eq!(
+            sanitize_url("https://alice:s3cret@example.com:8443/sub?name=ok#access_token=zz9"),
+            "https://***@example.com:8443/sub?name=ok#access_token=***"
+        );
+    }
+
+    #[test]
+    fn sanitize_url_keeps_plain_urls_intact() {
+        for url in [
+            "https://example.com/sub/abc123",
+            "http://127.0.0.1:8080/config.yaml",
+            "https://example.com/sub?name=ok&group=default",
+        ] {
+            assert_eq!(sanitize_url(url), url, "普通 URL 不应被改写: {url}");
+        }
+    }
+
+    #[test]
+    fn sanitize_url_handles_non_url_text() {
+        assert_eq!(sanitize_url("plain text token=abc"), "plain text token=***");
+        assert_eq!(sanitize_url("   "), "");
     }
 }

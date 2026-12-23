@@ -4,13 +4,15 @@
 //! - 配置文件由应用生成和管理，不直接破坏用户导入的原始订阅配置；
 //! - Controller 仅监听 `127.0.0.1`，Secret 为随机值；
 //! - Secret 不进入 IPC 返回值与日志；仅存在于本机配置文件中；
-//! - 本文件只包含运行时基础设置，不包含任何订阅凭据或节点信息（P2 再通过独立合并流程补充）。
+//! - 无启用配置时本模块生成 P1 最小托管配置；存在启用配置时由 `profiles::compose`
+//!   三层合并后写入同一路径（`mihomo/config.yaml`），并通过 `mihomo -t` 校验（P2-002）。
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::models::mihomo::MihomoPorts;
+use crate::profiles::compose::{compose_runtime_config, ManagedRuntime};
 
 /// 运行配置文件名（位于应用数据目录的 `mihomo/` 子目录）。
 pub const RUNTIME_CONFIG_FILE: &str = "config.yaml";
@@ -33,27 +35,13 @@ pub fn generate_secret() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 生成 Mihomo 运行配置的 YAML 文本。
+/// 生成 Mihomo 最小托管运行配置的 YAML 文本（无启用配置时使用）。
+///
+/// 与 `profiles::compose` 的合并输出保持同一来源：托管键固定取应用值，
+/// 显式启用 `profile.store-selected: true` 以持久化节点选择。
 pub fn render_config(ports: &MihomoPorts, secret: &str) -> String {
-    format!(
-        "# 由 LanBridge（岚桥）自动生成，请勿手工编辑。\n\
-         # 仅包含运行所需的基础设置；订阅与节点配置由独立流程合并。\n\
-         port: {http}\n\
-         socks-port: {socks}\n\
-         mixed-port: {mixed}\n\
-         allow-lan: false\n\
-         bind-address: 127.0.0.1\n\
-         mode: rule\n\
-         log-level: info\n\
-         ipv6: false\n\
-         external-controller: 127.0.0.1:{controller}\n\
-         secret: '{secret}'\n",
-        http = ports.http,
-        socks = ports.socks,
-        mixed = ports.mixed,
-        controller = ports.controller,
-        secret = secret,
-    )
+    let managed = ManagedRuntime::new(*ports, secret);
+    compose_runtime_config(None, None, &managed).expect("无订阅的最小运行配置生成不应失败")
 }
 
 /// 确保工作目录存在并返回路径。
@@ -98,6 +86,26 @@ pub fn write_runtime_config(working_dir: &Path, ports: &MihomoPorts) -> io::Resu
         path,
         changed: true,
     })
+}
+
+/// 确保运行配置存在且可读：已有合法 Secret 的配置（例如启用配置合并后的结果）原样保留，
+/// 仅在文件缺失或 Secret 非法时写入 P1 最小托管配置。
+///
+/// 供 `start_mihomo` / `prepare_mihomo_config` 使用，避免启动核心时覆盖已合并的节点配置。
+pub fn ensure_runtime_config(
+    working_dir: &Path,
+    ports: &MihomoPorts,
+) -> io::Result<ConfigWriteOutcome> {
+    let path = working_dir.join(RUNTIME_CONFIG_FILE);
+    if let Ok(content) = fs::read_to_string(&path) {
+        if extract_secret(&content).is_some() {
+            return Ok(ConfigWriteOutcome {
+                path,
+                changed: false,
+            });
+        }
+    }
+    write_runtime_config(working_dir, ports)
 }
 
 /// 从已有配置文本中提取合法的 `secret`（32 位十六进制），不合法时返回 None。
@@ -152,7 +160,7 @@ mod tests {
         assert!(yaml.contains("allow-lan: false\n"));
         assert!(yaml.contains("bind-address: 127.0.0.1\n"));
         assert!(yaml.contains("external-controller: 127.0.0.1:9090\n"));
-        assert!(yaml.contains(&format!("secret: '{secret}'\n")));
+        assert!(yaml.contains(&format!("secret: {secret}\n")), "yaml:\n{yaml}");
         // 不得暴露到非回环地址
         assert!(!yaml.contains("0.0.0.0"));
     }

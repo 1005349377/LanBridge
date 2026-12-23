@@ -24,8 +24,7 @@ const PROFILE_COLUMNS: &str = "id, name, source_type, source_url, credential_ref
      enabled, auto_update_interval, last_updated_at, last_error, created_at, updated_at";
 
 /// 新建配置的输入；`id`、时间戳与初始启用状态由仓储生成。
-/// P2-002 导入 / 合并流程调用。
-#[allow(dead_code)]
+/// 导入流程（`profiles::service`）使用。
 #[derive(Debug, Clone)]
 pub struct NewProfile {
     pub name: String,
@@ -40,7 +39,7 @@ pub struct NewProfile {
     pub auto_update_interval: u64,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // 测试构建输入辅助；生产路径使用结构体字面量
 impl NewProfile {
     pub fn new(name: impl Into<String>, source_type: ProfileSourceType) -> Self {
         Self {
@@ -103,8 +102,6 @@ fn row_to_record(row: &Row<'_>) -> rusqlite::Result<ProfileRecord> {
 
 impl Database {
     /// 新增配置（初始为停用状态），返回完整内部记录。
-    /// P2-002 导入流程调用，当前任务先提供并测试。
-    #[allow(dead_code)]
     pub fn insert_profile(&self, new: &NewProfile) -> DbResult<ProfileRecord> {
         let name = normalize_profile_name(&new.name)?;
         let auto_update_interval = i64::try_from(new.auto_update_interval)
@@ -237,8 +234,7 @@ impl Database {
 
     /// 更新配置的来源状态：上次成功更新时间与上次失败原因（`None` 表示清空对应列）。
     ///
-    /// P2-002 订阅导入 / 更新流程调用，当前任务先提供并测试。
-    #[allow(dead_code)]
+    /// 导入、刷新成功 / 失败与自动更新流程调用；同时更新 `updated_at`（作为最近一次尝试时间）。
     pub fn update_profile_source_state(
         &self,
         id: &str,
@@ -264,9 +260,6 @@ impl Database {
     }
 
     /// 更新配置的源文件相对路径（`None` 表示清空）。
-    ///
-    /// P2-002 导入流程调用，当前任务先提供并测试。
-    #[allow(dead_code)]
     pub fn update_profile_file_path(&self, id: &str, file_path: Option<&str>) -> DbResult<()> {
         let conn = self.lock();
         let changed = conn.execute(
@@ -601,7 +594,7 @@ mod tests {
     #[test]
     fn summaries_hide_credential_reference_and_use_camel_case() {
         let temp = TempDb::new("summary");
-        let record = temp.db.insert_profile(&sample_new("摘要")).unwrap();
+        temp.db.insert_profile(&sample_new("摘要")).unwrap();
 
         let summaries: Vec<ProfileSummary> = temp
             .db

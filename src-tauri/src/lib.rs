@@ -4,9 +4,10 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P2 基础代理（P2-001 配置元数据与 SQLite 数据层）。已提供应用信息 / 健康检查、
-//! 核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、Controller API 运行状态查询、
-//! 核心日志查询（脱敏后缓冲与落盘），以及配置元数据命令（列表、重命名、启用 / 停用、删除）。
+//! 当前阶段：P2 基础代理（P2-001 配置元数据与 SQLite 数据层、P2-002 配置导入 / 合并 / 备份与自动更新）。
+//! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
+//! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘），以及配置元数据与订阅导入 / 启用 /
+//! 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、立即更新、备份列表与恢复）。
 
 use tauri::Manager;
 
@@ -16,12 +17,15 @@ mod core;
 mod database;
 mod mihomo;
 mod models;
+mod profiles;
 mod security;
 mod system;
 
 use crate::core::error::AppError;
 use crate::database::Database;
 use crate::mihomo::process::MihomoProcessManager;
+use crate::profiles::service as profile_service;
+use crate::profiles::ProfilePaths;
 
 pub fn run() {
     let app = tauri::Builder::default()
@@ -34,7 +38,15 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
             let database = Database::open(&data_dir)?;
+            // 启动时尽力让运行配置与当前启用配置一致（失败不阻断启动，保留原配置）
+            profile_service::reconcile_startup_config(&ProfilePaths::new(data_dir), &database);
             app.manage(database);
+
+            // 后台自动更新：每 60 秒检查一次到期的远程订阅（失败记录 last_error 并按间隔重试）
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                profile_service::auto_update_loop(handle).await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -51,8 +63,14 @@ pub fn run() {
             commands::mihomo::get_mihomo_logs,
             commands::profiles::list_profiles,
             commands::profiles::rename_profile,
-            commands::profiles::set_enabled_profile,
-            commands::profiles::delete_profile
+            commands::profiles::delete_profile,
+            commands::profiles::import_local_profile,
+            commands::profiles::import_remote_profile,
+            commands::profiles::enable_profile,
+            commands::profiles::disable_profile,
+            commands::profiles::refresh_profile,
+            commands::profiles::list_config_backups,
+            commands::profiles::restore_config_backup
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");

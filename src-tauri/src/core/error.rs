@@ -28,6 +28,10 @@ pub enum AppError {
     #[error("IO 错误：{0}")]
     Io(#[from] std::io::Error),
 
+    /// 配置（profile）导入 / 合并 / 校验 / 备份恢复失败（消息已脱敏，不含完整 URL 或凭据）
+    #[error("配置错误：{0}")]
+    Profile(String),
+
     /// 本地数据层错误（消息由数据层生成，不包含 SQL 参数值或凭据）
     #[error("数据错误：{0}")]
     Database(String),

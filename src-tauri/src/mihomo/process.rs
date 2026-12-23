@@ -116,8 +116,8 @@ impl MihomoProcessManager {
         let binary_path = binary::resolve_binary_path()
             .ok_or_else(|| AppError::Internal("未找到 Mihomo 核心二进制文件".to_string()))?;
 
-        // 2. 写入运行配置（复用已有 Secret；内容未变化不写盘）
-        let config_outcome = config::write_runtime_config(&working_dir, ports)
+        // 2. 确保运行配置存在（已有配置——含启用配置合并结果——原样复用；缺失时写入最小托管配置）
+        let config_outcome = config::ensure_runtime_config(&working_dir, ports)
             .map_err(|err| AppError::Internal(format!("写入 Mihomo 运行配置失败：{err}")))?;
         let secret = config::read_secret(&working_dir);
 
