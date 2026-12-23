@@ -292,3 +292,11 @@
   - 本机 D 盘测试期间近满（约 12 MB，收尾复核约 5.58 GB），默认 target 链接报 `LNK1318`；改用 `--target-dir "C:/lanbridge-target"` 完成构建与全部测试（登记 I-018）。
   - 全量 `cargo test --lib` 前清除 `HTTP_PROXY` / `HTTPS_PROXY` 等环境变量（订阅下载测试使用 reqwest system-proxy，见 I-016）；既有回环桩测试在全量运行中偶发 `error sending request`（单独运行通过，最终全量 118 passed），登记 I-019，不计入 P2-004 回归。
 
+## D-027 · 2026-12-23 · 工作区由 D:\project\loom_pc 迁移至 E:\project\loom_pc
+
+- **背景**：D 盘 73.26 GB 仅剩 5.58 GB（旧 `src-tauri/target` 约 2.6 GB、项目整体 2.9 GB）；E 盘 476.92 GB 剩余 356.62 GB。经用户指示迁移整个项目根目录至 `E:\project` 下继续开发。
+- **迁移方式**：保留目录名 `loom_pc` → `E:\project\loom_pc`；robocopy 复制源码、`.git`、`.agent`、`src-tauri/binaries`（sidecar 58 MB）等，**排除 `node_modules` 与 `src-tauri/target`**（含 Windows junction / 旧构建缓存，路径变化后应重建）；`D:\project\loom` 与 `loom_ios` 未动。逐目录文件数核对一致（`.git` 226、`src` 55、`src-tauri` 68、`.agent` 16、`scripts` 1），Git 历史与远端不变；旧 D 目录改名 `.moving_old` 验证后删除。
+- **重建验证**：`E:\.pnpm-store\v10` 已有 pnpm store；清除 `HTTP_PROXY` 等环境变量后 `pnpm install --frozen-lockfile --prefer-offline` 29s 完成（此前带本地代理环境时最后一个包下载卡住 7 分钟）；`pnpm typecheck`、`pnpm build` 通过。`cargo test --lib` 使用 E 盘默认 target 重新编译通过（0 warning，116/118 passed，两个失败为既有本地回环桩偶发，单独重跑通过，见 I-019）；旧 `C:/lanbridge-target` 已删除。
+- **文档**：5 个历史任务卡的验证命令 `cd /d/project/loom_pc` 更新为 `cd /e/project/loom_pc`；`current-task`、`project`、`issues` 与本决策更新路径 / target / 回收站约定。
+- **回收站**：删除旧项目副本与历史缓存后进入 Windows 回收站（未即时释放 D 盘空间）：`D:\$RECYCLE.BIN` 约 21.19 GB（12,477 项）、`C:\$Recycle.Bin` 约 6.88 GB（6,845 项），均为本机本用户回收站；**清空需用户明确确认**，清空后 D 盘预计可用约 27 GB。
+- **环境注意**：WorkBuddy 会话 / IDE 需重新打开 `E:\project\loom_pc` 作为工作区；旧 `D:\project\loom_pc` 已不存在。pnpm / cargo 的网络请求同样受 `HTTP_PROXY` 环境变量影响。

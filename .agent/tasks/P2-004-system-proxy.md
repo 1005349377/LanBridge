@@ -65,7 +65,7 @@
 
 ```bash
 cd src-tauri && cargo check && cargo test --lib
-cd /d/project/loom_pc && pnpm typecheck && pnpm build
+cd /e/project/loom_pc && pnpm typecheck && pnpm build
 ```
 
 

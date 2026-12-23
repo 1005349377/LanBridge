@@ -120,6 +120,7 @@
 - **当前处置**：本轮全部构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（C 盘约 39 GB 可用），产物约 3.8 GB，保留以加速后续构建（位于仓库外，可安全删除）；调试可执行文件位于 `C:/lanbridge-target/debug/lanbridge.exe`。
 - **影响**：后续任务若直接运行 `cargo check/test/build` 仍会在 D 盘链接失败；桌面端验证启动器需指向 C 盘 target 产物。
 - **后续**：释放 D 盘空间（至少数 GB）后恢复默认 target；或在用户确认后统一配置 `CARGO_TARGET_DIR` / `.cargo/config.toml`；建议定期清理 D 盘非本项目大文件但不得在未确认时删除。
+- **2026-12-23 迁移处置**：项目已迁至 `E:\project\loom_pc`（保留源码、`.git`、sidecar；排除并重建 `node_modules` 与 `target`），`pnpm typecheck/build` 与 `cargo test --lib` 在 E 盘默认 target 重新编译通过；旧 `C:/lanbridge-target` 已删除。旧项目副本（约 2.88 GB）与历史构建缓存删除后进入 Windows 回收站：`D:\$RECYCLE.BIN` 约 21.19 GB、`C:\$Recycle.Bin` 约 6.88 GB（未擅自清空，待用户确认后清空以释放 D 盘空间）。迁移后 D 盘可用暂仍约 5.59 GB；清空 D 盘回收站预计约 27 GB。
 
 ### I-019 · OPEN（低）· 既有本地回环桩单测在全量运行时偶发 `error sending request`
 

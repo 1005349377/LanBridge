@@ -71,20 +71,22 @@
 - I-013：✅ 已关闭（P2-002 落地 DPAPI 与 URL 脱敏，端到端全文件扫描确认无明文 token）。
 - I-014：✅ 已关闭（P2-004 端到端完成，自动测试不触碰真实注册表，本机原值已核对恢复）。
 - I-017：强杀应用后 sidecar `mihomo-x86_64-pc-windows-msvc.exe` 成为孤儿进程占用核心端口，重启应用后再次启动核心需先清理（属 P1-003 进程生命周期，待修复）。
-- I-018：本机 D 盘空间测试期间仅剩约 12 MB（收尾复核约 5.58 GB，仍偏低），默认 target 链接报 `LNK1318`；当前构建 / 测试改用 `--target-dir "C:/lanbridge-target"`（约 3.8 GB，在 C 盘，可删除），需确认 D 盘空间或统一配置 target-dir。
+- I-018：D 盘仅剩约 5.58 GB；项目已迁至 `E:\project\loom_pc` 并改用 E 盘默认 target 构建验证通过；旧副本 / 缓存删除后进入回收站（D 盘约 21.19 GB、C 盘约 6.88 GB），待用户确认清空回收站释放空间。
 - I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过，最终全量 118 passed）；非 P2-004 引入，待专项排查测试桩。
 - I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置。
 - I-016：父进程环境中的 `HTTP_PROXY` 等代理变量会影响核心测速请求（Agent 探测/脚本启动核心前需清除）；从桌面正常启动应用不受影响。
 
 ## 清理约定
 
+- 工作目录（2026-12-23 起）：`E:\project\loom_pc`（原 `D:\project\loom_pc` 已迁移并删除）；cargo 构建 / 测试使用 E 盘默认 `src-tauri/target`（原 `C:/lanbridge-target` 已删除）。
 - 关闭验证用应用后，只删除 `src-tauri/target/debug/incremental` 与 `src-tauri/target/debug/build/lanbridge`，保留依赖缓存；不再整体 `cargo clean`。
-- 环境注意（P2-004 起）：D 盘已满，cargo 构建 / 测试请加 `--target-dir "C:/lanbridge-target"`；`reg.exe` 被本机安全策略拦截，注册表读写用系统 API / 脚本宿主；`HTTP_PROXY` 等变量需在跑全量测试前清除（I-016 / I-019）；桌面端调试二进制位于 `C:/lanbridge-target/debug/lanbridge.exe`（临时启动器需指向该路径）。
+- 环境注意：`reg.exe` 被本机安全策略拦截，注册表读写用系统 API / 脚本宿主；`HTTP_PROXY` 等变量需在跑全量测试前清除（I-016 / I-019），pnpm 安装网络慢 / 卡住时同样清除；桌面端调试二进制位于 `src-tauri/target/debug/lanbridge.exe`。
+- D 盘释放：项目已迁至 E 盘；旧项目副本与历史构建缓存删除后进入回收站（`D:\$RECYCLE.BIN` 约 21.19 GB 可释放），**清空回收站需用户明确确认**（I-018）。
 
 ## 下一步
 
 **P2 基础代理阶段任务（P2-001 ~ P2-004）已全部完成，等待用户确认 P2 验收。** 后续可选方向（需用户确认后再开始，不自动提前进入）：
 
-1. 优先修复 I-017（强杀后 sidecar 孤儿进程，建议 Job Object 或启动清理）与 I-018（释放 D 盘 / 统一 target-dir），并评估排查 I-019。
+1. 优先修复 I-017（强杀后 sidecar 孤儿进程，建议 Job Object 或启动清理）、清空回收站释放 D 盘空间（需用户确认）并评估排查 I-019。
 2. P3 专业功能：规则、DNS、TUN、进程分流、开机启动、系统托盘、备份恢复（按 `PROJECT_SPEC.md` 拆分任务卡）。
-3. 回归方式：`cargo check --lib`、`cargo test --lib`、`pnpm typecheck`、`pnpm build`，桌面会话 + CDP 端到端（参考本目录 `E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/` 脚本与 `--target-dir` 约定）。
+3. 回归方式：`cargo check --lib`、`cargo test --lib`、`pnpm typecheck`、`pnpm build`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p2-004-e2e/` 脚本）。

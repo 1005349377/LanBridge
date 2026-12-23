@@ -51,6 +51,8 @@
 
 ## 本机开发环境（P0 实测）
 
+- 项目工作目录：`E:\project\loom_pc`（2026-12-23 由 `D:\project\loom_pc` 迁移；E 盘约 353 GB 可用）
+
 - OS：Windows 10 19045 x64
 - Node.js：v22.23.4（WorkBuddy 内置运行时），npm 10.9.9
 - pnpm：10.26.0（通过 corepack 启用）
