@@ -93,6 +93,7 @@
 - **当前处置**：`VALIDATE_TIMEOUT` 设为 40 s，使该失败返回 Mihomo 的真实错误行而不是笼统的「校验超时」；校验失败保留旧运行配置。含此类规则的订阅在离线环境无法启用 / 启动核心，属核心自身依赖。
 - **后续**：后续阶段可考虑在设置中提供 geodata 预置 / 镜像下载（固定哈希校验）并放入 `mihomo/` 工作目录，或提示用户缺少 geodata；不在 P2 范围。
 - **P3-001 补充（2026-12-24）**：实测 `GEOIP` 规则经真实 `mihomo -t` 会先尝试下载 `geoip.metadb`，约 10 s 后失败并返回核心错误行；规则表单允许录入 `GEOIP` 但离线校验会失败（不改变旧配置）。仍待后续 geodata 预置 / 镜像或用户导入方案。
+- **P3-002 补充（2026-12-24）**：实测 `dns.enable: true` 且 `fallback` 非空时，缺省 `fallback-filter.geoip: true` 会让 `mihomo -t` 尝试下载 `geoip.metadb`（离线约 10–13 s 失败）；应用层已在保存 DNS 覆写时强制写入 `fallback-filter.geoip: false` 规避（`fallback` 仍生效，保留其它 `fallback-filter` 子键）；`nameserver-policy` 键使用 `geosite:...` / `rule-set:...` 会触发 `GeoSite.dat` 下载，已被校验层明确拒绝。含 `GEOIP` 规则或需 geosite 策略的场景仍受本问题限制。
 
 ### I-016 · OPEN（低）· 父进程环境中的系统代理变量会影响核心测速请求
 

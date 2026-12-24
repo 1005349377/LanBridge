@@ -26,6 +26,7 @@ import type {
   RulesState,
   RuleValidationResult,
 } from "@/types/rule";
+import type { DnsSaveResult, DnsSettings, DnsState } from "@/types/dns";
 import type { SystemProxyStatus } from "@/types/system";
 
 /**
@@ -267,4 +268,21 @@ export function exportRoutingRules(): Promise<RuleExportResult> {
 /** 使用真实 mihomo -t 校验当前规则合成的运行配置（不修改任何文件） */
 export function validateRulesConfig(): Promise<RuleValidationResult> {
   return call<RuleValidationResult>("validate_rules_config");
+}
+
+/* ------------------------------ DNS 与 Fake-IP（dns） ------------------------------ */
+
+/** 读取 DNS 覆写状态（来源、表单值、当前启用配置、核心运行 / 是否需要重启） */
+export function getDnsState(): Promise<DnsState> {
+  return call<DnsState>("get_dns_state");
+}
+
+/** 保存 DNS 覆写（Rust 侧校验并经真实 mihomo -t 通过后写入 override.yaml 与运行配置） */
+export function saveDnsSettings(settings: DnsSettings): Promise<DnsSaveResult> {
+  return call<DnsSaveResult>("save_dns_settings", { settings });
+}
+
+/** 关闭 DNS 覆写（仅移除 override.yaml 的 dns 段，保留规则等其它键） */
+export function clearDnsOverride(): Promise<DnsSaveResult> {
+  return call<DnsSaveResult>("clear_dns_override");
 }

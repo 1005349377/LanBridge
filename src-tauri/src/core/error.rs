@@ -32,9 +32,13 @@ pub enum AppError {
     #[error("配置错误：{0}")]
     Profile(String),
 
-    /// 分流规则校验 / 持久化 / 应用失败（消息已脱敏，不含 Secret 或凭据）
+    /// 规则错误（消息已脱敏，不含 Secret 或凭据）
     #[error("规则错误：{0}")]
     Rule(String),
+
+    /// DNS 与 Fake-IP 设置校验 / 物化 / 应用失败（消息不含 Secret 或凭据）
+    #[error("DNS 错误：{0}")]
+    Dns(String),
 
     /// 代理组 / 节点查询、延迟测试与切换失败（消息已脱敏，不含 Secret 或节点凭据）
     #[error("代理错误：{0}")]

@@ -15,7 +15,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use serde_yaml_ng::{Mapping, Value};
@@ -53,12 +52,6 @@ fn map_profile_err(err: AppError) -> AppError {
     }
 }
 
-fn rules_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// 已合成好的候选运行配置与相关视图数据。
 struct ComposedSelection {
@@ -358,7 +351,7 @@ fn commit_rules(
     manager: &MihomoProcessManager,
     mutate: impl FnOnce(&mut Vec<RoutingRule>) -> AppResult<()>,
 ) -> AppResult<RuleChangeResult> {
-    let _guard = rules_lock();
+    let _guard = profile_service::override_lock();
     let old_rules = db.list_routing_rules().map_err(AppError::from)?;
     let old_override_raw = profiles::read_optional_text(&paths.override_path())
         .map_err(|err| rule_err(format!("读取用户覆写配置失败：{err}")))?;
@@ -441,7 +434,7 @@ pub fn get_rules_state(
     db: &Database,
     manager: &MihomoProcessManager,
 ) -> AppResult<RulesState> {
-    let _guard = rules_lock();
+    let _guard = profile_service::override_lock();
     let rules = db.list_routing_rules().map_err(AppError::from)?;
     let selection = build_desired(paths, db)?;
     let status = manager.status();
@@ -663,7 +656,7 @@ pub fn import_routing_rules(
 
 /// 导出已启用规则（按生效顺序，YAML 风格 `- 规则行` 文本，可直接重新导入）。
 pub fn export_routing_rules(db: &Database) -> AppResult<RuleExportResult> {
-    let _guard = rules_lock();
+    let _guard = profile_service::override_lock();
     let rules = db.list_routing_rules().map_err(AppError::from)?;
     let mut lines: Vec<String> = Vec::new();
     let mut match_lines: Vec<String> = Vec::new();
@@ -701,7 +694,7 @@ pub fn validate_rules_config(
     paths: &ProfilePaths,
     db: &Database,
 ) -> AppResult<RuleValidationResult> {
-    let _guard = rules_lock();
+    let _guard = profile_service::override_lock();
     let rules = db.list_routing_rules().map_err(AppError::from)?;
     let checked_at_ms = now_ms();
     let outcome = (|| -> Result<(), String> {

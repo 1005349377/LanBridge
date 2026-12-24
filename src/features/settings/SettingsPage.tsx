@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/common/PageHeader";
+import { DnsSettingsSection } from "@/features/settings/DnsSettingsSection";
 import {
   useDisableSystemProxy,
   useEnableSystemProxy,
@@ -48,11 +49,6 @@ const PLANNED_SETTINGS: { title: string; phase: string; items: string }[] = [
     items: "HTTP / SOCKS / Mixed 端口、代理模式、TUN 开关、核心路径 / 更新与日志等级",
   },
   {
-    title: "网络设置",
-    phase: "P3",
-    items: "DNS、Fake-IP 与相关网络诊断",
-  },
-  {
     title: "数据与维护",
     phase: "后续阶段",
     items: "数据目录、备份恢复、重置与诊断信息导出",
@@ -64,12 +60,14 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="设置"
-        description="当前已接入 Windows 当前用户系统代理管理；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
-        badge={<Badge variant="secondary">P2 · 系统代理</Badge>}
+        description="已接入 Windows 当前用户系统代理管理与 DNS / Fake-IP 覆写设置；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
+        badge={<Badge variant="secondary">P2 · 系统代理 / P3 · DNS</Badge>}
       />
 
       <div className="space-y-4">
         <SystemProxySection />
+
+        <DnsSettingsSection />
 
         <Card>
           <CardHeader>

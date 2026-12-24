@@ -4,6 +4,14 @@
 
 ---
 
+## P3-002 · 2026-12-24 · DNS 与 Fake-IP 设置
+
+- **任务卡**：`.agent/tasks/P3-002-dns-network.md`
+- **Rust**：`models/dns.rs`（`DnsPolicyEntry` / `DnsSettings` / `DnsState` / `DnsSaveResult`）；`dns/validate.rs`（模式仅 `fake-ip / redir-host / normal`、监听仅 `127.0.0.1:<port>`、服务器列表 1–32 / 0–16 / 0–32 与 `udp:// tcp:// tls:// https:// quic:// system:// dhcp:// rcode://` / IP / `system` / `#hint`、`fake-ip-range` IPv4 CIDR、`fake-ip-filter` ≤200、`nameserver-policy` ≤200 条域名模式并拒绝 `geosite:` / `rule-set:`、规范化去空行 / 小写 / 去重）；`dns/service.rs`（与规则共用 `profiles::service::override_lock`；`get_dns_state` / `save_dns_settings` / `clear_dns_override`；`commit_dns` 校验 → 合成 → 仅配置变化时真实 `mihomo -t` → 原子写 `override.yaml` 保留 `rules` 与未知子键 → 备份替换 `config.yaml`，失败回滚；显式 `fallback-filter.geoip: false`；关闭覆写仅移除 `dns` 段、无剩余键删文件；无启用配置仍生效）；`AppError::Dns`；`commands/dns.rs` 3 命令注册于 `lib.rs`；`rules/service.rs` 重构复用共享锁。
+- **前端**：`types/dns.ts`、`services/tauri.ts` 3 函数、`hooks/use-dns.ts`（8 s 轮询，保存 / 关闭 `onSettled` invalidate）、`features/settings/DnsSettingsSection.tsx`（来源徽标、启用覆写开关意向、模式 / 监听 / IPv6 / 网段、默认 DNS / Nameserver / Fallback / Fake-IP 过滤文本域、Nameserver 策略动态行、保存 / 关闭覆写、提示、需重启横幅与「重启核心」、说明）、`SettingsPage.tsx` 接入并移除网络设置占位、`nav-items.ts` 更新。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **153 passed / 0 failed**（新增 11 项，含真实 `mihomo -t` 失败回滚、与规则共存、无启用配置 + 未知子键保留、订阅 DNS 检测）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + CDP 真实核心 + 本地 UDP DNS 桩端到端 **30 / 30 通过**、0 控制台错误、截图 01–06（`E:/WorkBuddy/2026-12-22-16-51-19/p3-002-e2e/results.json`）：UI 保存 redir-host → 真实 `-t` / 备份 / 双向共存 → 重启核心 → 1053 真实查询 `a.test=10.10.0.1`、`x.example.com=10.30.0.3`（仅策略上游 15355）→ fake-ip 后 `b.test=198.18.0.4` → 非法监听 / 空 nameserver / `geosite:` 可读错误文件不变 → 注入 `MATCH,GhostPolicy` 触发真实 `-t` 回滚 → 关闭覆写保留规则且 1053 不再监听 → 再次保存后重启应用持久化 → 系统代理原值全程未变（`127.0.0.1:7897`）。
+- **实测 / 遗留**：`dns.fallback` 非空且 `fallback-filter.geoip` 默认 `true` 时 `mihomo -t` 会尝试联网下载 `geoip.metadb`（离线约 10–13 s 失败，I-015 同源），保存时强制 `geoip: false`；`geosite:` 策略键触发 `GeoSite.dat` 下载，应用层直接拒绝；`listen: 0.0.0.0` 核心可接受但应用层仅允许回环。清理：停止 Vite / 桩、删除临时启动器 `src-tauri/examples`、`target/debug/{incremental,build/lanbridge,examples}`、测试数据与探测目录 `p3-002-probe`；无新增未解决问题。
+
 ## P3-001 · 2026-12-24 · 规则管理（Rules）
 
 - **任务卡**：`.agent/tasks/P3-001-rules-management.md`

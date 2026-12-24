@@ -37,6 +37,15 @@ fn profile_err(message: impl Into<String>) -> AppError {
     AppError::Profile(message.into())
 }
 
+/// 用户覆写层 `custom/override.yaml` 读改写的进程内互斥锁（规则 / DNS 等物化方共用），
+/// 避免并发读改写互相覆盖顶层键。
+pub(crate) fn override_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn require_profile(db: &Database, id: &str) -> AppResult<ProfileRecord> {
     if !super::is_safe_profile_id(id) {
         return Err(profile_err("配置标识无效"));

@@ -340,3 +340,16 @@
 - **理由**：保持 SQLite 单一事实源 + YAML 物化的一致性，复用既有成熟校验 / 备份链路；用户 `MATCH` 恒在订阅规则之后才能真正兜底未知流量；不硬编码默认策略符合“用户显式配置、不伪造状态”的原则。
 - **影响 / 备选**：规则变更在核心运行时仅标记 `restartRequired`（不自动重启核心，由用户点击「重启核心」）；规则集（`rule-providers`）与规则命中统计不在本任务。Mihomo `-t` 不校验重复或位置错误的 `MATCH`，由应用层保证；不存在的策略由 `-t` 拒绝（实测 `proxy [X] not found`）。
 - **运维 / 测试注意**：TanStack Query 默认在窗口失焦时暂停 `refetchInterval`，端到端中通过外部 IPC 写入规则后需点击「刷新」或等待聚焦轮询才能看到新状态（登记 I-021；应用内 UI 操作自身 `invalidateQueries` 即时刷新）。
+
+## D-031 · 2026-12-24 · P3-002 DNS 与 Fake-IP：共用覆写层 / 互斥锁、强制关闭 fallback-filter.geoip、策略键仅域名模式、监听仅回环
+
+- **背景**：设置页需要可编辑并安全落盘的 DNS 覆写（模式 / 监听 / Nameserver / Fallback / Fake-IP / 策略），与 P3-001 规则共用 `custom/override.yaml` 且不得互相覆盖；同时离线 / 无 geodata 环境下真实 `mihomo -t` 会因默认 `fallback-filter.geoip: true` 或 `geosite:` 策略键触发联网下载（I-015）。
+- **决策**：
+  - **共用覆写层与进程锁**：DNS 设置写入 `override.yaml` 的 `dns` 段，规则写入 `rules` 段，各自只替换 / 移除自己的顶层键并保留其余顶层键及 `dns` 内非表单管理的未知子键（`hosts`、`respect-rules`、`proxy-server-nameserver`、`fallback-filter` 其它键等）；将 `rules` 本地锁提升为 `profiles::service::override_lock()`（`OnceLock<Mutex<()>>`），规则与 DNS 读改写串行，防止丢键。
+  - **校验 + 真实校验双保险**：`dns/validate.rs` 做应用层校验（模式白名单、监听仅 `127.0.0.1:<1-65535>`、服务器列表上限与协议 / IP 语法、`default-nameserver` 仅 IP[:port]、`fake-ip-range` IPv4 CIDR、`fake-ip-filter` 上限、策略键域名模式且拒绝 `geosite:` / `rule-set:`、控制字符 / 空白 / 逗号 / 引号拒绝、可读中文错误）；`commit_dns` 仅在期望合成与现有 `config.yaml` 不同时调用真实 `mihomo -t`（候选文件 `config.yaml.candidate`），通过后才原子写 `override.yaml` 并安装（备份替换 `config.yaml`），校验或写入失败回滚覆写 / 清理候选，旧运行配置不变；无启用配置时仍通过覆写层生效。
+  - **强制 `fallback-filter.geoip: false`**：实测 `dns.enable: true` 且 `fallback` 非空时缺省 `geoip: true` 会触发 `geoip.metadb` 下载（离线 10–13 s 后失败）；`dns_value` 恒写 `fallback-filter.geoip: false` 并保留用户其它 `fallback-filter` 键（如 `ipcidr`），`fallback` 仍生效。
+  - **监听仅回环**：核心接受 `0.0.0.0:1053` 但本应用出于最小暴露原则仅允许 `127.0.0.1:<port>`；前端说明并由后端强制校验。
+  - **关闭覆写语义**：`clear_dns_override` 仅移除 `dns` 段；`override.yaml` 仍有 `rules` 或其它键时保留，否则删除文件；不影响用户规则与订阅配置。
+  - **来源视图与重启提示**：`get_dns_state` 返回 `overrideEnabled`、`settings`、`activeProfileName`、`subscriptionDnsPresent`、`coreRunning`、`restartRequired`（核心运行且期望合成 ≠ 现有配置或配置修改晚于启动）；未启用覆写时返回标准默认表单值且前端明确标注「不代表当前生效配置 / 内核默认 DNS / 跟随订阅 DNS / DNS 覆写生效」。前端保存 / 关闭 mutation 的 `onSettled` 刷新状态，核心运行中保存后展示需重启横幅与「重启核心」按钮（不自动重启）。
+  - **`system://` 特殊形式**：校验允许无后续地址的 `system://`（与裸 `system` 等价），其余带协议形式要求协议后非空。
+- **影响 / 测试注意**：`mihomo -t` 对 `GEOIP` / `geosite:` 的联网下载限制仍属 I-015；表单策略行完全空白时视为未填写跳过；`listen` 修改为合法但核心运行中需重启后新端口监听生效；DNS 诊断（延迟 / 污染 / 出口解析）留 P4。单测 + 端到端覆盖详见任务卡 `P3-002-dns-network.md`。
