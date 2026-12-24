@@ -645,8 +645,12 @@ pub fn reconcile_startup_config(paths: &ProfilePaths, db: &Database) {
             None => None,
         };
         let override_text = read_override_text(paths)?;
-        // 无启用配置且无用户覆写时保持现有最小运行配置，不额外重写
-        if source.is_none() && override_text.is_none() {
+        // 无启用配置且无用户覆写时保持现有最小运行配置，不额外重写；
+        // 但若运行配置仍残留 TUN（如异常退出恢复后覆写已被清空），继续合成以移除 TUN
+        if source.is_none()
+            && override_text.is_none()
+            && !config::runtime_tun_enabled(&paths.working_dir())
+        {
             return Ok(());
         }
         let secret = current_or_new_secret(&paths.working_dir());

@@ -4,14 +4,16 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P3 专业功能进行中（P3-001 规则管理、P3-002 DNS 与 Fake-IP 设置、P3-003 进程分流已完成）。
+//! 当前阶段：P3 专业功能进行中（P3-001 规则管理、P3-002 DNS 与 Fake-IP 设置、P3-003 进程分流、P3-004 TUN 模式已完成）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
 //! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
 //! 立即更新、备份列表与恢复）、系统代理状态查询 / 启用 / 关闭 / 放弃接管命令，以及规则状态查询、
 //! 规则增删改 / 启停 / 排序 / 导入 / 导出 / 真实配置校验命令（P3-001），
 //! DNS 与 Fake-IP 覆写状态查询 / 保存（真实 `mihomo -t` 校验后落盘）/ 关闭覆写命令（P3-002），
-//! 本机进程枚举、进程规则增删改 / 启停 / 排序命令（P3-003）。
+//! 本机进程枚举、进程规则增删改 / 启停 / 排序命令（P3-003），
+//! TUN 状态查询 / 明确授权提权启用 / 关闭命令（P3-004）。
+//! `--lanbridge-tun-helper` 参数进入提权 helper 模式（在创建 Tauri 应用前处理）。
 
 use tauri::Manager;
 
@@ -27,15 +29,29 @@ mod profiles;
 mod rules;
 mod security;
 mod system;
+mod tun;
 
 use crate::core::error::AppError;
 use crate::database::Database;
+use crate::mihomo::elevated;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::profiles::service as profile_service;
 use crate::profiles::ProfilePaths;
 use crate::system::proxy::SystemProxyManager;
+use crate::tun::service::TunNoticeState;
 
 pub fn run() {
+    // 提权 TUN helper 模式：不启动 WebView / Tauri，仅托管核心生命周期后退出
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args
+        .get(1)
+        .map(|arg| arg.as_os_str() == std::ffi::OsStr::new(elevated::HELPER_FLAG))
+        .unwrap_or(false)
+    {
+        let code = elevated::run_helper_from_args(&args[2..]);
+        std::process::exit(code);
+    }
+
     let app = tauri::Builder::default()
         .manage(MihomoProcessManager::new())
         .setup(|app| {
@@ -46,8 +62,18 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
             let database = Database::open(&data_dir)?;
+            let paths = ProfilePaths::new(data_dir.clone());
+
+            // 启动恢复：清理上次异常退出遗留的 TUN 覆写段并记录恢复提示，再同步运行配置
+            let notice = TunNoticeState::new();
+            if let Some(message) = tun::service::recover_on_startup(&paths) {
+                eprintln!("[lanbridge] 启动 TUN 恢复：{message}");
+                notice.set(message);
+            }
+            app.manage(notice);
+
             // 启动时尽力让运行配置与当前启用配置一致（失败不阻断启动，保留原配置）
-            profile_service::reconcile_startup_config(&ProfilePaths::new(data_dir.clone()), &database);
+            profile_service::reconcile_startup_config(&paths, &database);
             app.manage(database);
 
             // 系统代理崩溃兜底恢复：仅当存在上次异常退出残留的状态文件且注册表仍等于本应用
@@ -112,17 +138,25 @@ pub fn run() {
             commands::process::update_process_rule,
             commands::process::delete_process_rule,
             commands::process::set_process_rule_enabled,
-            commands::process::reorder_process_rules
+            commands::process::reorder_process_rules,
+            commands::tun::get_tun_state,
+            commands::tun::enable_tun,
+            commands::tun::disable_tun
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");
 
     app.run(|app_handle, event| {
-        // 应用退出时先按条件恢复本应用接管的系统代理，再确保不遗留 Mihomo 子进程
+        // 应用退出时先按条件恢复本应用接管的系统代理，清理 TUN 覆写段，再确保不遗留核心 / helper 进程
         if let tauri::RunEvent::Exit = event {
             let proxy = app_handle.state::<SystemProxyManager>();
             if let Some(message) = proxy.restore_on_exit().message() {
                 eprintln!("[lanbridge] 应用退出系统代理处理：{message}");
+            }
+            if let Ok(data_dir) = app_handle.path().app_data_dir() {
+                if let Err(err) = tun::service::clear_tun_on_exit(&ProfilePaths::new(data_dir)) {
+                    eprintln!("[lanbridge] 应用退出清理 TUN 配置：{err}");
+                }
             }
             app_handle.state::<MihomoProcessManager>().shutdown();
         }

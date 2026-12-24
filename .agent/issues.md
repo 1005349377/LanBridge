@@ -134,6 +134,7 @@
 - **排查**：相关客户端已 `.no_proxy()`（Controller 与测试桩客户端）；失败集中在本地 `127.0.0.1` 临时端口桩服务，疑为 Windows 回环临时端口 / 监听冲突或桩服务端并发接受 / 关闭时序；非 P2-004 引入。全量测试前需清除 `HTTP_PROXY` 等环境变量（订阅下载使用 system-proxy，见 I-016）。
 - **后续**：后续专项排查测试桩（监听独占标志 / 端口重试 / 服务端响应写完后的关闭时序），或为易受时序影响的桩测试增加单测重试；不影响应用功能与系统代理验收。
 - **2026-12-24 更新**：P3-003 全量 `cargo test --lib` 期间再次偶发 1 项失败（`profiles::service::tests::remote_import_protects_url_and_hides_credentials_everywhere`，`订阅下载失败：请求失败（error sending request）`），单独重跑通过；清理代理环境变量后复跑全量 **168 passed / 0 failed**。仍未定位根因，保持 OPEN（低）。
+- **2026-12-25 更新**：P3-004 全量 `cargo test --lib` 期间再次偶发若干项（`remote_import_failure_leaves_no_trace`、`refresh_of_enabled_profile_updates_runtime_config_and_backs_up` 等，每次不同，单独运行通过）；复跑最终 **190 passed / 0 failed**。仍未定位根因，保持 OPEN（低）。
 
 ### ~~I-020 · 已关闭（2026-12-24）· 第三方安全控件追加 ProxyOverride 绕过项导致系统代理误判冲突~~
 
@@ -146,6 +147,12 @@
 - **现象**：P3-001 端到端在桌面会话中（应用窗口未获得焦点）通过 IPC 直接创建规则后，规则页 8 s 轮询未在预期时间刷新，页面仍展示旧列表；点击页面「刷新」按钮（`invalidateQueries`）后立即更新。经实测 `useRulesState` 的 `refetchInterval` 受 TanStack Query 默认 `refetchIntervalInBackground: false` 控制，与全站其他轮询（`use-mihomo-status`、`use-profiles` 等）行为一致。
 - **影响**：仅影响应用失焦时由「UI 之外」触发的状态变化（如端到端脚本直接调用 IPC、未来托盘 / 后台操作）；用户应用内所有写操作经 mutation `onSettled`/`onSuccess` 即时刷新，不受影响；规则页亦提供「刷新」按钮。
 - **后续**：P3 后续任务涉及托盘 / 后台变更或全局状态时需要统一评估是否为关键轮询开启 `refetchIntervalInBackground: true`（会增加失焦时的 IPC 频率）；当前保持现状并记录。
+
+### I-022 · OPEN（提示）· P3-004 本机无法端到端复现「普通权限 UI + UAC 取消 / 拒绝」与残留 Wintun 幽灵设备
+
+- **现象 / 限制**：本机桌面会话本身为管理员令牌（`get_tun_state.uiElevated=true`，管理员账户登录且 `ConsentPromptBehaviorAdmin=0` 无交互弹窗），因此「UI 普通权限、仅 helper 以 `runas` 提权」分支与本机 UAC 取消 / 拒绝授权分支无法端到端验证。前者由 `get_tun_state.uiElevated` / `can_request_elevation` 的真实令牌判定与 UI 文案分支覆盖，后者由 `system::elevation` 的 `ElevationError::Cancelled` 单测覆盖。
+- **另**：本机 PnP 保留若干 `Not Present` 的 Wintun 历史幽灵设备（`SWD\WINTUN`，如 `LanBridgeProbe` / `Meta Tunnel`，`GetAdaptersAddresses` 仍返回且 `up=false`；`Get-NetAdapter` / `Get-NetIPInterface` 不显示）。`system::tun::select_tun_adapter` 已仅匹配 `OperStatus == Up` 并新增 2 项单测，不影响网络与 TUN 启停；如需彻底清理，可用管理员身份在设备管理器手动移除这些隐藏设备。
+- **后续**：在普通用户账户 + 默认 UAC 提示的机器上做一次「启用 TUN 请求授权 / 取消授权 / 接受授权」桌面端验证；不阻塞 P3 后续任务。
 
 ## 已关闭
 

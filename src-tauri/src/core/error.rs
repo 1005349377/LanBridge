@@ -44,6 +44,10 @@ pub enum AppError {
     #[error("进程错误：{0}")]
     Process(String),
 
+    /// TUN 模式权限 / Wintun / 提权启动 / 启停 / 恢复失败（消息不含 Secret 或凭据）
+    #[error("TUN 错误：{0}")]
+    Tun(String),
+
     /// 代理组 / 节点查询、延迟测试与切换失败（消息已脱敏，不含 Secret 或节点凭据）
     #[error("代理错误：{0}")]
     Proxy(String),

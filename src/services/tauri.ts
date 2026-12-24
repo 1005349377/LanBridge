@@ -32,6 +32,7 @@ import type {
   ProcessRuleInput,
 } from "@/types/process";
 import type { SystemProxyStatus } from "@/types/system";
+import type { TunState } from "@/types/tun";
 
 /**
  * 前端访问 Rust 后端的唯一入口。
@@ -340,4 +341,21 @@ export function setProcessRuleEnabled(
 /** 调整进程规则顺序（必须传入当前全部进程规则 id） */
 export function reorderProcessRules(ids: string[]): Promise<RuleChangeResult> {
   return call<RuleChangeResult>("reorder_process_rules", { ids });
+}
+
+/* ------------------------------ TUN 模式（tun） ------------------------------ */
+
+/** 查询 TUN 配置意向、核心 / 提权状态、适配器与默认路由、Wintun 检查与恢复提示 */
+export function getTunState(): Promise<TunState> {
+  return call<TunState>("get_tun_state");
+}
+
+/** 启用 TUN 模式（请求管理员授权的最小权限提权启动；失败回滚并返回修复指引） */
+export function enableTun(): Promise<TunState> {
+  return call<TunState>("enable_tun");
+}
+
+/** 关闭 TUN 模式（移除配置、停止提权核心并恢复普通核心） */
+export function disableTun(): Promise<TunState> {
+  return call<TunState>("disable_tun");
 }

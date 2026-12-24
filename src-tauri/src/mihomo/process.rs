@@ -1,25 +1,28 @@
 //! Mihomo 进程生命周期管理（启动 / 停止 / 状态 / 异常退出记录）。
 //!
 //! 设计要点：
-//! - 进程以 `CREATE_NO_WINDOW` 启动（`binary::hidden_command`），不弹控制台；
+//! - 普通模式：进程以 `CREATE_NO_WINDOW` 启动（`binary::hidden_command`），不弹控制台；
+//! - TUN 模式：通过 `mihomo::elevated` 请求管理员授权，由提权 helper 启动并守护核心，
+//!   UI 进程始终保持原有权限；
 //! - 启动前依次校验二进制、写入运行配置、真实检查端口；
-//! - stdout / stderr 由独立读取线程持续排空（防止管道写满阻塞子进程），
-//!   经 `security::redact` 统一脱敏后写入内存环形缓冲并落盘（`mihomo/logs/core.log`），
-//!   最近日志随退出信息返回；
-//! - 后台监控线程轮询子进程：非用户停止导致的退出记录为 `unexpected = true`，
+//! - 普通模式 stdout / stderr 由独立读取线程持续排空（防止管道写满阻塞子进程），
+//!   经 `security::redact` 统一脱敏后写入内存环形缓冲并落盘（`mihomo/logs/core.log`）；
+//!   提权模式核心日志由 helper 追加到同一文件，查询时读取文件尾部；
+//! - 后台监控线程轮询子进程 / helper 状态：非用户停止导致的退出记录为 `unexpected = true`，
 //!   附带退出码与脱敏日志片段；
-//! - 应用退出或管理器 Drop 时终止子进程，避免孤儿进程；
+//! - 应用退出或管理器 Drop 时终止子进程 / 通知提权 helper 停止，避免孤儿进程；
 //! - 任何返回值、错误信息均不包含 Controller Secret。
 
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
-use std::process::{Child, ExitStatus, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::core::error::{AppError, AppResult};
 use crate::core::time::now_ms;
+use crate::mihomo::elevated::{self, ElevatedSession, HelperStatus};
 use crate::mihomo::job::ChildJobGuard;
 use crate::mihomo::logs::{self, LogStore};
 use crate::mihomo::{binary, config, ports};
@@ -38,14 +41,29 @@ const STARTUP_GRACE: Duration = Duration::from_millis(500);
 const STARTUP_STEP: Duration = Duration::from_millis(50);
 /// 退出信息附带的最近日志条数
 const RECENT_LOG_LIMIT: usize = 8;
+/// 停止提权核心时等待 helper 写入终态的超时
+const ELEVATED_STOP_TIMEOUT: Duration = Duration::from_secs(8);
+/// 应用退出时等待提权 helper 停止的超时（UI 进程随后退出，helper 也会监视 UI 退出）
+const ELEVATED_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 进程管理器：作为 Tauri 托管状态在应用生命周期内唯一存在。
 pub struct MihomoProcessManager {
     inner: Arc<Mutex<Inner>>,
 }
 
+/// 当前核心宿主后端。
+enum Backend {
+    /// 普通权限直接子进程（P1 ~ P3-003 路径）
+    Direct {
+        child: Child,
+        reader_threads: Vec<JoinHandle<()>>,
+    },
+    /// 提权 helper 托管（TUN 会话）
+    Elevated(ElevatedSession),
+}
+
 struct Inner {
-    child: Option<Child>,
+    backend: Option<Backend>,
     pid: Option<u32>,
     started_at: Option<Instant>,
     started_at_ms: Option<u64>,
@@ -55,13 +73,14 @@ struct Inner {
     /// 退出即清空，不返回给前端
     secret: Option<String>,
     controller_listen: String,
-    /// 内存环形缓冲 + 落盘日志（两个读取线程共享）
+    /// 内存环形缓冲 + 落盘日志（普通模式两个读取线程共享）
     logs: Arc<Mutex<LogStore>>,
-    reader_threads: Vec<JoinHandle<()>>,
     last_exit: Option<MihomoExitInfo>,
     monitor_started: bool,
-    /// Windows Job Object（KILL_ON_JOB_CLOSE）：应用被强制结束 / 崩溃时由内核终止核心子进程
+    /// Windows Job Object（KILL_ON_JOB_CLOSE）：普通模式应用被强制结束 / 崩溃时终止核心子进程
     job: Option<ChildJobGuard>,
+    /// 本次 / 最近一次提权核心的日志文件路径（`logs/core.log`）；启动普通核心时清空
+    elevated_log_path: Option<PathBuf>,
 }
 
 fn lock_inner(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
@@ -72,11 +91,53 @@ fn lock_logs(logs: &Mutex<LogStore>) -> MutexGuard<'_, LogStore> {
     logs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn prepare_core(
+    working_dir: &Path,
+    ports: &MihomoPorts,
+) -> AppResult<(PathBuf, PathBuf, Option<String>)> {
+    // 1. 核心二进制就绪校验（缓存结果；校验失败不执行该文件）
+    let core = binary::inspect_core();
+    if !core.available {
+        return Err(AppError::Internal(format!(
+            "Mihomo 核心未就绪，无法启动：{}",
+            core.message.unwrap_or_else(|| "未知原因".to_string())
+        )));
+    }
+    let binary_path = binary::resolve_binary_path()
+        .ok_or_else(|| AppError::Internal("未找到 Mihomo 核心二进制文件".to_string()))?;
+
+    // 2. 确保运行配置存在（已有配置——含启用配置合并结果——原样复用；缺失时写入最小托管配置）
+    let config_outcome = config::ensure_runtime_config(working_dir, ports)
+        .map_err(|err| AppError::Internal(format!("写入 Mihomo 运行配置失败：{err}")))?;
+    let secret = config::read_secret(working_dir);
+
+    // 3. 端口检查（真实 bind 探测；失败时给出逐项原因）
+    let port_report = ports::check_ports(ports);
+    if !port_report.all_available {
+        let reasons: Vec<String> = port_report
+            .items
+            .iter()
+            .filter(|item| !item.available)
+            .map(|item| {
+                item.message
+                    .clone()
+                    .unwrap_or_else(|| format!("端口 {} 不可用", item.port))
+            })
+            .collect();
+        return Err(AppError::Internal(format!(
+            "端口检查未通过，无法启动 Mihomo：{}",
+            reasons.join("；")
+        )));
+    }
+
+    Ok((binary_path, config_outcome.path, secret))
+}
+
 impl MihomoProcessManager {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
-                child: None,
+                backend: None,
                 pid: None,
                 started_at: None,
                 started_at_ms: None,
@@ -88,65 +149,36 @@ impl MihomoProcessManager {
                     logs::MAX_BUFFER_LINES,
                     logs::MAX_LOG_FILE_BYTES,
                 ))),
-                reader_threads: Vec::new(),
                 last_exit: None,
                 monitor_started: false,
                 job: None,
+                elevated_log_path: None,
             })),
         }
     }
 
-    /// 启动 Mihomo 进程。
+    /// 以普通权限启动 Mihomo 进程（非 TUN 会话）。
     ///
     /// 步骤：核心二进制校验 → 写入运行配置 → 真实端口检查 → 隐藏窗口启动 →
     /// 短暂存活确认（立即退出则返回带日志片段的错误）。
     pub fn start(&self, working_dir: PathBuf, ports: &MihomoPorts) -> AppResult<MihomoStatus> {
         let mut inner = lock_inner(&self.inner);
 
-        if let Some(pid) = inner.pid {
+        if inner.backend.is_some() {
             return Err(AppError::Internal(format!(
-                "Mihomo 核心已在运行（PID {pid}），请先停止后再启动"
+                "Mihomo 核心已在运行（PID {}），请先停止后再启动",
+                inner
+                    .pid
+                    .map(|pid| pid.to_string())
+                    .unwrap_or_else(|| "未知".to_string())
             )));
         }
 
-        // 1. 核心二进制就绪校验（缓存结果；校验失败不执行该文件）
-        let core = binary::inspect_core();
-        if !core.available {
-            return Err(AppError::Internal(format!(
-                "Mihomo 核心未就绪，无法启动：{}",
-                core.message.unwrap_or_else(|| "未知原因".to_string())
-            )));
-        }
-        let binary_path = binary::resolve_binary_path()
-            .ok_or_else(|| AppError::Internal("未找到 Mihomo 核心二进制文件".to_string()))?;
-
-        // 2. 确保运行配置存在（已有配置——含启用配置合并结果——原样复用；缺失时写入最小托管配置）
-        let config_outcome = config::ensure_runtime_config(&working_dir, ports)
-            .map_err(|err| AppError::Internal(format!("写入 Mihomo 运行配置失败：{err}")))?;
-        let secret = config::read_secret(&working_dir);
-
-        // 3. 端口检查（真实 bind 探测；失败时给出逐项原因）
-        let port_report = ports::check_ports(ports);
-        if !port_report.all_available {
-            let reasons: Vec<String> = port_report
-                .items
-                .iter()
-                .filter(|item| !item.available)
-                .map(|item| {
-                    item.message
-                        .clone()
-                        .unwrap_or_else(|| format!("端口 {} 不可用", item.port))
-                })
-                .collect();
-            return Err(AppError::Internal(format!(
-                "端口检查未通过，无法启动 Mihomo：{}",
-                reasons.join("；")
-            )));
-        }
+        let (binary_path, config_path, secret) = prepare_core(&working_dir, ports)?;
 
         // 4. 启动子进程（隐藏控制台；stdout/stderr 用管道捕获）
         let dir_arg = working_dir.to_string_lossy().into_owned();
-        let config_arg = config_outcome.path.to_string_lossy().into_owned();
+        let config_arg = config_path.to_string_lossy().into_owned();
         let mut command = binary::hidden_command(
             &binary_path,
             &["-d", dir_arg.as_str(), "-f", config_arg.as_str()],
@@ -198,17 +230,20 @@ impl MihomoProcessManager {
             ));
         }
 
-        inner.child = Some(child);
+        inner.backend = Some(Backend::Direct {
+            child,
+            reader_threads,
+        });
         inner.pid = Some(pid);
         // 新一次运行开始，清空上一次退出记录（启动失败时不改动历史记录）
         inner.last_exit = None;
         inner.started_at = Some(Instant::now());
         inner.started_at_ms = Some(now_ms());
         inner.working_dir = Some(working_dir);
-        inner.config_path = Some(config_outcome.path);
+        inner.config_path = Some(config_path);
         inner.secret = secret;
-        inner.reader_threads = reader_threads;
         inner.controller_listen = format!("127.0.0.1:{}", ports.controller);
+        inner.elevated_log_path = None;
 
         if !inner.monitor_started {
             inner.monitor_started = spawn_monitor(Arc::clone(&self.inner));
@@ -217,12 +252,12 @@ impl MihomoProcessManager {
         // 6. 启动确认：若进程在很短时间内就退出，立即返回可读错误
         let deadline = Instant::now() + STARTUP_GRACE;
         loop {
-            let exited = inner
-                .child
-                .as_mut()
-                .and_then(|child| child.try_wait().ok().flatten());
-            if let Some(status) = exited {
-                let info = finish_process(&mut inner, Some(status), true, None);
+            poll_exit(&mut inner);
+            if inner.backend.is_none() {
+                let info = inner
+                    .last_exit
+                    .clone()
+                    .expect("退出后应记录退出信息");
                 return Err(AppError::Internal(format!(
                     "Mihomo 启动后立即退出：{}",
                     info.message
@@ -237,43 +272,183 @@ impl MihomoProcessManager {
         Ok(snapshot(&inner))
     }
 
+    /// 以明确授权（UAC）提权启动 TUN 会话核心（由提权 helper 托管）。
+    ///
+    /// 要求运行配置已启用 TUN；启动成功后 `is_elevated_backend()` 为 true，
+    /// 停止时由 `stop` / `shutdown` 通知 helper 终止核心并等待终态。
+    pub fn start_elevated(
+        &self,
+        working_dir: PathBuf,
+        ports: &MihomoPorts,
+    ) -> AppResult<MihomoStatus> {
+        let mut inner = lock_inner(&self.inner);
+
+        if inner.backend.is_some() {
+            return Err(AppError::Internal(format!(
+                "Mihomo 核心已在运行（PID {}），请先停止后再启动",
+                inner
+                    .pid
+                    .map(|pid| pid.to_string())
+                    .unwrap_or_else(|| "未知".to_string())
+            )));
+        }
+
+        let (_binary_path, config_path, secret) = prepare_core(&working_dir, ports)?;
+        let config_text = std::fs::read_to_string(&config_path).map_err(|err| {
+            AppError::Tun(format!("读取运行配置失败，无法确认 TUN 设置：{err}"))
+        })?;
+        if !config::yaml_tun_enabled(&config_text) {
+            return Err(AppError::Tun(
+                "当前运行配置未启用 TUN 模式，拒绝请求管理员权限启动核心".to_string(),
+            ));
+        }
+
+        let session = elevated::launch_elevated_session(&working_dir, &config_path)?;
+        let helper_status = session.status();
+        let pid = helper_status.and_then(|status| status.core_pid);
+        let log_path = session.log_file().to_path_buf();
+
+        inner.backend = Some(Backend::Elevated(session));
+        inner.pid = pid;
+        inner.last_exit = None;
+        inner.started_at = Some(Instant::now());
+        inner.started_at_ms = Some(now_ms());
+        inner.working_dir = Some(working_dir);
+        inner.config_path = Some(config_path);
+        inner.secret = secret;
+        inner.controller_listen = format!("127.0.0.1:{}", ports.controller);
+        inner.elevated_log_path = Some(log_path);
+
+        if !inner.monitor_started {
+            inner.monitor_started = spawn_monitor(Arc::clone(&self.inner));
+        }
+
+        let deadline = Instant::now() + STARTUP_GRACE;
+        loop {
+            poll_exit(&mut inner);
+            if inner.backend.is_none() {
+                let info = inner
+                    .last_exit
+                    .clone()
+                    .expect("退出后应记录退出信息");
+                return Err(AppError::Tun(format!(
+                    "提权 TUN 核心启动后立即退出：{}",
+                    info.message
+                )));
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(STARTUP_STEP);
+        }
+
+        Ok(snapshot(&inner))
+    }
+
+    /// 当前核心是否运行在提权 helper 后端（TUN 会话）。
+    pub fn is_elevated_backend(&self) -> bool {
+        matches!(
+            lock_inner(&self.inner).backend.as_ref(),
+            Some(Backend::Elevated(_))
+        )
+    }
+
     /// 停止 Mihomo 进程（终止并等待退出）。未运行时幂等返回当前状态。
     pub fn stop(&self) -> AppResult<MihomoStatus> {
         let mut inner = lock_inner(&self.inner);
-        let Some(mut child) = inner.child.take() else {
+        let Some(backend) = inner.backend.take() else {
             return Ok(snapshot(&inner));
         };
 
-        let pid = child.id();
-        // 先尝试终止；若进程恰好已自行退出，kill 会报错但 wait 仍能拿到退出状态
-        let _ = child.kill();
-        let wait_result = child.wait();
-
-        match wait_result {
-            Ok(status) => {
-                finish_process(
-                    &mut inner,
-                    Some(status),
-                    false,
-                    Some(format!("已手动停止 Mihomo 核心（PID {pid}）")),
-                );
+        match backend {
+            Backend::Direct {
+                mut child,
+                reader_threads,
+            } => {
+                let pid = child.id();
+                // 先尝试终止；若进程恰好已自行退出，kill 会报错但 wait 仍能拿到退出状态
+                let _ = child.kill();
+                let wait_result = child.wait();
+                match wait_result {
+                    Ok(status) => {
+                        finish_process(
+                            &mut inner,
+                            status.code(),
+                            false,
+                            Some(format!("已手动停止 Mihomo 核心（PID {pid}）")),
+                            None,
+                            reader_threads,
+                        );
+                    }
+                    Err(err) => {
+                        finish_process(
+                            &mut inner,
+                            None,
+                            false,
+                            Some(format!(
+                                "已请求停止 Mihomo 核心（PID {pid}），但等待退出时出错：{err}"
+                            )),
+                            None,
+                            reader_threads,
+                        );
+                    }
+                }
             }
-            Err(err) => {
-                finish_process(
-                    &mut inner,
-                    None,
-                    false,
-                    Some(format!(
-                        "已请求停止 Mihomo 核心（PID {pid}），但等待退出时出错：{err}"
-                    )),
-                );
+            Backend::Elevated(session) => {
+                let pid_text = inner
+                    .pid
+                    .map(|pid| format!("（PID {pid}）"))
+                    .unwrap_or_default();
+                let stopped = session.stop_and_wait(ELEVATED_STOP_TIMEOUT);
+                let secret = inner.secret.clone();
+                let recent = elevated_recent_logs(&session, secret.as_deref());
+                match stopped {
+                    Some(status) if status.state == "stopped" => {
+                        finish_process(
+                            &mut inner,
+                            status.exit_code,
+                            false,
+                            Some(format!("已手动停止 Mihomo 核心{pid_text}")),
+                            recent,
+                            Vec::new(),
+                        );
+                    }
+                    Some(status) => {
+                        let fallback = format!(
+                            "已请求停止 Mihomo 核心{pid_text}，但提权 helper 未正常结束：{}",
+                            status
+                                .message
+                                .unwrap_or_else(|| "未知原因".to_string())
+                        );
+                        finish_process(
+                            &mut inner,
+                            status.exit_code,
+                            false,
+                            Some(fallback),
+                            recent,
+                            Vec::new(),
+                        );
+                    }
+                    None => {
+                        finish_process(
+                            &mut inner,
+                            None,
+                            false,
+                            Some(format!(
+                                "已请求停止 Mihomo 核心{pid_text}，但等待提权 helper 退出超时；请确认网络已恢复后重试"
+                            )),
+                            recent,
+                            Vec::new(),
+                        );
+                    }
+                }
             }
         }
 
         Ok(snapshot(&inner))
     }
 
-    /// 返回当前状态；顺带检查一次子进程是否已退出，缩短状态滞后。
+    /// 返回当前状态；顺带检查一次后端是否已退出，缩短状态滞后。
     pub fn status(&self) -> MihomoStatus {
         let mut inner = lock_inner(&self.inner);
         poll_exit(&mut inner);
@@ -281,7 +456,25 @@ impl MihomoProcessManager {
     }
 
     /// 查询本次会话采集到的核心日志（最近的 `limit` 条）及落盘信息。
+    ///
+    /// 提权 TUN 会话的核心日志由 helper 追加到 `logs/core.log`，此处读取文件尾部并脱敏。
     pub fn logs(&self, limit: u32) -> MihomoLogsReport {
+        let (elevated_path, secret) = {
+            let inner = lock_inner(&self.inner);
+            match inner.backend.as_ref() {
+                Some(Backend::Elevated(session)) => {
+                    (Some(session.log_file().to_path_buf()), inner.secret.clone())
+                }
+                _ => match inner.elevated_log_path.as_ref() {
+                    Some(path) => (Some(path.clone()), inner.secret.clone()),
+                    None => (None, None),
+                },
+            }
+        };
+        if let Some(path) = elevated_path {
+            return elevated::read_log_report(&path, limit, secret.as_deref());
+        }
+
         let logs = {
             let inner = lock_inner(&self.inner);
             Arc::clone(&inner.logs)
@@ -301,19 +494,43 @@ impl MihomoProcessManager {
     /// 应用退出时清理子进程（避免孤儿进程）。
     pub fn shutdown(&self) {
         let mut inner = lock_inner(&self.inner);
-        let Some(mut child) = inner.child.take() else {
+        let Some(backend) = inner.backend.take() else {
             return;
         };
-        let pid = child.id();
-        let _ = child.kill();
-        let wait_result = child.wait();
-        let message = format!("应用退出，已停止 Mihomo 核心（PID {pid}）");
-        match wait_result {
-            Ok(status) => {
-                finish_process(&mut inner, Some(status), false, Some(message));
+        match backend {
+            Backend::Direct {
+                mut child,
+                reader_threads,
+            } => {
+                let pid = child.id();
+                let _ = child.kill();
+                let wait_result = child.wait();
+                let message = format!("应用退出，已停止 Mihomo 核心（PID {pid}）");
+                match wait_result {
+                    Ok(_) => {
+                        finish_process(&mut inner, None, false, Some(message), None, reader_threads);
+                    }
+                    Err(_) => {
+                        finish_process(&mut inner, None, false, Some(message), None, reader_threads);
+                    }
+                }
             }
-            Err(_) => {
-                finish_process(&mut inner, None, false, Some(message));
+            Backend::Elevated(session) => {
+                let pid_text = inner
+                    .pid
+                    .map(|pid| format!("（PID {pid}）"))
+                    .unwrap_or_default();
+                let stopped = session.stop_and_wait(ELEVATED_SHUTDOWN_TIMEOUT);
+                let secret = inner.secret.clone();
+                let recent = elevated_recent_logs(&session, secret.as_deref());
+                finish_process(
+                    &mut inner,
+                    stopped.and_then(|status| status.exit_code),
+                    false,
+                    Some(format!("应用退出，已停止 Mihomo 核心{pid_text}")),
+                    recent,
+                    Vec::new(),
+                );
             }
         }
     }
@@ -332,7 +549,7 @@ impl Drop for MihomoProcessManager {
 }
 
 fn snapshot(inner: &Inner) -> MihomoStatus {
-    let running = inner.child.is_some();
+    let running = inner.backend.is_some();
     MihomoStatus {
         running,
         pid: if running { inner.pid } else { None },
@@ -379,20 +596,20 @@ fn spawn_reader<R: Read + Send + 'static>(
         .expect("启动 Mihomo 输出读取线程失败")
 }
 
-/// 启动后台监控线程，轮询子进程退出并记录意外退出信息。
+/// 启动后台监控线程，轮询后端退出并记录意外退出信息。
 fn spawn_monitor(inner: Arc<Mutex<Inner>>) -> bool {
     thread::Builder::new()
         .name("mihomo-monitor".to_string())
         .spawn(move || loop {
-            let (had_child, still_running) = {
+            let (had_backend, still_running) = {
                 let mut guard = lock_inner(&inner);
-                let had = guard.child.is_some();
+                let had = guard.backend.is_some();
                 if had {
                     poll_exit(&mut guard);
                 }
-                (had, guard.child.is_some())
+                (had, guard.backend.is_some())
             };
-            let interval = if had_child && still_running {
+            let interval = if had_backend && still_running {
                 RUNNING_POLL_INTERVAL
             } else {
                 IDLE_POLL_INTERVAL
@@ -402,36 +619,85 @@ fn spawn_monitor(inner: Arc<Mutex<Inner>>) -> bool {
         .is_ok()
 }
 
-/// 非阻塞检查子进程是否已退出；若已退出则按「意外退出」收尾。
+/// 从提权核心日志文件末尾取最近若干条日志（已脱敏）。
+fn elevated_recent_logs(session: &ElevatedSession, secret: Option<&str>) -> Option<Vec<String>> {
+    let report = elevated::read_log_report(
+        session.log_file(),
+        RECENT_LOG_LIMIT as u32,
+        secret,
+    );
+    Some(
+        report
+            .entries
+            .into_iter()
+            .map(|entry| entry.message)
+            .collect(),
+    )
+}
+
+/// 非阻塞检查后端是否已退出；若已退出则按「意外退出」收尾。
 fn poll_exit(inner: &mut Inner) {
-    if inner.child.is_none() {
+    let Some(backend) = inner.backend.take() else {
         return;
-    }
-    let exited = inner
-        .child
-        .as_mut()
-        .and_then(|child| child.try_wait().ok().flatten());
-    if let Some(status) = exited {
-        finish_process(inner, Some(status), true, None);
+    };
+
+    match backend {
+        Backend::Direct {
+            mut child,
+            reader_threads,
+        } => match child.try_wait().ok().flatten() {
+            Some(status) => {
+                finish_process(inner, status.code(), true, None, None, reader_threads);
+            }
+            None => {
+                inner.backend = Some(Backend::Direct {
+                    child,
+                    reader_threads,
+                });
+            }
+        },
+        Backend::Elevated(session) => {
+            let terminal: Option<HelperStatus> = session
+                .status()
+                .filter(|status| status.state == "failed" || status.state == "stopped");
+            match terminal {
+                Some(status) => {
+                    let secret = inner.secret.clone();
+                    let recent = elevated_recent_logs(&session, secret.as_deref());
+                    finish_process(
+                        inner,
+                        status.exit_code,
+                        true,
+                        None,
+                        recent,
+                        Vec::new(),
+                    );
+                }
+                None => {
+                    inner.backend = Some(Backend::Elevated(session));
+                }
+            }
+        }
     }
 }
 
 /// 收尾一次进程退出：结束读取线程、收集日志片段、写入 `last_exit` 并清理运行字段。
 fn finish_process(
     inner: &mut Inner,
-    status: Option<ExitStatus>,
+    exit_code: Option<i32>,
     unexpected: bool,
     message_override: Option<String>,
+    recent_override: Option<Vec<String>>,
+    reader_threads: Vec<JoinHandle<()>>,
 ) -> MihomoExitInfo {
-    inner.child = None;
-
-    let handles = std::mem::take(&mut inner.reader_threads);
-    for handle in handles {
+    for handle in reader_threads {
         let _ = handle.join();
     }
 
-    let recent_logs = lock_logs(&inner.logs).tail_texts(RECENT_LOG_LIMIT);
-    let exit_code = status.and_then(|status| status.code());
+    let recent_logs = match recent_override {
+        Some(lines) => lines,
+        None => lock_logs(&inner.logs).tail_texts(RECENT_LOG_LIMIT),
+    };
 
     let message = match message_override {
         Some(message) => message,

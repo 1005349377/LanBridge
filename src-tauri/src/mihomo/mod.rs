@@ -9,13 +9,15 @@
 //! - `runtime`：进程状态 + Controller API 的运行就绪状态编排（P1-004 已完成）；
 //! - `logs`：核心日志内存缓冲、落盘与轮转（P1-005 已完成，脱敏由 `security::redact` 完成）；
 //! - `proxies`：代理组 / 节点查询、真实延迟测试与 Selector 切换（P2-003 已完成）；
-//! - `job`：Windows Job Object 守护，防止应用被强制结束后遗留核心孤儿进程（P1-006）。
+//! - `job`：Windows Job Object 守护，防止应用被强制结束后遗留核心孤儿进程（P1-006）；
+//! - `elevated`：TUN 会话的最小权限提权 helper（状态文件 / 停止事件 / 日志读取，P3-004）。
 //!
 //! 约束：前端不得绕过 Rust 直接访问 Controller；Controller 只监听 `127.0.0.1` 并使用随机 Secret。
 
 pub mod binary;
 pub mod config;
 pub mod controller;
+pub mod elevated;
 pub mod job;
 pub mod logs;
 pub mod ports;

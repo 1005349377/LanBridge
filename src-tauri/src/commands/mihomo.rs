@@ -13,6 +13,7 @@
 use tauri::Manager;
 
 use crate::core::error::{AppError, AppResult};
+use crate::database::Database;
 use crate::mihomo::logs;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::mihomo::{binary, config, ports, proxies, runtime};
@@ -20,7 +21,9 @@ use crate::models::mihomo::{
     MihomoConfigInfo, MihomoCoreInfo, MihomoLogsReport, MihomoPorts, MihomoProxiesView,
     MihomoRuntimeStatus, MihomoStatus, PortCheckReport, ProxyDelayBatchResult, ProxyDelayResult,
 };
+use crate::profiles::ProfilePaths;
 use crate::system::proxy::SystemProxyManager;
+use crate::tun::service as tun_service;
 
 /// 返回 Mihomo Sidecar 二进制的真实信息：定位路径、SHA-256 校验、`-v` 版本探测。
 /// 找不到文件、校验失败或探测失败时仍返回 `Ok`，由 `status` / `available` / `message` 描述，
@@ -92,7 +95,12 @@ pub fn start_mihomo(app: tauri::AppHandle) -> AppResult<MihomoStatus> {
         .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
     let working_dir = data_dir.join(config::WORKING_DIR_NAME);
     let manager = app.state::<MihomoProcessManager>();
-    manager.start(working_dir, &MihomoPorts::default())
+    // 运行配置启用 TUN 时必须走提权 helper（明确授权）；普通配置仍直接隐藏启动，不弹授权
+    if config::runtime_tun_enabled(&working_dir) {
+        manager.start_elevated(working_dir, &MihomoPorts::default())
+    } else {
+        manager.start(working_dir, &MihomoPorts::default())
+    }
 }
 
 /// 停止 Mihomo 核心进程（幂等：未运行时直接返回当前状态）。
@@ -100,8 +108,20 @@ pub fn start_mihomo(app: tauri::AppHandle) -> AppResult<MihomoStatus> {
 /// 在终止核心进程**之前**先按条件恢复本应用接管的 Windows 系统代理（仅当注册表仍等于本应用
 /// 写入值时恢复；检测到外部修改时不覆盖、保留接管状态供设置页展示冲突）；恢复失败不会阻止
 /// 核心停止，核心是否成功停止以返回状态为准。
+///
+/// 若运行配置启用了 TUN，先移除 `tun` 段并应用无 TUN 运行配置（失败仅记录），避免下次启动
+/// 核心时意外再次请求管理员授权。
 #[tauri::command]
 pub fn stop_mihomo(app: tauri::AppHandle) -> AppResult<MihomoStatus> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
+    let paths = ProfilePaths::new(data_dir);
+    let db = app.state::<Database>();
+    if let Err(err) = tun_service::clear_tun_config_on_core_stop(&paths, &db) {
+        eprintln!("[lanbridge] 停止核心前清理 TUN 配置失败：{err}");
+    }
     let proxy = app.state::<SystemProxyManager>();
     if let Some(message) = proxy.restore_before_core_stop().message() {
         eprintln!("[lanbridge] 停止核心前系统代理处理：{message}");

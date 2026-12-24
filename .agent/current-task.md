@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-003 ✅ 完成，下一步 P3-004 TUN 模式）
+## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-004 ✅ 完成，下一步 P3-005 开机启动与关闭行为）
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24）
-- **更新日期**：2026-12-24
-- **版本管理**：P3-003 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅，2026-12-25）
+- **更新日期**：2026-12-25
+- **版本管理**：P3-004 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
 
 ## 已完成阶段
 
@@ -20,13 +20,21 @@
 | P3-001 | 规则管理（Rules） | P2-001 ~ P2-004 | SQLite 规则表与物化 `override.yaml`、规则 CRUD / 启停 / 排序 / 策略选择 / 导入导出、三层合并（用户 `MATCH` 恒最后且不硬编码默认兜底）、真实 `mihomo -t` 校验与备份、规则页 | ✅ 完成（2026-12-24） |
 | P3-002 | DNS 与 Fake-IP 设置 | P3-001 等 | DNS 覆写（nameserver / fallback / fake-ip / nameserver-policy）、真实 `mihomo -t` 校验与应用、设置页网络区块；DNS 诊断 P4 | ✅ 完成（2026-12-24） |
 | P3-003 | 进程分流 | 前置 P3 | `process_rules` 表、本机进程枚举与选择、`PROCESS-NAME` / `PROCESS-PATH` 规则生成与规则页联动 | ✅ 完成（2026-12-24） |
-| P3-004 | TUN 模式 | 前置 P3 | Wintun 与权限检查、明确授权的最小权限提权启动、TUN 配置生成与启停、异常退出 / 网络恢复与故障诊断提示 | 待开始 |
+| P3-004 | TUN 模式 | 前置 P3 | Wintun 与权限检查、明确授权的最小权限提权启动、TUN 配置生成与启停、异常退出 / 网络恢复与故障诊断提示 | ✅ 完成（2026-12-25） |
 | P3-005 | 开机启动与关闭行为 | 前置 P3 | 当前用户 Run 注册表开机启动、关闭行为 / 最小化到托盘设置、启动参数处理 | 待开始 |
 | P3-006 | 系统托盘 | 前置 P3 | 托盘图标与菜单（显示隐藏主窗口、启停核心 / 代理、核心状态、退出清理流程）、关闭到托盘 | 待开始 |
 | P3-007 | 备份恢复与数据维护 | 前置 P3 | 配置备份增强与版本管理、数据目录 / 诊断信息导出、配置与数据恢复、重置流程 | 待开始 |
 | P3 验收 | 整体验收 | P3-001 ~ P3-007 | 域名与进程规则真实生效、TUN / 系统代理状态验证、退出后系统网络恢复 | 待开始 |
 
-任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`（✅ 实际结果已记录）与 P3-004 ~ P3-007、P3-acceptance 计划卡（开工时细化）。
+任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`（✅ 实际结果已记录）与 P3-005 ~ P3-007、P3-acceptance 计划卡（开工时细化）。
+
+## P3-004 实际结果（2026-12-25）
+
+- **系统层**：`system/elevation.rs`（`is_elevated()` TokenElevation；`launch_elevated()` `ShellExecuteExW("runas")` + `SEE_MASK_NOCLOSEPROCESS`，取消映射 `Cancelled`）；`system/tun.rs`（`GetAdaptersAddresses` + `GetIpForwardTable2`、`inspect_wintun()`）；**仅匹配 `OperStatus == Up` 适配器**（`select_tun_adapter`：别名 `LanBridge` 优先、描述 `Meta Tunnel` 次选），过滤本机历史 `Not Present` Wintun 幽灵设备并新增 2 项纯函数单测。
+- **提权 helper / 进程**：`mihomo/elevated.rs`（`--lanbridge-tun-helper <spec>` 在 `lib.rs::run` 创建 Tauri 前处理；spec / 状态文件 `tun-helper-spec.json` / `tun-helper-status.json`；工作目录限定 `%APPDATA%\com.lanbridge.desktop\mihomo`；固定校验核心 `-d/-f` 启动，输出追加 `logs/core.log`；Job Object + 150 ms 监视 UI 进程句柄 / 命名停止事件，UI 强杀或崩溃时终止核心）；`mihomo/process.rs` `Backend::Direct | Elevated`、`start_elevated`、`is_elevated_backend()`；`mihomo/config.rs` `yaml_tun_enabled` / `runtime_tun_enabled`；`start_mihomo` 运行配置启用 TUN 时自动走提权后端。
+- **TUN 服务 / 命令**：`tun/validate.rs`（固定段 `enable / stack: system / device: LanBridge / auto-route / auto-detect-interface / dns-hijack`）；`tun/service.rs`（共用 `override_lock()`；`enable_tun` 校验 → 真实 `mihomo -t` → 写覆写并安装 → 停旧核心 → `start_elevated` → `wait_tun_ready` 20 s（核心存活 + 日志无 `Start TUN listening error` + 适配器 Up + 默认路由）；失败回滚并恢复旧核心；`disable_tun` 停提权核心 → 原本运行时重启普通核心回收权限 → 5 s 内轮询适配器 / 路由消失；`clear_tun_config_on_core_stop` / `clear_tun_on_exit` / `recover_on_startup` / `detect_tun_startup_error` / `TunNoticeState`）；`commands/tun.rs` 3 个 async 命令；`models/tun.rs`；`AppError::Tun`（「TUN 错误：…」）。
+- **前端**：`types/tun.ts`、`services/tauri.ts` 3 函数、`hooks/use-tun.ts`（3 s 轮询；启停 mutation `onSuccess` 写回状态、`onSettled` invalidate TUN / 核心状态 / 运行状态 / 日志 / 系统代理）、`features/settings/TunSettingsSection.tsx`（徽标摘要、可关闭恢复提示横幅、启用前确认面板（UAC / helper / 适配器 / DNS 劫持 / `mihomo -t` 与回滚 / 关闭回收权限）、启停按钮禁用规则、错误与刷新、残留告警、8 项详情、Wintun 与权限说明）、`SettingsPage.tsx` 接入、`nav-items.ts` 描述更新。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **190 passed / 0 failed**（新增 17 项，含真实 `mihomo -t` 固定 TUN 段校验；全量期间 I-019 偶发复跑通过）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + CDP 真实 Mihomo v1.19.35 + 真实 Wintun 端到端 **37 / 37 通过**、0 控制台错误、截图 01–06（`E:/WorkBuddy/2026-12-22-16-51-19/p3-004-e2e/results.json`）：真实 `LanBridge`（Up、198.18.0.1/30）+ 默认路由 + helper 独立进程（核心父进程 = helper、状态文件 `running`）+ `override.yaml` / `config.yaml` 固定段 + Controller `tun.enable=true`（`stack: "System"`）+ `logs/core.log` 命中 + `Resolve-DnsName tun.test = 198.18.0.12` + curl 204 / `CONNECT tun.test:80`；关闭回收权限与网络恢复；端口占用失败回滚；强杀 UI 后 helper 清理核心；重启应用自动清理残留并展示可关闭恢复提示；`stop_mihomo` 清 TUN；正常退出清理 `override.yaml` 并由 reconcile 清 `config.yaml` 残留；全程系统代理原值未变、无残留。详见任务卡与 D-033。
 
 ## P3-001 实际结果（2026-12-24）
 
@@ -117,7 +125,8 @@
 - I-017：✅ 已关闭（P1-006 Job Object 守护；强杀后核心随应用退出，重启可直接启动核心）。
 - I-018：✅ 已关闭（用户手动清理回收站后 D 盘可用约 23.6 GB，E 盘默认 target 构建正常）。
 - I-020：✅ 已关闭（P2 验收修复 ProxyOverride 集合包含匹配，见 D-028）。
-- I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过；P2 验收、P3-003 全量期间再次复现，最终全量 168 passed / 0 failed）；非新任务引入，待专项排查测试桩。
+- I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过；P2 验收、P3-003、P3-004 全量期间再次复现，P3-004 最终 190 passed / 0 failed）；非新任务引入，待专项排查测试桩。
+- I-022：本机桌面会话为管理员令牌且 `ConsentPromptBehaviorAdmin=0`，`enable_tun` 的「UI 普通权限、仅 helper 提权」与 UAC 取消 / 拒绝分支无法本机端到端复现（由 `system::elevation` 单测与 `get_tun_state.uiElevated` 真实判定覆盖）；本机 PnP 残留 `Not Present` 的 Wintun 幽灵设备（`SWD\WINTUN`，非 Up，已被 `select_tun_adapter` 过滤，不影响网络；如需清理可用管理员身份在设备管理器移除）。
 - I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置；P3-001 实测 `GEOIP` 在 `mihomo -t` 中等待约 10 s 后失败，规则表单已允许输入但校验仍失败；P3-002 实测 `dns.fallback` 非空时 `fallback-filter.geoip` 默认 `true` 也会触发 `geoip.metadb` 下载（已通过强制写入 `fallback-filter.geoip: false` 规避，`geosite:` 策略键直接拒绝），仍待后续 geodata 预置 / 镜像方案。
 - I-016：父进程环境中的 `HTTP_PROXY` 等代理变量会影响核心测速请求（Agent 探测/脚本启动核心前需清除）；从桌面正常启动应用不受影响。
 - I-021：TanStack Query 默认在窗口失焦时暂停 `refetchInterval`（全站轮询统一行为）；P3-001 端到端确认外部 IPC 写入规则后，失焦的规则页需等待聚焦轮询或点击「刷新」才展示。应用内所有变更经 UI mutation 即时刷新，不受影响；按需在后续任务评估是否统一开启 `refetchIntervalInBackground`。
@@ -143,6 +152,7 @@
 1. P3-001 规则管理 ✅ 完成并记录（2026-12-24）。
 2. P3-002 DNS 与 Fake-IP 设置 ✅ 完成并记录（2026-12-24）。
 3. P3-003 进程分流 ✅ 完成并记录（2026-12-24）。
-4. 下一步 **P3-004 TUN 模式**：开工前先细化 `.agent/tasks/P3-004-*.md` 任务卡（Wintun 与权限检查、明确授权的最小权限提权启动、TUN 配置生成与启停、异常退出 / 网络恢复与故障诊断提示），再按一次一个任务推进；之后依次 P3-005 开机启动与关闭行为、P3-006 系统托盘、P3-007 备份恢复与数据维护、P3 整体验收。
-5. 可选遗留：I-015 GEOIP geodata 预置 / 镜像；I-019 既有回环桩测试偶发失败；I-009 核心优雅关闭；I-021 失焦轮询暂停评估。
-6. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/`、`p3-002-e2e/`、`p3-003-e2e/`、`p2-accept-e2e/`）。
+4. P3-004 TUN 模式 ✅ 完成并记录（2026-12-25）。
+5. 下一步 **P3-005 开机启动与关闭行为**：开工前先细化 `.agent/tasks/P3-005-*.md` 任务卡（当前用户 Run 注册表开机启动、关闭行为 / 最小化到托盘设置、启动参数处理），再按一次一个任务推进；之后依次 P3-006 系统托盘、P3-007 备份恢复与数据维护、P3 整体验收。
+6. 可选遗留：I-015 GEOIP geodata 预置 / 镜像；I-019 既有回环桩测试偶发失败；I-009 核心优雅关闭；I-021 失焦轮询暂停评估；I-022 权限 / UAC 分支与幽灵设备清理。
+7. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/`、`p3-002-e2e/`、`p3-003-e2e/`、`p3-004-e2e/`、`p2-accept-e2e/`）。

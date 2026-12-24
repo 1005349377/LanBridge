@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P3-003 进程分流完成时的真实代码结构（2026-12-24）；后续任务随实现更新。
+> 当前文档描述 P3-004 TUN 模式完成时的真实代码结构（2026-12-25）；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -22,7 +22,7 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-## 2. 前端结构（P3-003 实际）
+## 2. 前端结构（P3-004 实际）
 
 | 路径 | 职责 |
 |---|---|
@@ -44,16 +44,17 @@
 | `src/features/dashboard/SystemProxyCard.tsx` | 系统代理概览卡片：状态徽标（外部开启 / 本应用已开启 / 接管冲突 / 未开启）、当前系统代理、本应用地址、PAC 接管中徽标、快捷启用 / 关闭（不可用时禁用并说明原因）、冲突提示并引导前往设置页（不提供覆盖按钮），与设置页共用 `get_system_proxy_status` 查询 |
 | `src/features/logs/LogsPage.tsx` | 核心日志页：最近 500 条、2s 自动刷新开关、关键词过滤、落盘路径/大小、加载/失败/空/无匹配状态 |
 | `src/features/profiles/ProfilesPage.tsx` | 配置页：本地 YAML / 远程订阅导入卡片（文件读取、5 MB 前端预检、自动更新档位）、配置列表（骨架/错误重试/空态；启用/停用/立即更新/重命名/删除二次确认；来源/启用/自动更新徽标、脱敏地址、缺凭据与 `lastError` 提示）、运行配置备份（时间/大小/恢复二次确认）、页面级 success/warning `notice`（`restartRequired` 提示重启核心）与 `ErrorBanner` |
-| `src/features/settings/SettingsPage.tsx` | 设置页：`PageHeader`「P2 · 系统代理 / P3 · DNS」+ 真实「系统代理」区块（状态徽标、当前系统代理 / 本应用应用地址 / 原始设置快照 / 核心状态、启用 / 关闭按钮按 `canEnable` / `canDisable` 禁用并解释、PAC 临时清空警告、冲突 `role=alert` 面板含「放弃接管」/「重试」、操作失败 `role=alert`、非冲突 message 横幅）+ `DnsSettingsSection` 网络设置区块 +「其余设置（未开放）」占位卡片（基础设置 / 代理与核心设置 / 数据与维护），不展示假开关 |
+| `src/features/settings/SettingsPage.tsx` | 设置页：`PageHeader`「P2 · 系统代理 / P3 · DNS / P3 · TUN」+ 真实「系统代理」区块（状态徽标、当前系统代理 / 本应用应用地址 / 原始设置快照 / 核心状态、启用 / 关闭按钮按 `canEnable` / `canDisable` 禁用并解释、PAC 临时清空警告、冲突 `role=alert` 面板含「放弃接管」/「重试」、操作失败 `role=alert`、非冲突 message 横幅）+ `DnsSettingsSection` 网络设置区块 + `TunSettingsSection` TUN 模式区块（SystemProxy → Dns → Tun）+「其余设置（未开放）」占位卡片（基础设置 / 代理与核心设置 / 数据与维护），不展示假开关 |
 | `src/features/settings/DnsSettingsSection.tsx` | DNS 与 Fake-IP 设置区块（P3-002）：来源徽标（DNS 覆写生效 / 跟随订阅 DNS / 内核默认 DNS）、启用覆写开关意向与取消勾选说明、DNS 模式 / 监听地址 / Fake-IP 网段 / IPv6、默认 DNS / Nameserver / Fallback / Fake-IP 过滤文本域（每行一个）、Nameserver 策略动态行（域名 + 服务器 + 添加 / 删除）、保存 / 关闭覆写、成功 / 失败提示、需重启横幅与「重启核心」、说明；`aria-label` 覆盖全部字段与操作；未编辑时跟随后端状态、编辑中不覆盖 |
 | `src/features/proxies/ProxiesPage.tsx` | 代理页：真实代理组卡片（类型徽标、可手动切换 / 由核心自动选择、当前选择；Selector 成员点击切换与切换中状态；非 Selector 只读）、节点列表（搜索名称 / 服务器、协议筛选、按延迟排序、单测 / 批量测速、延迟语义分档与未测试状态、失败原因）、未运行 / 未就绪 / 骨架 / 失败重试 / 空配置引导状态与底部说明 |
 | `src/features/rules/RulesPage.tsx` | 规则页（P3-001 / P3-003）：状态概览（启用配置、用户规则数 / 启用数含进程规则、订阅规则数、最终兜底策略、未配置 `MATCH` 警告、需重启横幅与「重启核心」按钮）、`ProcessRulesSection` 进程分流区块、新增 / 编辑规则表单（7 类手动规则、匹配内容、策略 datalist `rule-policy-options`、`no-resolve`、保存后启用）、用户规则列表（复选框启停、上移 / 下移、编辑、删除二次确认、规则语法；`MATCH` 恒在末尾）、最终兜底策略卡片、导入（粘贴 / 选择文件，逐行校验含行号）与导出（仅启用规则按生效顺序，复制 / 下载 .yaml）、订阅规则只读列表、校验配置按钮、加载骨架 / 错误 / 空状态与 success / warning 提示 |
+| `src/features/settings/TunSettingsSection.tsx` | TUN 模式区块（P3-004）：状态徽标与摘要（平台不支持 / 已启用并生效 / 残留 / 已配置·核心未运行 / 已配置·核心未提权 / 启动中 / 未启用）、可关闭恢复提示横幅（`TunNoticeState`）、启用前明确确认面板（UAC 授权、helper 托管核心、`LanBridge` 适配器与默认路由 / DNS 劫持、`mihomo -t` 校验与回滚、关闭回收权限与异常退出说明）、启用 / 关闭按钮及禁用规则（`canEnable = platformSupported && coreAvailable && !active && !busy`、`canDisable = (configured \|\| coreElevated) && !busy`）、操作错误与刷新、残留告警、8 项状态详情（TUN 状态 / 核心进程 / TUN 适配器 / IPv4 默认路由 / 权限与授权 / Wintun 驱动 / 固定 TUN 参数 / 状态更新时间）、Wintun 与系统代理 / DNS 提示；`data-testid`：`tun-section`、`tun-status-badge`、`tun-enable-confirm`、`tun-action-error`、`tun-recovery-notice`；全部操作带 `aria-label` |
 | `src/features/rules/ProcessRulesSection.tsx` | 进程分流区块（P3-003）：进程规则数量 / 上限徽标、`find-process-mode: off` 告警、本机进程选择面板（搜索、刷新、进程名 + 路径 + PID 列表，路径不可用禁用按路径匹配并提示）、匹配方式（`PROCESS-NAME` / `PROCESS-PATH`）、策略 datalist、启用勾选、添加；进程规则列表（序号、类型徽标、规则语法、路径说明、启停、上移 / 下移、编辑、删除二次确认）；编辑可改匹配方式 / 策略 / 启停；空状态与失败重试；所有操作带 `aria-label`；新增 / 编辑 mutation 失败后通过 `resetFormMutations()` 在打开选择器 / 选择进程 / 进入编辑 / 取消编辑时重置旧错误 |
 | 其余 `src/features/<模块>/` | 仅占位（chains / connections，声明计划阶段，无演示数据） |
-| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop，`onSettled` 同时 invalidate 系统代理状态）；`use-system-proxy`（`SYSTEM_PROXY_STATUS_KEY = ["system","proxy","status"]` 2.5s 轮询、`useEnableSystemProxy` / `useDisableSystemProxy` / `useForgetSystemProxyManagement` mutation：`onSuccess` 写入返回状态、`onSettled` invalidate 系统代理状态与核心 status / runtime-status）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`）；`use-proxies`（`PROXIES_VIEW_KEY = ["proxies","view"]` 3s 轮询、单测 / 批测 mutation `onSettled` 刷新视图、切换 mutation `onSuccess` 写入最新视图并 `onSettled` 刷新视图与核心运行状态）；`use-rules`（`RULES_STATE_KEY = ["rules","state"]` 8s 轮询；新增 / 编辑 / 删除 / 启停 / 排序 / 导入 / 导出 / 校验 mutation，`onSettled` invalidate 规则状态）；`use-dns`（`DNS_STATE_KEY = ["dns","state"]` 8s 轮询；保存 / 关闭覆写 mutation `onSettled` invalidate）；`use-process-rules`（本机进程查询 `["process","local"]` 仅面板打开时启用、`staleTime: 0`、`gcTime: 0`、不轮询、手动刷新；进程规则新增 / 编辑 / 删除 / 启停 / 排序 mutation `onSettled` invalidate `["rules"]`，失败由表单 `resetFormMutations()` 清理） |
+| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop，`onSettled` 同时 invalidate 系统代理状态）；`use-system-proxy`（`SYSTEM_PROXY_STATUS_KEY = ["system","proxy","status"]` 2.5s 轮询、`useEnableSystemProxy` / `useDisableSystemProxy` / `useForgetSystemProxyManagement` mutation：`onSuccess` 写入返回状态、`onSettled` invalidate 系统代理状态与核心 status / runtime-status）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`）；`use-proxies`（`PROXIES_VIEW_KEY = ["proxies","view"]` 3s 轮询、单测 / 批测 mutation `onSettled` 刷新视图、切换 mutation `onSuccess` 写入最新视图并 `onSettled` 刷新视图与核心运行状态）；`use-rules`（`RULES_STATE_KEY = ["rules","state"]` 8s 轮询；新增 / 编辑 / 删除 / 启停 / 排序 / 导入 / 导出 / 校验 mutation，`onSettled` invalidate 规则状态）；`use-dns`（`DNS_STATE_KEY = ["dns","state"]` 8s 轮询；保存 / 关闭覆写 mutation `onSettled` invalidate）；`use-process-rules`（本机进程查询 `["process","local"]` 仅面板打开时启用、`staleTime: 0`、`gcTime: 0`、不轮询、手动刷新；进程规则新增 / 编辑 / 删除 / 启停 / 排序 mutation `onSettled` invalidate `["rules"]`，失败由表单 `resetFormMutations()` 清理）；`use-tun`（`TUN_STATE_KEY = ["tun","state"]` 3s 轮询；`useEnableTun` / `useDisableTun` mutation `onSuccess` 写回返回状态、`onSettled` invalidate TUN 状态 / 核心状态 / 运行状态 / 日志 / 系统代理） |
 | `src/stores/app-store.ts` | Zustand + persist：`theme`、`sidebarCollapsed`（localStorage key `lanbridge-ui`） |
-| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()`、`getMihomoProxies()`、`testProxyDelay()`、`testProxiesDelay()`、`selectProxy()`、`getSystemProxyStatus()`、`enableSystemProxy()`、`disableSystemProxy()`、`forgetSystemProxyManagement()`、`getRulesState()`、`createRoutingRule()`、`updateRoutingRule()`、`deleteRoutingRule()`、`setRoutingRuleEnabled()`、`reorderRoutingRules()`、`importRoutingRules()`、`exportRoutingRules()`、`validateRulesConfig()`、`getDnsState()`、`saveDnsSettings()`、`clearDnsOverride()`、`listLocalProcesses()`、`createProcessRule()`、`updateProcessRule()`、`deleteProcessRule()`、`setProcessRuleEnabled()`、`reorderProcessRules()` |
-| `src/types/app.ts` / `mihomo.ts` / `profile.ts` / `proxy.ts` / `system.ts` / `rule.ts` / `dns.ts` / `process.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult`、`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult`、`SystemProxyStatus`、`RuleType`、`RoutingRule`、`RulesState`、`RuleChangeResult`、`RuleImportResult`、`RuleExportResult`、`RuleValidationResult`、`DnsEnhancedMode`、`DnsPolicyEntry`、`DnsSettings`、`DnsState`、`DnsSaveResult`、`ProcessMatchType`、`ProcessRule`、`LocalProcess`、`LocalProcessList` 等，均 camelCase） |
+| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()`、`getMihomoProxies()`、`testProxyDelay()`、`testProxiesDelay()`、`selectProxy()`、`getSystemProxyStatus()`、`enableSystemProxy()`、`disableSystemProxy()`、`forgetSystemProxyManagement()`、`getRulesState()`、`createRoutingRule()`、`updateRoutingRule()`、`deleteRoutingRule()`、`setRoutingRuleEnabled()`、`reorderRoutingRules()`、`importRoutingRules()`、`exportRoutingRules()`、`validateRulesConfig()`、`getDnsState()`、`saveDnsSettings()`、`clearDnsOverride()`、`listLocalProcesses()`、`createProcessRule()`、`updateProcessRule()`、`deleteProcessRule()`、`setProcessRuleEnabled()`、`reorderProcessRules()`、`getTunState()`、`enableTun()`、`disableTun()` |
+| `src/types/app.ts` / `mihomo.ts` / `profile.ts` / `proxy.ts` / `system.ts` / `rule.ts` / `dns.ts` / `process.ts` / `tun.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult`、`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult`、`SystemProxyStatus`、`RuleType`、`RoutingRule`、`RulesState`、`RuleChangeResult`、`RuleImportResult`、`RuleExportResult`、`RuleValidationResult`、`DnsEnhancedMode`、`DnsPolicyEntry`、`DnsSettings`、`DnsState`、`DnsSaveResult`、`ProcessMatchType`、`ProcessRule`、`LocalProcess`、`LocalProcessList`、`WintunStatus`、`TunState` 等，均 camelCase） |
 | `src/utils/cn.ts` / `error.ts` / `format.ts` / `system-proxy.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化（`formatTime` / `formatDateTime` 用于备份、视图更新时间与快照时间）；系统代理状态徽标语义（`summarizeSystemProxy`）、禁用原因（`systemProxyEnableHint` / `systemProxyDisableHint`）与静态语义色类 `SYSTEM_PROXY_TONE_CLASS` |
 | `src/index.css` | Tailwind v4 入口、shadcn 语义变量（neutral + 蓝色强调、明暗双主题、状态色） |
 
@@ -65,7 +66,7 @@
 - **P3-001 现状**：规则页状态只来自 `get_rules_state`（SQLite 规则 + 当前启用配置订阅规则 + 策略建议 + 运行配置对比结果）；规则写操作全部在 Rust `rules/service.rs` 内完成「真实 `mihomo -t` → DB 事务 → `override.yaml` → 备份替换 `config.yaml`」，前端 mutation 仅在 `onSettled` 刷新状态并展示 `restartRequired` / 提示重启核心；规则导出文本由后端生成，前端不直接读写 YAML 文件。
 - **P3-002 现状**：DNS 设置区块只来自 `get_dns_state`（`override.yaml` `dns` 段 + 默认值 + 启用配置 / 订阅 DNS 检测 + 核心运行 / 重启需求）；保存 / 关闭全部在 Rust `dns/service.rs` 内完成「应用层校验 → 渲染 `override.yaml`（保留 `rules` 与未知键）→ 合成 → 真实 `mihomo -t` → 备份替换 `config.yaml`」，前端不直接读写 YAML 文件；`override.yaml` 的规则与 DNS 写路径共用 `profiles::service::override_lock()` 互斥。
 - **P2-004 现状**：系统代理状态只来自 `get_system_proxy_status`（设置页与仪表盘卡片共用 `useSystemProxyStatus` 2.5s 轮询，按钮禁用依据后端 `canEnable` / `canDisable` 并展示原因）；启用 / 关闭 / 放弃接管经 IPC mutation 后刷新系统代理状态与核心运行状态；`AutoConfigURL` 原文与凭据永不进入前端。
-- **P2-003 现状**：配置页与代理页均接入真实 IPC；`ProxiesPage` 通过 `use-proxies` 轮询 `get_mihomo_proxies`（3s），测速与切换 mutation 刷新视图与核心运行状态；节点与延迟全部来自运行中 Mihomo，未测节点显示「未测试」而非 0 ms；切换后的选择由核心 `store-selected` 持久化。`src/types/proxy.ts` 与 Rust 模型对应；业务数据以后端 + SQLite / 核心为唯一事实来源，前端不做本地副本写回（测速结果仅作为会话内展示缓存，核心未就绪即清空）。
+- **P3-004 现状**：设置页 TUN 区块只来自 `get_tun_state`（3 s 轮询；平台支持、Wintun 驱动、`uiElevated` / `coreElevated` / `helperRunning`、适配器 / 默认路由探测、固定参数、`notice` 恢复提示）；启用 / 关闭经 `enable_tun` / `disable_tun` 两个 async 命令，Rust 侧完成提权 helper 启动、真实 `mihomo -t`、备份替换与失败回滚，前端仅展示结果、确认面板与错误，不直接操作服务 / 适配器 / 配置；`ProxiesPage` 通过 `use-proxies` 轮询 `get_mihomo_proxies`（3s），测速与切换 mutation 刷新视图与核心运行状态；节点与延迟全部来自运行中 Mihomo，未测节点显示「未测试」而非 0 ms；切换后的选择由核心 `store-selected` 持久化。`src/types/proxy.ts` 与 Rust 模型对应；业务数据以后端 + SQLite / 核心为唯一事实来源，前端不做本地副本写回（测速结果仅作为会话内展示缓存，核心未就绪即清空）。
 
 ### 路由表
 
@@ -78,9 +79,9 @@
 | `/chains` | 链式代理 | P4 |
 | `/connections` | 连接 | P4 |
 | `/logs` | 日志 | P1（核心日志已接入；应用/操作日志后续接入） |
-| `/settings` | 设置 | P2 / P3（系统代理真实管理 + DNS 与 Fake-IP 覆写设置已接入；其余设置后续阶段开放） |
+| `/settings` | 设置 | P2 / P3（系统代理真实管理、DNS 与 Fake-IP 覆写设置、TUN 模式已接入；其余设置后续阶段开放） |
 
-## 3. Rust 桌面服务层（P3-003 实际）
+## 3. Rust 桌面服务层（P3-004 实际）
 
 ```text
 src-tauri/
@@ -89,18 +90,19 @@ src-tauri/
 ├─ migrations/0003_process_rules.sql  process_rules 表（仅 PROCESS-NAME / PROCESS-PATH、名称 / 路径约束、排序索引）+ 迁入旧 routing_rules 进程行并双表 ROW_NUMBER() 重排 sort_order
 ├─ src/
 ├─ main.rs            仅调用 lanbridge_lib::run()（release 隐藏控制台）
-├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → reconcile_startup_config → SystemProxyManager::new + startup_recovery（崩溃兜底恢复 / 释放，日志）→ manage(Database) / manage(SystemProxyManager)（失败中止启动）+ 后台 auto_update_loop + invoke_handler（含系统代理 4 命令、规则 9 命令、DNS 3 命令与进程 6 命令）；RunEvent::Exit 先 restore_on_exit 再 MihomoProcessManager::shutdown
+├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → 创建 `TunNoticeState` 并执行 `tun::service::recover_on_startup`（清理遗留 TUN 覆写并记录恢复提示）→ reconcile_startup_config → SystemProxyManager::new + startup_recovery（崩溃兜底恢复 / 释放，日志）→ manage(Database) / manage(TunNoticeState) / manage(SystemProxyManager)（失败中止启动）+ 后台 auto_update_loop + invoke_handler（含系统代理 4 命令、规则 9 命令、DNS 3 命令、进程 6 命令与 TUN 3 命令）；`run()` 开头检测 `--lanbridge-tun-helper` 并直接进入 helper 入口（不创建 Tauri 应用）；RunEvent::Exit 先 restore_on_exit → clear_tun_on_exit（静默移除 `override.yaml` 的 `tun` 段）→ MihomoProcessManager::shutdown
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo、stop_mihomo（终止核心前调用 restore_before_core_stop）、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs、get_mihomo_proxies、test_proxy_delay、test_proxies_delay、select_proxy（P2-003）、系统代理恢复编排（P2-004）
+│  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo（运行配置启用 TUN 时自动走提权后端，P3-004）、stop_mihomo（终止核心前调用 restore_before_core_stop 与 clear_tun_config_on_core_stop）、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs、get_mihomo_proxies、test_proxy_delay、test_proxies_delay、select_proxy（P2-003）、系统代理恢复编排（P2-004）
 │  ├─ system.rs       get_system_proxy_status、enable_system_proxy、disable_system_proxy、forget_system_proxy_management；core_availability 复用 runtime::query_runtime 取真实运行 / 就绪与 mixedPort（缺失回退 MihomoPorts::default().mixed），启用地址 127.0.0.1:<mixed>（P2-004）
 │  ├─ profiles.rs     list_profiles、rename_profile、delete_profile、import_local_profile、import_remote_profile、enable_profile、disable_profile、refresh_profile、list_config_backups、restore_config_backup（P2-002）
 │  ├─ rules.rs        get_rules_state、create_routing_rule、update_routing_rule、delete_routing_rule、set_routing_rule_enabled、reorder_routing_rules、import_routing_rules、export_routing_rules、validate_rules_config（P3-001）
 │  ├─ dns.rs          get_dns_state、save_dns_settings(settings: DnsSettings)、clear_dns_override（P3-002）
 │  ├─ process.rs      list_local_processes、create_process_rule、update_process_rule、delete_process_rule、set_process_rule_enabled、reorder_process_rules（P3-003）
+│  ├─ tun.rs          get_tun_state、enable_tun、disable_tun（均为 async，P3-004）
 ├─ core/
-│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）、Proxy（「代理错误：」）、System（「系统错误：」，P2-004）、Rule（「规则错误：」，P3-001）、Dns（「DNS 错误：」，P3-002）、Process（「进程错误：」，P3-003）等变体
+│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）、Proxy（「代理错误：」）、System（「系统错误：」，P2-004）、Rule（「规则错误：」，P3-001）、Dns（「DNS 错误：」，P3-002）、Process（「进程错误：」，P3-003）、Tun（「TUN 错误：」，P3-004）等变体
 │  └─ time.rs         统一 now_ms()（Unix 毫秒）
 ├─ models/
 │  ├─ app_info.rs     AppInfo、BackendHealth（camelCase 序列化）
@@ -109,17 +111,19 @@ src-tauri/
 │  ├─ rule.rs         RuleType（9 类，手写 Serialize 为 Mihomo 类型字符串）、RoutingRule、RulesState、RuleChangeResult、RuleImportResult、RuleExportResult、RuleValidationResult（camelCase）
 │  ├─ dns.rs          DnsPolicyEntry、DnsSettings（默认 fake-ip / 127.0.0.1:1053 / 198.18.0.1/16）、DnsState、DnsSaveResult（camelCase，P3-002）
 │  ├─ process.rs      ProcessRule、LocalProcess（path 可空）、LocalProcessList（camelCase，P3-003）
+│  ├─ tun.rs          WintunStatus、TunState（平台支持、驱动检查、权限、适配器 / 默认路由探测、固定参数、恢复提示；camelCase，不含 Secret 与配置原文，P3-004）
 │  └─ system.rs       SystemProxyStatus（platformSupported / managedByApp / enabled / appliedActive / currentProxyServer? / appliedAddress? / appliedAtMs? / snapshotAtMs? / conflict / hasAutoConfigUrl / disabledAutoConfig / coreRunning / coreReady / canEnable / canDisable / message?；camelCase，不含 AutoConfigURL 原文与凭据）
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/job.rs      ChildJobGuard：Windows Job Object（`CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `AssignProcessToJobObject`），应用被强杀 / 崩溃时随 Job 句柄关闭终止核心进程；非 Windows 空操作（P1-006）
-├─ mihomo/config.rs   最小托管配置生成（复用 compose）、随机 Secret、`ensure_runtime_config` 复用已有合法配置、原子写入
+├─ mihomo/config.rs   最小托管配置生成（复用 compose）、随机 Secret、`ensure_runtime_config` 复用已有合法配置、原子写入；`yaml_tun_enabled` / `runtime_tun_enabled`（P3-004）
 ├─ mihomo/ports.rs    `127.0.0.1` 端口真实 bind 探测
-├─ mihomo/process.rs  MihomoProcessManager：启动/停止/状态、管道读取 → 脱敏 → LogStore、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`、`logs(limit)`；首次启动创建 Job、每次 `spawn()` 后立即 `assign(pid)` 绑定 Job（失败仅日志，不阻断启动，P1-006）
+├─ mihomo/process.rs  MihomoProcessManager：`Backend::Direct | Elevated`、启动 / 停止 / 状态、管道读取 → 脱敏 → LogStore、退出监控（200ms 轮询）、退出清理、内部 `controller_credentials()`、`logs(limit)`；`start_elevated`（要求运行配置启用 TUN，经 `elevated::run_helper` 提权）、`is_elevated_backend()`、Elevated 停止置命名事件并等待 helper 终态（8 s / 3 s）；首次启动创建 Job、每次 `spawn()` 后立即 `assign(pid)` 绑定 Job（失败仅日志，不阻断启动，P1-006）
 ├─ mihomo/controller.rs  ControllerClient（可克隆）：固定回环基址 + Bearer Secret，`/version`、`/configs`、`/proxies`（白名单字段）、`/proxies/{name}/delay`、`PUT /proxies/{name}`；URL path segment 编码；`ControllerError` 分类与脱敏（不读取非 2xx 响应体）
 ├─ mihomo/proxies.rs  代理业务：load_static_endpoints（只读静态 server/port）、classify_entries（内置过滤 / Selector 判定 / 延迟取 history 末项 >0）、query_proxies（/proxies + /configs，未运行/未就绪返回空视图 + message）、normalize_test_url / normalize_timeout_ms、test_delay / test_batch_delays（Semaphore(4) + JoinSet，≤200，顺序落位与失败隔离）、select_proxy（校验组/Selector/成员 → PUT → 重读确认 now）
 ├─ mihomo/runtime.rs  query_runtime：进程状态 + Controller API → MihomoRuntimeStatus（就绪判定、失败复查）
 ├─ mihomo/logs.rs     LogStore：内存环形缓冲（500 条）+ 追加落盘 `logs/core.log` + 2 MiB 轮转（`core.log.1`）；落盘失败记 `fileError` 不阻断内存缓冲
-├─ mihomo/mod.rs      P1~P2 模块入口（binary/config/ports/process/controller/runtime/logs/proxies/job）
+├─ mihomo/elevated.rs 提权 helper（P3-004）：`--lanbridge-tun-helper <spec>` 入口（`lib.rs::run` 优先处理）校验工作目录为 `%APPDATA%\com.lanbridge.desktop\mihomo`、固定以校验通过的 Mihomo `-d/-f` 启动、stdout/stderr 追加 `logs/core.log`、Job Object `KILL_ON_JOB_CLOSE` 守护；150 ms 检查 UI 进程句柄 / 命名停止事件 / 核心退出并写 `tun-helper-status.json`（`starting/running/failed/stopped + corePid/exitCode/message`）；`read_log_report` 尾部读取并脱敏；`ElevatedSession::stop_and_wait`
+├─ mihomo/mod.rs      P1~P4 模块入口（binary/config/ports/process/controller/runtime/logs/proxies/job/elevated）
 ├─ profiles/
 │  ├─ mod.rs          ProfilePaths（data_dir/mihomo/custom/profiles/<id>/source.yaml）、常量（5 MiB、自动更新间隔 60s–30 天、sub- 前缀）、安全 id 校验、原子写/读辅助
 │  ├─ compose.rs      ManagedRuntime、ComposeError、compose_runtime_config（托管键优先、剥离 tun/listeners、override 覆盖、rules = 用户启用规则 → 订阅规则 → 用户 MATCH（存在时过滤订阅 MATCH）且无默认兜底、store-selected）、结构校验
@@ -146,9 +150,15 @@ src-tauri/
 │  ├─ mod.rs          P3-002 DNS 模块入口（validate / service）
 │  ├─ validate.rs     纯函数校验与规范化：enhanced-mode 白名单、listen 仅 127.0.0.1:<port>、服务器列表（nameserver 1–32 / default-nameserver 0–16 仅 IP[:port] / fallback 0–32；协议白名单 + system:// 可空地址 + #hint）、fake-ip-range IPv4 CIDR、fake-ip-filter ≤200、nameserver-policy ≤200 条域名模式（拒绝 geosite:/rule-set:、大小写不敏感去重、每键 1–8 服务器）；去空行项、可读中文错误
 │  └─ service.rs      共用 override_lock；get_dns_state、save_dns_settings、clear_dns_override；commit_dns = 校验 → 渲染 override.yaml `dns` 段（保留 rules / 其它顶层键与 dns 未知子键，恒写 enable:true 与 fallback-filter.geoip:false）→ 合成 → 仅变化时真实 mihomo -t → 原子写 override → 安装（备份替换 config.yaml），失败回滚；关闭覆写移除 dns 段，无剩余键删除文件；无启用配置仍生效
+├─ tun/
+│  ├─ mod.rs          P3-004 TUN 模块入口（validate / service）
+│  ├─ validate.rs     固定 TUN 段（enable / stack: system / device: LanBridge / auto-route / auto-detect-interface / dns-hijack）、读改写仅替换 / 移除 `tun` 段并保留其它顶层键与未知子键、空映射删文件
+│  └─ service.rs      get_tun_state、enable_tun、disable_tun；共用 `override_lock()`；`enable_tun` 校验 → 合成 → 真实 `mihomo -t` → 写覆写并安装 → 停旧核心 → `start_elevated` → `wait_tun_ready`（20 s：核心存活 + 日志无 `Start TUN listening error` + 适配器 Up + 默认路由指向 TUN），失败回滚并重启旧核心；`disable_tun` 停提权核心 → 原本运行时重启普通核心 → 5 s 轮询适配器 / 路由消失；`clear_tun_config_on_core_stop`（`stop_mihomo` 调用）、`clear_tun_on_exit`（退出静默移 `tun` 段）、`recover_on_startup` / `detect_tun_startup_error` / `TunNoticeState`
 ├─ system/
-│  ├─ mod.rs          P2-004 已实现模块入口（proxy）；TUN / 开机启动 / 托盘为 P3 占位
-│  └─ proxy.rs        ProxySettingsBackend（read/write/delete/notify_changed）、WindowsRegistryBackend（windows-sys：HKCU Internet Settings 4 键读写 / 删除 + InternetSetOptionW 通知，非 Windows UnsupportedBackend）、SystemProxyManager（status/enable/disable/forget/restore_before_core_stop/restore_on_exit/startup_recovery）、<app_data>/system_proxy_state.json（version=1、backup 存在性快照、applied、appliedAtMs/snapshotAtMs 原子写）、写入失败回滚、currentProxyServer 脱敏；FakeBackend 测试不触碰真实 Internet Settings
+│  ├─ mod.rs          P2-004 系统代理 + P3-004 权限 / TUN 探测（elevation / tun）；开机启动 / 托盘为 P3 占位
+│  ├─ proxy.rs        ProxySettingsBackend（read/write/delete/notify_changed）、WindowsRegistryBackend（windows-sys：HKCU Internet Settings 4 键读写 / 删除 + InternetSetOptionW 通知，非 Windows UnsupportedBackend）、SystemProxyManager（status/enable/disable/forget/restore_before_core_stop/restore_on_exit/startup_recovery）、<app_data>/system_proxy_state.json（version=1、backup 存在性快照、applied、appliedAtMs/snapshotAtMs 原子写）、写入失败回滚、currentProxyServer 脱敏；FakeBackend 测试不触碰真实 Internet Settings
+│  ├─ elevation.rs   is_elevated()（TokenElevation）、launch_elevated()（ShellExecuteExW "runas" + SEE_MASK_NOCLOSEPROCESS）、ElevationError（Cancelled / Unsupported / Failed）
+│  ├─ tun.rs         Win32 适配器 / IPv4 默认路由探测（GetAdaptersAddresses + GetIpForwardTable2，`select_tun_adapter` 仅匹配 OperStatus == Up：别名 LanBridge 优先、描述 Meta Tunnel 次选）、inspect_wintun()（System32\drivers\wintun.sys）
 ├─ chain/mod.rs       P4 占位：链式代理（先验证 dialer-proxy）
 └─ security/
    ├─ mod.rs          安全模块入口（redact / credentials）
@@ -163,7 +173,7 @@ src-tauri/
 3. `LogStore::record`：追加写入 `<data_dir>/mihomo/logs/core.log`（UTF-8 文本，超 2 MiB 轮转为 `core.log.1`），同时进入内存环形缓冲；写失败记录 `fileError` 并继续保留内存数据。
 4. 前端通过 `get_mihomo_logs(limit)` 读取内存缓冲快照（`MihomoLogsReport`，含 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`）；只读内存，不解析历史文件（I-011）。
 
-### IPC 契约（P3-003）
+### IPC 契约（P3-004）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -215,12 +225,15 @@ src-tauri/
 | `delete_process_rule` | `id: string` | `AppResult<RuleChangeResult>` | 删除并重排进程规则顺序，经同一提交流程 |
 | `set_process_rule_enabled` | `id: string`, `enabled: boolean` | `AppResult<RuleChangeResult>` | 停用后不再物化到 `override.yaml` / 运行配置；启用时排入进程规则 `sort_order` |
 | `reorder_process_rules` | `ids: string[]` | `AppResult<RuleChangeResult>` | 要求为当前全部进程规则 id 的无重复排列；按新顺序写 `sort_order` 并重写运行配置（如变化） |
+| `get_tun_state` | 无（`AppHandle` 解析托管状态） | `AppResult<TunState { platformSupported, configured, active, coreRunning, coreElevated, adapterPresent, adapterIfIndex, routeActive, residualDetected, uiElevated, canRequestElevation, deviceName, stack, dnsHijack: string[], coreAvailable, wintun: WintunStatus { driverInstalled, driverPath, message }, recoveryNotice: string \| null, message: string \| null, updatedAtMs }>` | async；只读探测系统 Wintun 驱动 / 适配器（仅 `OperStatus == Up`）/ IPv4 默认路由、权限与配置状态；不含 Secret 与配置原文 |
+| `enable_tun` | 无（`AppHandle` 解析托管状态） | `AppResult<TunState>` | async；明确确认后请求管理员授权（`ShellExecuteExW("runas")` 启动提权 helper）；固定 TUN 段物化 `override.yaml` 并真实 `mihomo -t`、备份替换 `config.yaml`；停止旧核心 → 提权核心 → 20 s 内等待核心存活 + 日志无 `Start TUN listening error` + 适配器 Up + 默认路由指向 TUN；失败回滚覆写 / 运行配置并尽力恢复旧核心，返回可读错误；取消授权返回可读错误 |
+| `disable_tun` | 无（`AppHandle` 解析托管状态） | `AppResult<TunState>` | async；移除 `tun` 覆写并校验安装 → 停止提权核心 → 原本运行时重启普通核心（回收管理员权限）→ 5 s 内等待适配器 / 路由消失（超时以 message 提示）；未启用时幂等返回当前状态 |
 
 ### 安全配置
 
 - `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
 - `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
-- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`；P3-003 增加 `Win32_System_Diagnostics_ToolHelp`）；未引入 `tauri-plugin-sql`。
+- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`；P3-003 增加 `Win32_System_Diagnostics_ToolHelp`；P3-004 增加 `Win32_UI_Shell` / `Win32_NetworkManagement_IpHelper` / `Win32_NetworkManagement_Ndis` / `Win32_Networking_WinSock` / `Win32_UI_WindowsAndMessaging` 等）；未引入 `tauri-plugin-sql`。
 
 ## 4. 数据流（P0 示例：后端状态展示）
 
@@ -290,11 +303,19 @@ src-tauri/
 3. 生效顺序（`compose.rs`）：启用的进程规则（`sort_order`）→ 用户启用的普通规则（`sort_order`）→ 订阅规则 → 用户启用的 `MATCH`。真实 Mihomo v1.19.35 在默认 `find-process-mode` 下即按进程名 / 路径匹配（大小写不敏感，路径需 Windows 反斜杠）；`get_rules_state.processFindMode` 反映合并运行配置的 `find-process-mode`（`off` 时前端告警说明进程规则不会命中，修改由用户在配置中自行处理）。
 4. 前端 mutation `onSettled` invalidate `["rules"]` 即时刷新；核心运行中变更展示 `restartRequired` 提示与「重启核心」；本机进程查询不持久化、不缓存。
 
+### TUN 模式数据流（P3-004 已接入）
+
+1. `TunSettingsSection` 通过 `useTunState`（3 s 轮询）调用 `get_tun_state`（async）：Rust 读取 `custom/override.yaml` 的 `tun` 段（`configured`）、探测当前进程权限（`ui_elevated` / `can_request_elevation`）、核心进程与后端（`core_running` / `core_elevated`）、`GetAdaptersAddresses` 适配器（仅 `OperStatus == Up`，别名 `LanBridge` 优先 / 描述 `Meta Tunnel` 次选，`adapter_present` / `adapter_if_index`）与 `GetIpForwardTable2` 默认路由是否指向该适配器（`route_active`）、Wintun 驱动检查（`inspect_wintun`）与启动恢复提示（`recovery_notice`）；`active` = 配置启用 + 核心提权后端 + 适配器存在 + 默认路由在。
+2. 启用：用户点击「启用 TUN 模式」→ 确认面板明确列出 UAC 授权 / helper 托管 / 适配器与 DNS 劫持 / `mihomo -t` 与回滚 / 关闭回收权限与异常退出 → `enable_tun`（async）：`tun/validate.rs` 物化固定 `tun` 段并保留其它顶层键 → 合成候选 → 真实 `mihomo -t` 通过 → 写 `override.yaml` 并备份替换 `config.yaml` → 停止旧核心 → `start_elevated` 经 `ShellExecuteExW("runas")` 启动 `lanbridge.exe --lanbridge-tun-helper <spec>`（helper 校验工作目录、Job Object 守护核心、输出追加 `logs/core.log`、周期检查 UI 进程句柄与停止事件）→ `wait_tun_ready` 20 s 内确认核心存活、日志无 `Start TUN listening error`、适配器 Up、默认路由指向 TUN；任一步失败回滚覆写 / 运行配置并尽力恢复旧核心，返回可读错误。
+3. 关闭：`disable_tun`（async）移除 `tun` 段并校验安装 → 置停止事件停止提权核心（等待 helper 终态）→ 原本运行时经普通权限 `start` 重启核心（回收管理员权限）→ 5 s 内轮询适配器 / 路由消失（超时以 `message` 提示）。`stop_mihomo` 在终止提权核心前调用 `clear_tun_config_on_core_stop`，使后续普通启动不再启用 TUN；`RunEvent::Exit` 在 `shutdown()` 前调用 `clear_tun_on_exit` 静默移除 `override.yaml` 的 `tun` 段。
+4. 异常退出 / 强杀 / 崩溃：helper 检测到 UI 进程句柄失效或停止事件后立即终止核心并写 `tun-helper-status.json = stopped`，系统适配器与路由随核心进程退出由 Wintun 回收；下次 `setup` 的 `recover_on_startup` 清理遗留 `tun` 覆写并经 `reconcile_startup_config`（运行配置仍含 TUN 时继续合成）清除 `config.yaml` 残留，同时写入 `TunNoticeState` 由设置页展示可关闭的恢复提示横幅。
+5. `start_mihomo` 在运行配置启用 TUN 时自动走提权后端（`start_elevated`）；控制器 `PATCH /configs` 不用于 TUN 切换，所有 TUN 状态变化均经「`mihomo -t` 校验 + 备份替换 + 重启核心」路径。
+
 ## 5. 构建与打包
 
 - 开发：`pnpm tauri dev`（Vite 固定端口 1420，Rust debug 构建）。
 - 前端构建：`pnpm build` → `dist/`。
 - 打包配置：`bundle.active = true`，`targets = "all"`（P5 阶段细化 Windows 安装包配置）。
 - `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`：固定的 Mihomo v1.19.35 Sidecar（SHA-256 见 `mihomo/binary.rs`）；`bundle.externalBin = ["binaries/mihomo"]`；**不纳入 Git**（`.gitignore` 忽略 `*.exe`），克隆后用 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）按固定版本 + SHA-256 下载。
-- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/system_proxy_state.json`（系统代理接管快照 / 期望状态，P2-004，仅本机）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3-001 起 `rules` 段、P3-002 起 `dns` 段、P3-003 起进程规则同样写入 `rules` 段且位于最前，由对应服务物化并保留其它顶层键）；`<app_data_dir>/mihomo/config.validate.yaml`（单次校验临时文件，校验后删除）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
+- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/system_proxy_state.json`（系统代理接管快照 / 期望状态，P2-004，仅本机）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3-001 起 `rules` 段、P3-002 起 `dns` 段、P3-003 起进程规则同样写入 `rules` 段且位于最前，由对应服务物化并保留其它顶层键）；`<app_data_dir>/mihomo/config.validate.yaml`（单次校验临时文件，校验后删除）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；`<app_data_dir>/mihomo/logs/tun-helper-spec.json` / `tun-helper-status.json`（提权 helper 启动参数与状态，P3-004，仅本机）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
 - `src-tauri/migrations/0001_init.sql` 为初始 Schema，`0002_routing_rules.sql` 为 P3-001 规则表迁移，`0003_process_rules.sql` 为 P3-003 进程规则表迁移（含旧进程类型行搬迁）；新迁移按版本递增新增文件并在 `database/migrations.rs` 的 `MIGRATIONS` 中登记。

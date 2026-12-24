@@ -132,6 +132,45 @@ pub fn read_secret(working_dir: &Path) -> Option<String> {
         .and_then(|content| extract_secret(&content))
 }
 
+/// 判断配置文本是否启用了 TUN（`tun.enable: true`，键名大小写不敏感）。
+///
+/// 用于进程启动前决定是否需要提权启动，避免非管理员直接启动带 TUN 的配置导致
+/// 核心存活但 TUN 创建失败（`Start TUN listening error: Access is denied`）。
+pub fn yaml_tun_enabled(content: &str) -> bool {
+    let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(content) else {
+        return false;
+    };
+    let Some(map) = value.as_mapping() else {
+        return false;
+    };
+    let tun = map
+        .iter()
+        .find(|(key, _)| {
+            key.as_str()
+                .map(|name| name.eq_ignore_ascii_case("tun"))
+                .unwrap_or(false)
+        })
+        .and_then(|(_, value)| value.as_mapping());
+    let Some(tun) = tun else {
+        return false;
+    };
+    tun.iter()
+        .find(|(key, _)| {
+            key.as_str()
+                .map(|name| name.eq_ignore_ascii_case("enable"))
+                .unwrap_or(false)
+        })
+        .and_then(|(_, value)| value.as_bool())
+        .unwrap_or(false)
+}
+
+/// 当前运行配置（`mihomo/config.yaml`）是否启用 TUN；文件不存在或无法解析时返回 false。
+pub fn runtime_tun_enabled(working_dir: &Path) -> bool {
+    fs::read_to_string(working_dir.join(RUNTIME_CONFIG_FILE))
+        .map(|content| yaml_tun_enabled(&content))
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +261,17 @@ mod tests {
         assert_eq!(secret.len(), 32);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn yaml_tun_enabled_detects_case_insensitive_enable_true() {
+        assert!(yaml_tun_enabled("tun:\n  enable: true\n  device: LanBridge\n"));
+        assert!(yaml_tun_enabled("TUN:\n  ENABLE: true\n"));
+        assert!(!yaml_tun_enabled("tun:\n  enable: false\n"));
+        assert!(!yaml_tun_enabled("tun:\n  device: LanBridge\n"));
+        assert!(!yaml_tun_enabled("rules:\n  - MATCH,DIRECT\n"));
+        assert!(!yaml_tun_enabled("tun: [broken"));
+        assert!(!yaml_tun_enabled(""));
     }
 
     #[test]
