@@ -1,6 +1,9 @@
+import type { ProcessRule } from "@/types/process";
+
 /**
- * 分流规则（Rules）相关类型，与 Rust `models/rule.rs` 的序列化结构一一对应（P3-001）。
+ * 分流规则（Rules）相关类型，与 Rust `models/rule.rs` 的序列化结构一一对应（P3-001 / P3-003）。
  * 规则类型字符串与 Mihomo 规则语法一致；策略建议来自运行配置中的真实代理组 / 节点 / 内置策略。
+ * `processRules` 为进程规则（保存在 `process_rules`，在普通规则之前生效）。
  */
 
 export type RuleType =
@@ -29,8 +32,10 @@ export interface RoutingRule {
 }
 
 export interface RulesState {
-  /** 全部用户规则（已按生效顺序排序：普通规则在前，MATCH 兜底在最后） */
+  /** 全部用户普通规则（已按生效顺序排序：普通规则在前，MATCH 兜底在最后） */
   rules: RoutingRule[];
+  /** 全部进程规则（在普通规则之前生效，按 sortOrder 排序） */
+  processRules: ProcessRule[];
   /** 当前启用配置中的订阅规则（只读） */
   subscriptionRules: string[];
   /** 策略建议：真实代理组 / 节点名称 + 内置策略 */
@@ -40,6 +45,10 @@ export interface RulesState {
   coreRunning: boolean;
   /** 核心运行中且配置在启动后变更 / 与期望不一致：需要重启核心 */
   restartRequired: boolean;
+  /** 合并后运行配置的 find-process-mode（缺省 strict；off 时进程规则不生效） */
+  processFindMode: string;
+  /** 进程规则数量上限（含禁用规则） */
+  processRuleLimit: number;
   updatedAtMs: number;
 }
 

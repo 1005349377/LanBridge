@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P3-002 DNS 与 Fake-IP 设置完成时的真实代码结构（2026-12-24）；后续任务随实现更新。
+> 当前文档描述 P3-003 进程分流完成时的真实代码结构（2026-12-24）；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -22,7 +22,7 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-## 2. 前端结构（P3-002 实际）
+## 2. 前端结构（P3-003 实际）
 
 | 路径 | 职责 |
 |---|---|
@@ -47,12 +47,13 @@
 | `src/features/settings/SettingsPage.tsx` | 设置页：`PageHeader`「P2 · 系统代理 / P3 · DNS」+ 真实「系统代理」区块（状态徽标、当前系统代理 / 本应用应用地址 / 原始设置快照 / 核心状态、启用 / 关闭按钮按 `canEnable` / `canDisable` 禁用并解释、PAC 临时清空警告、冲突 `role=alert` 面板含「放弃接管」/「重试」、操作失败 `role=alert`、非冲突 message 横幅）+ `DnsSettingsSection` 网络设置区块 +「其余设置（未开放）」占位卡片（基础设置 / 代理与核心设置 / 数据与维护），不展示假开关 |
 | `src/features/settings/DnsSettingsSection.tsx` | DNS 与 Fake-IP 设置区块（P3-002）：来源徽标（DNS 覆写生效 / 跟随订阅 DNS / 内核默认 DNS）、启用覆写开关意向与取消勾选说明、DNS 模式 / 监听地址 / Fake-IP 网段 / IPv6、默认 DNS / Nameserver / Fallback / Fake-IP 过滤文本域（每行一个）、Nameserver 策略动态行（域名 + 服务器 + 添加 / 删除）、保存 / 关闭覆写、成功 / 失败提示、需重启横幅与「重启核心」、说明；`aria-label` 覆盖全部字段与操作；未编辑时跟随后端状态、编辑中不覆盖 |
 | `src/features/proxies/ProxiesPage.tsx` | 代理页：真实代理组卡片（类型徽标、可手动切换 / 由核心自动选择、当前选择；Selector 成员点击切换与切换中状态；非 Selector 只读）、节点列表（搜索名称 / 服务器、协议筛选、按延迟排序、单测 / 批量测速、延迟语义分档与未测试状态、失败原因）、未运行 / 未就绪 / 骨架 / 失败重试 / 空配置引导状态与底部说明 |
-| `src/features/rules/RulesPage.tsx` | 规则页（P3-001）：状态概览（启用配置、用户规则数 / 启用数、订阅规则数、最终兜底策略、未配置 `MATCH` 警告、需重启横幅与「重启核心」按钮）、新增 / 编辑规则表单（9 类规则、匹配内容、策略 datalist `rule-policy-options`、`no-resolve`、保存后启用）、用户规则列表（复选框启停、上移 / 下移、编辑、删除二次确认、规则语法；`MATCH` 恒在末尾）、最终兜底策略卡片、导入（粘贴 / 选择文件，逐行校验含行号）与导出（仅启用规则按生效顺序，复制 / 下载 .yaml）、订阅规则只读列表、校验配置按钮、加载骨架 / 错误 / 空状态与 success / warning 提示 |
+| `src/features/rules/RulesPage.tsx` | 规则页（P3-001 / P3-003）：状态概览（启用配置、用户规则数 / 启用数含进程规则、订阅规则数、最终兜底策略、未配置 `MATCH` 警告、需重启横幅与「重启核心」按钮）、`ProcessRulesSection` 进程分流区块、新增 / 编辑规则表单（7 类手动规则、匹配内容、策略 datalist `rule-policy-options`、`no-resolve`、保存后启用）、用户规则列表（复选框启停、上移 / 下移、编辑、删除二次确认、规则语法；`MATCH` 恒在末尾）、最终兜底策略卡片、导入（粘贴 / 选择文件，逐行校验含行号）与导出（仅启用规则按生效顺序，复制 / 下载 .yaml）、订阅规则只读列表、校验配置按钮、加载骨架 / 错误 / 空状态与 success / warning 提示 |
+| `src/features/rules/ProcessRulesSection.tsx` | 进程分流区块（P3-003）：进程规则数量 / 上限徽标、`find-process-mode: off` 告警、本机进程选择面板（搜索、刷新、进程名 + 路径 + PID 列表，路径不可用禁用按路径匹配并提示）、匹配方式（`PROCESS-NAME` / `PROCESS-PATH`）、策略 datalist、启用勾选、添加；进程规则列表（序号、类型徽标、规则语法、路径说明、启停、上移 / 下移、编辑、删除二次确认）；编辑可改匹配方式 / 策略 / 启停；空状态与失败重试；所有操作带 `aria-label`；新增 / 编辑 mutation 失败后通过 `resetFormMutations()` 在打开选择器 / 选择进程 / 进入编辑 / 取消编辑时重置旧错误 |
 | 其余 `src/features/<模块>/` | 仅占位（chains / connections，声明计划阶段，无演示数据） |
-| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop，`onSettled` 同时 invalidate 系统代理状态）；`use-system-proxy`（`SYSTEM_PROXY_STATUS_KEY = ["system","proxy","status"]` 2.5s 轮询、`useEnableSystemProxy` / `useDisableSystemProxy` / `useForgetSystemProxyManagement` mutation：`onSuccess` 写入返回状态、`onSettled` invalidate 系统代理状态与核心 status / runtime-status）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`）；`use-proxies`（`PROXIES_VIEW_KEY = ["proxies","view"]` 3s 轮询、单测 / 批测 mutation `onSettled` 刷新视图、切换 mutation `onSuccess` 写入最新视图并 `onSettled` 刷新视图与核心运行状态）；`use-rules`（`RULES_STATE_KEY = ["rules","state"]` 8s 轮询；新增 / 编辑 / 删除 / 启停 / 排序 / 导入 / 导出 / 校验 mutation，`onSettled` invalidate 规则状态）；`use-dns`（`DNS_STATE_KEY = ["dns","state"]` 8s 轮询；保存 / 关闭覆写 mutation `onSettled` invalidate） |
+| `src/hooks/` | `use-theme`、`use-app-info`、`use-backend-health`、`use-mihomo-core`、`use-mihomo-status`（2s）、`use-mihomo-runtime`（2.5s）、`use-mihomo-logs`（2s）、`use-mihomo-control`（start/stop，`onSettled` 同时 invalidate 系统代理状态）；`use-system-proxy`（`SYSTEM_PROXY_STATUS_KEY = ["system","proxy","status"]` 2.5s 轮询、`useEnableSystemProxy` / `useDisableSystemProxy` / `useForgetSystemProxyManagement` mutation：`onSuccess` 写入返回状态、`onSettled` invalidate 系统代理状态与核心 status / runtime-status）；`use-profiles`（配置列表 5s、备份列表 15s、导入/启停/刷新/重命名/删除/恢复 mutation，`onSettled` 刷新 `["profiles","list"]` 与 `["profiles","backups"]`）；`use-proxies`（`PROXIES_VIEW_KEY = ["proxies","view"]` 3s 轮询、单测 / 批测 mutation `onSettled` 刷新视图、切换 mutation `onSuccess` 写入最新视图并 `onSettled` 刷新视图与核心运行状态）；`use-rules`（`RULES_STATE_KEY = ["rules","state"]` 8s 轮询；新增 / 编辑 / 删除 / 启停 / 排序 / 导入 / 导出 / 校验 mutation，`onSettled` invalidate 规则状态）；`use-dns`（`DNS_STATE_KEY = ["dns","state"]` 8s 轮询；保存 / 关闭覆写 mutation `onSettled` invalidate）；`use-process-rules`（本机进程查询 `["process","local"]` 仅面板打开时启用、`staleTime: 0`、`gcTime: 0`、不轮询、手动刷新；进程规则新增 / 编辑 / 删除 / 启停 / 排序 mutation `onSettled` invalidate `["rules"]`，失败由表单 `resetFormMutations()` 清理） |
 | `src/stores/app-store.ts` | Zustand + persist：`theme`、`sidebarCollapsed`（localStorage key `lanbridge-ui`） |
-| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()`、`getMihomoProxies()`、`testProxyDelay()`、`testProxiesDelay()`、`selectProxy()`、`getSystemProxyStatus()`、`enableSystemProxy()`、`disableSystemProxy()`、`forgetSystemProxyManagement()`、`getRulesState()`、`createRoutingRule()`、`updateRoutingRule()`、`deleteRoutingRule()`、`setRoutingRuleEnabled()`、`reorderRoutingRules()`、`importRoutingRules()`、`exportRoutingRules()`、`validateRulesConfig()`、`getDnsState()`、`saveDnsSettings()`、`clearDnsOverride()` |
-| `src/types/app.ts` / `mihomo.ts` / `profile.ts` / `proxy.ts` / `system.ts` / `rule.ts` / `dns.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult`、`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult`、`SystemProxyStatus`、`RuleType`、`RoutingRule`、`RulesState`、`RuleChangeResult`、`RuleImportResult`、`RuleExportResult`、`RuleValidationResult`、`DnsEnhancedMode`、`DnsPolicyEntry`、`DnsSettings`、`DnsState`、`DnsSaveResult` 等，均 camelCase） |
+| `src/services/tauri.ts` | IPC 唯一入口：`isTauriRuntime()`、`getAppInfo()`、`getBackendHealth()`、`getMihomoCoreInfo()`、`getMihomoStatus()`、`getMihomoRuntimeStatus()`、`startMihomo()`、`stopMihomo()`、`getMihomoLogs()`、`listProfiles()`、`renameProfile()`、`deleteProfile()`、`importLocalProfile()`、`importRemoteProfile()`、`enableProfile()`、`disableProfile()`、`refreshProfile()`、`listConfigBackups()`、`restoreConfigBackup()`、`getMihomoProxies()`、`testProxyDelay()`、`testProxiesDelay()`、`selectProxy()`、`getSystemProxyStatus()`、`enableSystemProxy()`、`disableSystemProxy()`、`forgetSystemProxyManagement()`、`getRulesState()`、`createRoutingRule()`、`updateRoutingRule()`、`deleteRoutingRule()`、`setRoutingRuleEnabled()`、`reorderRoutingRules()`、`importRoutingRules()`、`exportRoutingRules()`、`validateRulesConfig()`、`getDnsState()`、`saveDnsSettings()`、`clearDnsOverride()`、`listLocalProcesses()`、`createProcessRule()`、`updateProcessRule()`、`deleteProcessRule()`、`setProcessRuleEnabled()`、`reorderProcessRules()` |
+| `src/types/app.ts` / `mihomo.ts` / `profile.ts` / `proxy.ts` / `system.ts` / `rule.ts` / `dns.ts` / `process.ts` | 与 Rust 返回结构对应的 TS 类型（`ProfileSummary`、`DeletedProfile`、`ProfileMutationResult`、`ConfigBackupEntry`、`ConfigRestoreResult`、`MihomoProxiesView`、`ProxyGroupView`、`ProxyNodeView`、`ProxyDelayResult`、`ProxyDelayBatchResult`、`SystemProxyStatus`、`RuleType`、`RoutingRule`、`RulesState`、`RuleChangeResult`、`RuleImportResult`、`RuleExportResult`、`RuleValidationResult`、`DnsEnhancedMode`、`DnsPolicyEntry`、`DnsSettings`、`DnsState`、`DnsSaveResult`、`ProcessMatchType`、`ProcessRule`、`LocalProcess`、`LocalProcessList` 等，均 camelCase） |
 | `src/utils/cn.ts` / `error.ts` / `format.ts` / `system-proxy.ts` | 类名合并；IPC 错误提取（`getErrorMessage`）；运行时长/字节/时间格式化（`formatTime` / `formatDateTime` 用于备份、视图更新时间与快照时间）；系统代理状态徽标语义（`summarizeSystemProxy`）、禁用原因（`systemProxyEnableHint` / `systemProxyDisableHint`）与静态语义色类 `SYSTEM_PROXY_TONE_CLASS` |
 | `src/index.css` | Tailwind v4 入口、shadcn 语义变量（neutral + 蓝色强调、明暗双主题、状态色） |
 
@@ -79,15 +80,16 @@
 | `/logs` | 日志 | P1（核心日志已接入；应用/操作日志后续接入） |
 | `/settings` | 设置 | P2 / P3（系统代理真实管理 + DNS 与 Fake-IP 覆写设置已接入；其余设置后续阶段开放） |
 
-## 3. Rust 桌面服务层（P3-002 实际）
+## 3. Rust 桌面服务层（P3-003 实际）
 
 ```text
 src-tauri/
 ├─ migrations/0001_init.sql  初始 Schema：schema_migrations、profiles、app_settings、部分唯一索引
 ├─ migrations/0002_routing_rules.sql  routing_rules 表（9 类 rule_type、payload/policy/no_resolve CHECK、单 MATCH 部分唯一索引、排序索引）
+├─ migrations/0003_process_rules.sql  process_rules 表（仅 PROCESS-NAME / PROCESS-PATH、名称 / 路径约束、排序索引）+ 迁入旧 routing_rules 进程行并双表 ROW_NUMBER() 重排 sort_order
 ├─ src/
 ├─ main.rs            仅调用 lanbridge_lib::run()（release 隐藏控制台）
-├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → reconcile_startup_config → SystemProxyManager::new + startup_recovery（崩溃兜底恢复 / 释放，日志）→ manage(Database) / manage(SystemProxyManager)（失败中止启动）+ 后台 auto_update_loop + invoke_handler（含系统代理 4 命令、规则 9 命令与 DNS 3 命令）；RunEvent::Exit 先 restore_on_exit 再 MihomoProcessManager::shutdown
+├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → reconcile_startup_config → SystemProxyManager::new + startup_recovery（崩溃兜底恢复 / 释放，日志）→ manage(Database) / manage(SystemProxyManager)（失败中止启动）+ 后台 auto_update_loop + invoke_handler（含系统代理 4 命令、规则 9 命令、DNS 3 命令与进程 6 命令）；RunEvent::Exit 先 restore_on_exit 再 MihomoProcessManager::shutdown
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
@@ -95,9 +97,10 @@ src-tauri/
 │  ├─ system.rs       get_system_proxy_status、enable_system_proxy、disable_system_proxy、forget_system_proxy_management；core_availability 复用 runtime::query_runtime 取真实运行 / 就绪与 mixedPort（缺失回退 MihomoPorts::default().mixed），启用地址 127.0.0.1:<mixed>（P2-004）
 │  ├─ profiles.rs     list_profiles、rename_profile、delete_profile、import_local_profile、import_remote_profile、enable_profile、disable_profile、refresh_profile、list_config_backups、restore_config_backup（P2-002）
 │  ├─ rules.rs        get_rules_state、create_routing_rule、update_routing_rule、delete_routing_rule、set_routing_rule_enabled、reorder_routing_rules、import_routing_rules、export_routing_rules、validate_rules_config（P3-001）
-│  └─ dns.rs          get_dns_state、save_dns_settings(settings: DnsSettings)、clear_dns_override（P3-002）
+│  ├─ dns.rs          get_dns_state、save_dns_settings(settings: DnsSettings)、clear_dns_override（P3-002）
+│  ├─ process.rs      list_local_processes、create_process_rule、update_process_rule、delete_process_rule、set_process_rule_enabled、reorder_process_rules（P3-003）
 ├─ core/
-│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）、Proxy（「代理错误：」）、System（「系统错误：」，P2-004）、Rule（「规则错误：」，P3-001）、Dns（「DNS 错误：」，P3-002）等变体
+│  ├─ error.rs        AppError（thiserror）+ AppResult；Serialize 输出脱敏字符串；含 Database（「数据错误：」）、Profile（「配置错误：」）、Proxy（「代理错误：」）、System（「系统错误：」，P2-004）、Rule（「规则错误：」，P3-001）、Dns（「DNS 错误：」，P3-002）、Process（「进程错误：」，P3-003）等变体
 │  └─ time.rs         统一 now_ms()（Unix 毫秒）
 ├─ models/
 │  ├─ app_info.rs     AppInfo、BackendHealth（camelCase 序列化）
@@ -105,6 +108,7 @@ src-tauri/
 │  ├─ profile.rs      ProfileSourceType、ProfileRecord（内部）、ProfileSummary（IPC，不含 credential_ref）、DeletedProfile（含 restart_required）、ProfileMutationResult、ConfigBackupEntry、ConfigRestoreResult
 │  ├─ rule.rs         RuleType（9 类，手写 Serialize 为 Mihomo 类型字符串）、RoutingRule、RulesState、RuleChangeResult、RuleImportResult、RuleExportResult、RuleValidationResult（camelCase）
 │  ├─ dns.rs          DnsPolicyEntry、DnsSettings（默认 fake-ip / 127.0.0.1:1053 / 198.18.0.1/16）、DnsState、DnsSaveResult（camelCase，P3-002）
+│  ├─ process.rs      ProcessRule、LocalProcess（path 可空）、LocalProcessList（camelCase，P3-003）
 │  └─ system.rs       SystemProxyStatus（platformSupported / managedByApp / enabled / appliedActive / currentProxyServer? / appliedAddress? / appliedAtMs? / snapshotAtMs? / conflict / hasAutoConfigUrl / disabledAutoConfig / coreRunning / coreReady / canEnable / canDisable / message?；camelCase，不含 AutoConfigURL 原文与凭据）
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/job.rs      ChildJobGuard：Windows Job Object（`CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `AssignProcessToJobObject`），应用被强杀 / 崩溃时随 Job 句柄关闭终止核心进程；非 Windows 空操作（P1-006）
@@ -127,11 +131,17 @@ src-tauri/
 │  ├─ mod.rs          Database（Mutex<Connection>，foreign_keys=ON、WAL、busy_timeout=5s）、DatabaseError
 │  ├─ migrations.rs   内嵌迁移列表（include_str!）、schema_migrations 幂等执行、逐版本事务、拒绝高版本数据库
 │  ├─ profiles.rs     NewProfile、名称校验（trim、1–120 字符）、insert/get/list/rename/delete/set_enabled/update_source_state/update_file_path；事务内唯一启用 + 部分唯一索引兜底
-│  └─ rules.rs        list_routing_rules（按 sort_order, created_at, id）、replace_routing_rules（单事务全量替换并重写 sort_order）
+│  ├─ rules.rs        list_routing_rules（按 sort_order, created_at, id）、replace_routing_rules（单事务全量替换并重写 sort_order）、insert_routing_rules（供进程统一提交复用）
+│  └─ process_rules.rs list_process_rules、insert_process_rules、replace_process_rules、replace_rule_tables（单事务同时全量替换 routing_rules 与 process_rules，P3-003）
 ├─ rules/
 │  ├─ mod.rs          P3-001 规则模块入口（validate / service）
 │  ├─ validate.rs     纯函数校验与序列化：normalize_rule（类型专属校验、no-resolve 限定、MATCH 无 payload）、render_rule、parse_rule_line、parse_import_text（BOM / 注释 / rules: / - 前缀 / 引号 / 行号错误 / 512 KiB / 5000 行）、常量（MAX_RULES=2000 等）
-│  └─ service.rs      共用 `profiles::service::override_lock()`；get_rules_state、create/update/delete/set_enabled/reorder/import/export/validate_rules_config；写路径 = 变更 → 排序规范 → 校验 → override.yaml（保留其它顶层键）→ 合成候选 → 真实 mihomo -t → DB 事务 → 备份并替换 config.yaml；失败回滚；策略建议 = 运行配置代理组/节点 + 内置策略
+│  └─ service.rs      共用 `profiles::service::override_lock()`；RuleTables { routing, process } + commit_rule_tables 统一双表提交（共享写路径、失败回滚）；get_rules_state（含 processRules / processFindMode / processRuleLimit）、create/update/delete/set_enabled/reorder/import（按类型分流两表）/export（进程规则在前）/validate_rules_config；写路径 = 变更 → 排序规范 → 校验（普通表拒绝进程类型、合计 ≤2000）→ override.yaml（进程规则最先，保留 DNS 与其它顶层键）→ 合成候选 → 仅运行配置差异变化时真实 mihomo -t → 单事务替换两表 → 备份并替换 config.yaml；策略建议 = 运行配置代理组/节点 + 内置策略
+├─ process/
+│  ├─ mod.rs          P3-003 进程分流模块入口（validate / enumerate / service）
+│  ├─ validate.rs     MAX_PROCESS_RULES=200、名称 ≤260 / 路径 ≤512；PROCESS-NAME 禁止 / \ 逗号控制字符；PROCESS-PATH 必须含 \ 且不含 /；NormalizedProcessRule、normalize_process_rule、render_process_rule（纯函数）
+│  ├─ enumerate.rs    enumerate_local_processes：CreateToolhelp32Snapshot + Process32FirstW/NextW + OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + QueryFullProcessImageNameW；按 (小写名, 小写路径) 去重、排序、路径不可读 path: None；非 Windows 返回空列表
+│  └─ service.rs      list_local_processes、create/update/delete_process_rule、set_process_rule_enabled、reorder_process_rules；经 rules::service::commit_rule_tables 提交并映射 AppError::Process
 ├─ dns/
 │  ├─ mod.rs          P3-002 DNS 模块入口（validate / service）
 │  ├─ validate.rs     纯函数校验与规范化：enhanced-mode 白名单、listen 仅 127.0.0.1:<port>、服务器列表（nameserver 1–32 / default-nameserver 0–16 仅 IP[:port] / fallback 0–32；协议白名单 + system:// 可空地址 + #hint）、fake-ip-range IPv4 CIDR、fake-ip-filter ≤200、nameserver-policy ≤200 条域名模式（拒绝 geosite:/rule-set:、大小写不敏感去重、每键 1–8 服务器）；去空行项、可读中文错误
@@ -153,7 +163,7 @@ src-tauri/
 3. `LogStore::record`：追加写入 `<data_dir>/mihomo/logs/core.log`（UTF-8 文本，超 2 MiB 轮转为 `core.log.1`），同时进入内存环形缓冲；写失败记录 `fileError` 并继续保留内存数据。
 4. 前端通过 `get_mihomo_logs(limit)` 读取内存缓冲快照（`MihomoLogsReport`，含 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`）；只读内存，不解析历史文件（I-011）。
 
-### IPC 契约（P2-004）
+### IPC 契约（P3-003）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -187,24 +197,30 @@ src-tauri/
 | `disable_system_proxy` | 无（`AppHandle`） | `AppResult<SystemProxyStatus>` | async；未受管幂等返回；当前等于 applied 时按快照精确恢复（写回存在的原值 / 删除原本不存在的键 / 恢复 PAC）并删状态文件；已被外部修改时不写注册表并返回 `conflict=true` 状态；损坏状态返回错误引导放弃接管 |
 | `forget_system_proxy_management` | 无（`AppHandle`） | `AppResult<SystemProxyStatus>` | async；放弃接管：仅删除状态文件，不修改注册表，返回最新状态 |
 
-| `get_rules_state` | 无（`AppHandle`） | `RulesState { rules: RoutingRule[], subscriptionRules: string[], policyOptions: string[], activeProfileName: string \| null, coreRunning, restartRequired, updatedAtMs }` | 当前用户规则（按生效排序）、当前启用配置的订阅规则（只读）、策略建议（运行配置代理组 / 节点名 + 内置策略，不含 Secret）、运行配置与期望合成是否不一致 |
+| `get_rules_state` | 无（`AppHandle`） | `RulesState { rules: RoutingRule[], processRules: ProcessRule[], subscriptionRules: string[], policyOptions: string[], activeProfileName: string \| null, coreRunning, processFindMode: "strict"\|"always"\|"off"\|string, processRuleLimit: 200, restartRequired, updatedAtMs }` | 当前用户普通规则（按生效排序）、进程规则（按 sort_order）、当前启用配置订阅规则（只读）、策略建议（不含 Secret）、合并运行配置的 `find-process-mode`（缺省 `strict`）、进程规则上限与期望合成 vs 现有配置的 `restartRequired` |
 | `create_routing_rule` | `ruleType: string`, `payload: string`, `policy: string`, `enabled?: boolean`, `noResolve?: boolean` | `AppResult<RuleChangeResult { state: RulesState, runtimeConfigChanged, restartRequired }>` | 校验 → 重复检查 → 单 `MATCH` 检查 → 上限检查 → 物化 + 真实 `mihomo -t` → 提交；失败不改 DB / 覆写 / 运行配置 |
 | `update_routing_rule` | `id: string` + 同上字段 | `AppResult<RuleChangeResult>` | 可修改类型、匹配内容、策略、启用状态与 `no-resolve`；规则不存在返回可读错误 |
 | `delete_routing_rule` | `id: string` | `AppResult<RuleChangeResult>` | 删除规则并重写排序；经真实校验后提交 |
 | `set_routing_rule_enabled` | `id: string`, `enabled: boolean` | `AppResult<RuleChangeResult>` | 停用 / 启用规则；停用后不再物化到 `override.yaml` / 运行配置 |
 | `reorder_routing_rules` | `ids: string[]` | `AppResult<RuleChangeResult>` | 要求为当前全部规则 id 的无重复排列；按新顺序写 `sort_order`；启用规则顺序变化才触发运行配置重写 |
-| `import_routing_rules` | `content: string` | `AppResult<RuleImportResult { state: RulesState, runtimeConfigChanged, restartRequired, imported, skipped }>` | 文本 / YAML 列表整批解析（任一非法行整批拒绝并给出行号）；重复与多余 `MATCH` 计入 `skipped`；上限 2000 条 |
-| `export_routing_rules` | 无 | `AppResult<RuleExportResult { content, ruleCount, exportedAtMs }>` | 仅包含已启用规则，按生效顺序生成带注释头与 `- TYPE,payload,policy` 行的可再导入文本 |
+| `import_routing_rules` | `content: string` | `AppResult<RuleImportResult { state: RulesState, runtimeConfigChanged, restartRequired, imported, skipped }>` | 文本 / YAML 列表整批解析（任一非法行整批拒绝并给出行号）；按类型分流写入 `process_rules` 与 `routing_rules`；重复与多余 `MATCH` 计入 `skipped`；规则合计 ≤2000、进程规则 ≤200 |
+| `export_routing_rules` | 无 | `AppResult<RuleExportResult { content, ruleCount, exportedAtMs }>` | 仅包含已启用规则，按生效顺序（进程规则 → 普通规则 → `MATCH`）生成带注释头与 `- TYPE,payload,policy` 行的可再导入文本 |
 | `validate_rules_config` | 无（`AppHandle`） | `AppResult<RuleValidationResult { valid, message: string \| null, checkedAtMs }>` | 用当前规则合成候选写入 `config.validate.yaml` 并执行真实 `mihomo -t` 后删除，不修改任何配置 / 数据库 |
 | `get_dns_state` | 无（`AppHandle`） | `AppResult<DnsState { overrideEnabled, settings: DnsSettings, activeProfileName: string \| null, subscriptionDnsPresent, coreRunning, restartRequired, updatedAtMs }>` | 读取 `override.yaml` 的 `dns` 段（未启用返回默认表单值）、当前启用配置名与订阅原文是否自带 `dns`、核心运行与重启需求；不含 Secret / 配置原文 |
 | `save_dns_settings` | `settings: DnsSettings`（camelCase） | `AppResult<DnsSaveResult { state, runtimeConfigChanged, restartRequired }>` | 校验 → 渲染 `override.yaml` `dns` 段（保留 `rules` / 其它顶层键 / dns 未知子键，恒写 `enable: true`、`fallback-filter.geoip: false`）→ 合成 → 仅配置变化时真实 `mihomo -t` → 原子写覆写并备份替换运行配置；失败回滚并返回可读错误 |
 | `clear_dns_override` | 无（`AppHandle`） | `AppResult<DnsSaveResult>` | 仅移除 `override.yaml` 的 `dns` 段，保留规则等其它键（无剩余键删文件）；经真实校验后替换运行配置（无 `dns` 段）；失败回滚 |
+| `list_local_processes` | 无 | `AppResult<LocalProcessList { processes: [{ name, path: string \| null, pid }], scannedAtMs }>` | 真实枚举本机运行进程（Toolhelp32 + 完整路径），按小写名称 / 路径去重排序；受保护进程 `path=null`；失败返回可读错误，不伪造列表 |
+| `create_process_rule` | `ruleType: string`, `processName: string`, `processPath?: string`, `policy: string`, `enabled?: boolean` | `AppResult<RuleChangeResult { state: RulesState, runtimeConfigChanged, restartRequired }>` | 仅 `PROCESS-NAME` / `PROCESS-PATH`；字段校验与重复检查 → `override.yaml`（进程规则最先）→ 合成 → 仅运行配置差异变化时真实 `mihomo -t` → 单事务提交；失败不改库 / 覆写 / 运行配置 / 备份 |
+| `update_process_rule` | `id: string` + 同上字段 | `AppResult<RuleChangeResult>` | 可修改匹配方式、进程名 / 路径、策略、启用状态；规则不存在 / 重复 / 校验失败返回可读错误 |
+| `delete_process_rule` | `id: string` | `AppResult<RuleChangeResult>` | 删除并重排进程规则顺序，经同一提交流程 |
+| `set_process_rule_enabled` | `id: string`, `enabled: boolean` | `AppResult<RuleChangeResult>` | 停用后不再物化到 `override.yaml` / 运行配置；启用时排入进程规则 `sort_order` |
+| `reorder_process_rules` | `ids: string[]` | `AppResult<RuleChangeResult>` | 要求为当前全部进程规则 id 的无重复排列；按新顺序写 `sort_order` 并重写运行配置（如变化） |
 
 ### 安全配置
 
 - `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
 - `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
-- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`）；未引入 `tauri-plugin-sql`。
+- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`；P3-003 增加 `Win32_System_Diagnostics_ToolHelp`）；未引入 `tauri-plugin-sql`。
 
 ## 4. 数据流（P0 示例：后端状态展示）
 
@@ -267,11 +283,18 @@ src-tauri/
 3. 物化 `dns` 固定写 `enable: true`、`listen`、`ipv6`、`enhanced-mode`、`fake-ip-range`、非空时的 `fake-ip-filter` / `default-nameserver` / `nameserver` / `fallback` / `nameserver-policy`，并恒写 `fallback-filter.geoip: false`（避免离线校验 / 启动触发 `geoip.metadb` 下载，保留其它 `fallback-filter` 键）；关闭覆写仅移除 `dns` 段，无剩余键删除 `override.yaml`。
 4. 前端仅在未编辑时跟随最新后端状态初始化表单，编辑中不覆盖用户输入；保存 / 关闭 mutation `onSettled` invalidate 状态，核心运行中提示重启并经设置页「重启核心」按钮执行 `stop_mihomo` → `start_mihomo` 后生效。
 
+### 进程分流数据流（P3-003 已接入）
+
+1. `ProcessRulesSection` 打开本机进程选择面板时启用 `useLocalProcesses`（`["process","local"]`，`staleTime/gcTime: 0`，不轮询）→ `list_local_processes` → Rust `process::enumerate::enumerate_local_processes` 用 Toolhelp32 枚举 PID / 名称、`QueryFullProcessImageNameW` 取完整路径；受保护进程 `path: null` 时 UI 禁用「按完整路径匹配（PROCESS-PATH）」并提示权限不足，仍可按进程名创建。
+2. 新增 / 编辑 / 启停 / 排序 / 删除经 `use-process-rules.ts` mutation → 对应命令 → `process/service.rs`，最终进入 `rules/service.rs::commit_rule_tables`（与普通规则 / DNS 共用 `override_lock()` 同一把锁）：变更 → 排序规范化（进程规则保持自身顺序重编号；普通规则在前、用户 `MATCH` 恒最后）→ 业务校验（进程表仅允许 `PROCESS-NAME` / `PROCESS-PATH`、路由表拒绝进程类型、去重、合计 ≤2000、进程 ≤200）→ 渲染 `override.yaml`（进程规则最先，保留 `dns` 与其它顶层键）→ 合成候选 `config.yaml.candidate` → 仅当与现有 `config.yaml` 有差异时执行真实 `mihomo -t` → 单事务替换两表 → 原子写 `override.yaml` → 备份并原子替换 `config.yaml`；失败回滚两表、旧覆写并清理候选。
+3. 生效顺序（`compose.rs`）：启用的进程规则（`sort_order`）→ 用户启用的普通规则（`sort_order`）→ 订阅规则 → 用户启用的 `MATCH`。真实 Mihomo v1.19.35 在默认 `find-process-mode` 下即按进程名 / 路径匹配（大小写不敏感，路径需 Windows 反斜杠）；`get_rules_state.processFindMode` 反映合并运行配置的 `find-process-mode`（`off` 时前端告警说明进程规则不会命中，修改由用户在配置中自行处理）。
+4. 前端 mutation `onSettled` invalidate `["rules"]` 即时刷新；核心运行中变更展示 `restartRequired` 提示与「重启核心」；本机进程查询不持久化、不缓存。
+
 ## 5. 构建与打包
 
 - 开发：`pnpm tauri dev`（Vite 固定端口 1420，Rust debug 构建）。
 - 前端构建：`pnpm build` → `dist/`。
 - 打包配置：`bundle.active = true`，`targets = "all"`（P5 阶段细化 Windows 安装包配置）。
 - `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`：固定的 Mihomo v1.19.35 Sidecar（SHA-256 见 `mihomo/binary.rs`）；`bundle.externalBin = ["binaries/mihomo"]`；**不纳入 Git**（`.gitignore` 忽略 `*.exe`），克隆后用 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）按固定版本 + SHA-256 下载。
-- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/system_proxy_state.json`（系统代理接管快照 / 期望状态，P2-004，仅本机）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3-001 起 `rules` 段、P3-002 起 `dns` 段由对应服务物化并保留其它顶层键）；`<app_data_dir>/mihomo/config.validate.yaml`（单次校验临时文件，校验后删除）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
-- `src-tauri/migrations/0001_init.sql` 为初始 Schema，`0002_routing_rules.sql` 为 P3-001 规则表迁移；新迁移按版本递增新增文件并在 `database/migrations.rs` 的 `MIGRATIONS` 中登记。
+- 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/system_proxy_state.json`（系统代理接管快照 / 期望状态，P2-004，仅本机）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3-001 起 `rules` 段、P3-002 起 `dns` 段、P3-003 起进程规则同样写入 `rules` 段且位于最前，由对应服务物化并保留其它顶层键）；`<app_data_dir>/mihomo/config.validate.yaml`（单次校验临时文件，校验后删除）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
+- `src-tauri/migrations/0001_init.sql` 为初始 Schema，`0002_routing_rules.sql` 为 P3-001 规则表迁移，`0003_process_rules.sql` 为 P3-003 进程规则表迁移（含旧进程类型行搬迁）；新迁移按版本递增新增文件并在 `database/migrations.rs` 的 `MIGRATIONS` 中登记。

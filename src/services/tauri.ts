@@ -27,6 +27,10 @@ import type {
   RuleValidationResult,
 } from "@/types/rule";
 import type { DnsSaveResult, DnsSettings, DnsState } from "@/types/dns";
+import type {
+  LocalProcessList,
+  ProcessRuleInput,
+} from "@/types/process";
 import type { SystemProxyStatus } from "@/types/system";
 
 /**
@@ -285,4 +289,55 @@ export function saveDnsSettings(settings: DnsSettings): Promise<DnsSaveResult> {
 /** 关闭 DNS 覆写（仅移除 override.yaml 的 dns 段，保留规则等其它键） */
 export function clearDnsOverride(): Promise<DnsSaveResult> {
   return call<DnsSaveResult>("clear_dns_override");
+}
+
+/* ------------------------------ 进程分流（process） ------------------------------ */
+
+/** 枚举本机当前运行进程（真实系统进程，去重排序；权限不足时 path 为 null） */
+export function listLocalProcesses(): Promise<LocalProcessList> {
+  return call<LocalProcessList>("list_local_processes");
+}
+
+/** 新增进程规则（Rust 侧校验并经真实 mihomo -t 通过后写入数据库、override.yaml 与运行配置） */
+export function createProcessRule(input: ProcessRuleInput): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("create_process_rule", {
+    ruleType: input.ruleType,
+    processName: input.processName,
+    processPath: input.processPath,
+    policy: input.policy,
+    enabled: input.enabled,
+  });
+}
+
+/** 编辑进程规则（可修改匹配方式、进程信息、策略与启用状态） */
+export function updateProcessRule(
+  id: string,
+  input: ProcessRuleInput,
+): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("update_process_rule", {
+    id,
+    ruleType: input.ruleType,
+    processName: input.processName,
+    processPath: input.processPath,
+    policy: input.policy,
+    enabled: input.enabled,
+  });
+}
+
+/** 删除进程规则 */
+export function deleteProcessRule(id: string): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("delete_process_rule", { id });
+}
+
+/** 启用 / 停用进程规则 */
+export function setProcessRuleEnabled(
+  id: string,
+  enabled: boolean,
+): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("set_process_rule_enabled", { id, enabled });
+}
+
+/** 调整进程规则顺序（必须传入当前全部进程规则 id） */
+export function reorderProcessRules(ids: string[]): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("reorder_process_rules", { ids });
 }

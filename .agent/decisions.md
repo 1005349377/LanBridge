@@ -353,3 +353,17 @@
   - **来源视图与重启提示**：`get_dns_state` 返回 `overrideEnabled`、`settings`、`activeProfileName`、`subscriptionDnsPresent`、`coreRunning`、`restartRequired`（核心运行且期望合成 ≠ 现有配置或配置修改晚于启动）；未启用覆写时返回标准默认表单值且前端明确标注「不代表当前生效配置 / 内核默认 DNS / 跟随订阅 DNS / DNS 覆写生效」。前端保存 / 关闭 mutation 的 `onSettled` 刷新状态，核心运行中保存后展示需重启横幅与「重启核心」按钮（不自动重启）。
   - **`system://` 特殊形式**：校验允许无后续地址的 `system://`（与裸 `system` 等价），其余带协议形式要求协议后非空。
 - **影响 / 测试注意**：`mihomo -t` 对 `GEOIP` / `geosite:` 的联网下载限制仍属 I-015；表单策略行完全空白时视为未填写跳过；`listen` 修改为合法但核心运行中需重启后新端口监听生效；DNS 诊断（延迟 / 污染 / 出口解析）留 P4。单测 + 端到端覆盖详见任务卡 `P3-002-dns-network.md`。
+
+## D-032 · 2026-12-24 · P3-003 进程分流：独立 process_rules 表、统一双表提交、进程规则最先匹配
+
+- **背景**：P3 需要可管理、可真实生效的进程分流规则（`PROCESS-NAME` / `PROCESS-PATH`），并在规则页提供本机运行进程选择；同时保持既有规则（`routing_rules`）、`override.yaml` 物化、真实 `mihomo -t` 校验与备份替换机制，以及与 DNS 覆写共存。
+- **决策**：
+  - **独立 `process_rules` 表（迁移 `0003_process_rules.sql`，version 3）**：`rule_type` 仅允许 `PROCESS-NAME` / `PROCESS-PATH`，含 `process_name` / `process_path`（`PROCESS-NAME` 要求名称非空、`PROCESS-PATH` 要求路径非空）、`policy`、`enabled`、`sort_order`、时间戳与 `(sort_order, created_at)` 索引；迁移将既有 `routing_rules` 中进程类型行搬入并删除，两表分别按原 `(sort_order, created_at, id)` 用 `ROW_NUMBER()` 重排，保持相对顺序。普通规则表继续拒绝进程类型，进程服务也拒绝非进程类型；两表合计上限 2000、进程规则上限 200。
+  - **统一提交 `rules/service.rs::commit_rule_tables`**：进程与普通规则共用 `RuleTables { routing, process }`、共享 `profiles::service::override_lock()` 与同一事务（`database::replace_rule_tables` 同时全量替换两表）；流程为变更 → 排序规范化（进程规则保持自身顺序重编号；普通规则在前、用户 `MATCH` 恒最后）→ 业务校验（类型、重复、上限）→ 渲染 `override.yaml`（进程规则在前，保留 `dns` 与其它顶层键；无内容则移除对应段 / 文件）→ 合成候选 → **仅当运行配置与现有 `config.yaml` 有差异时**才执行真实 `mihomo -t`（纯停用或无变化编辑不触发，字段本身仍经应用层校验）→ 单事务替换两表 → 原子写覆写 → 安装候选（备份替换 `config.yaml`）；任何失败回滚两表、旧覆写并清理候选。进程服务统一把错误映射为 `AppError::Process`。
+  - **生效顺序**：启用的进程规则（`sort_order`）→ 用户启用的普通规则（`sort_order`）→ 订阅规则 → 用户启用的 `MATCH`（存在用户 `MATCH` 时过滤订阅 `MATCH`，不存在不硬编码兜底，沿用 D-030）。`export_routing_rules` 按该顺序导出（`PROCESS-NAME` / `PROCESS-PATH` 可直接重新导入）；`import_routing_rules` 解析后按类型分流写入两表。
+  - **校验规则**：`PROCESS-NAME` 仅接受进程名（禁止 `/`、`\`、逗号、控制字符），`process_path` 仅作展示信息；`PROCESS-PATH` 必须为 Windows 反斜杠路径（含 `\` 且不含 `/`），实测 Mihomo 只匹配反斜杠完整路径且大小写不敏感，正斜杠永不命中；`PROCESS-NAME` 带完整路径能通过 `-t` 但永不命中，应用层禁止；策略不得为空 / 含逗号 / 控制字符且 ≤120，最终仍由真实 `-t` 校验策略存在性。`process/validate.rs` 与 `rules/validate.rs` 同步收紧。
+  - **本机进程枚举**：`process/enumerate.rs` 使用 `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` + `Process32FirstW/NextW` 取名字 / PID，`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW` 取完整路径；受保护进程打不开时 `path: None`（前端提示路径不可用并禁用「按完整路径匹配」，仍可按进程名创建）；按 `(小写名称, 小写路径)` 去重后按名称 / 路径排序；枚举失败返回可读错误、不伪造列表；非 Windows 返回空列表占位；`windows-sys` 增加 `Win32_System_Diagnostics_ToolHelp`。
+  - **`find-process-mode`**：Mihomo v1.19.35 实测未配置（默认 `strict`）与 `always` 下进程规则即生效，`off` 下不匹配，非法值被 `-t` 拒绝；`get_rules_state` 读取合成运行配置的 `find-process-mode`（缺省 `strict`）返回 `processFindMode`，前端 `off` 时展示告警但不改写用户配置（由用户/订阅决定）。
+  - **前端**：`ProcessRulesSection.tsx` 在规则页提供进程分流区块与本机进程选择面板；手动规则类型列表移除进程类型（由该区块统一管理）；本机进程查询仅在面板打开时发起（`staleTime/gcTime: 0`、不轮询），进程 mutation `onSettled` invalidate `["rules"]`；新增 / 编辑 mutation 失败后由 `resetFormMutations()` 重置，避免旧错误在重新打开表单时残留。
+- **理由**：进程匹配字段与普通规则差异较大（名称 + 展示路径、路径约束不同），独立表更清晰并可用 CHECK 约束保护；集中到 `commit_rule_tables` 可保证两表一致性与共用的校验 / 备份 / 回滚语义；进程规则优先于域名规则符合「按进程定向分流」的直觉。
+- **影响 / 备用方案**：受保护进程路径不可读仅能按名称匹配（不从其他渠道提权读取）；`find-process-mode` 变更界面（本任务只读提示）与进程流量统计留后续；`stop_mihomo` 仍为强制终止（I-009）；`-t` 仅在运行配置变化时执行，因此停用规则时不会暴露策略名错误，这是设计要求，编辑启用规则仍会真实校验。

@@ -35,6 +35,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/common/PageHeader";
+import { ProcessRulesSection } from "@/features/rules/ProcessRulesSection";
 import { useStartMihomo, useStopMihomo } from "@/hooks/use-mihomo-control";
 import {
   useCreateRoutingRule,
@@ -117,20 +118,6 @@ const RULE_TYPE_OPTIONS: RuleTypeMeta[] = [
     description: "按 GeoIP 国家 / 地区代码匹配（需要本机存在 GeoIP 数据库）",
     placeholder: "例如 CN",
     supportsNoResolve: true,
-  },
-  {
-    value: "PROCESS-NAME",
-    label: "PROCESS-NAME · 进程名",
-    description: "按发起连接的进程名匹配",
-    placeholder: "例如 chrome.exe",
-    supportsNoResolve: false,
-  },
-  {
-    value: "PROCESS-PATH",
-    label: "PROCESS-PATH · 进程路径",
-    description: "按进程完整路径匹配（以本机 Mihomo 实际支持为准）",
-    placeholder: "例如 C:\\Program Files\\App\\app.exe",
-    supportsNoResolve: false,
   },
   {
     value: "MATCH",
@@ -235,8 +222,8 @@ export function RulesPage() {
     <>
       <PageHeader
         title="规则"
-        description="分流规则保存在本地数据库并物化为用户覆写层，优先于订阅规则；每次保存都经真实 mihomo -t 校验后才会替换运行配置。未配置 MATCH 时不设置默认兜底策略。"
-        badge={<Badge variant="secondary">P3 · 分流规则</Badge>}
+        description="进程规则与分流规则保存在本地数据库并物化为用户覆写层：启用的进程规则最先匹配，其次是用户普通规则、订阅规则，MATCH 兜底最后；每次保存都经真实 mihomo -t 校验后才会替换运行配置。未配置 MATCH 时不设置默认兜底策略。"
+        badge={<Badge variant="secondary">P3 · 分流规则与进程分流</Badge>}
         actions={
           <>
             <Button
@@ -339,6 +326,8 @@ export function RulesPage() {
               onRestart={() => void handleRestartCore()}
             />
 
+            <ProcessRulesSection state={state} onNotice={notify} />
+
             <RuleFormCard
               key={editingRule?.id ?? "new-rule"}
               state={state}
@@ -396,7 +385,10 @@ function StatusCard({
   restarting: boolean;
   onRestart: () => void;
 }) {
-  const enabledCount = state.rules.filter((rule) => rule.enabled).length;
+  const enabledProcessCount = state.processRules.filter((rule) => rule.enabled).length;
+  const enabledCount =
+    state.rules.filter((rule) => rule.enabled).length + enabledProcessCount;
+  const totalRuleCount = state.rules.length + state.processRules.length;
   const matchRule = state.rules.find((rule) => rule.ruleType === "MATCH");
   const fallbackText = matchRule
     ? matchRule.enabled
@@ -435,7 +427,7 @@ function StatusCard({
           </div>
         </div>
         <CardDescription>
-          普通用户规则按列表顺序优先匹配，随后是订阅规则；MATCH 兜底恒为最后一条。每次保存均执行真实
+          启用的进程规则最先按顺序匹配，随后是普通用户规则与订阅规则；MATCH 兜底恒为最后一条。每次保存均执行真实
           mihomo -t 校验并自动备份旧运行配置。
         </CardDescription>
       </CardHeader>
@@ -448,11 +440,11 @@ function StatusCard({
             </dd>
           </div>
           <div className="rounded-md border p-3">
-            <dt className="text-xs text-muted-foreground">用户规则</dt>
+            <dt className="text-xs text-muted-foreground">用户规则（含进程规则）</dt>
             <dd className="mt-1 font-medium">
-              {state.rules.length} 条
+              {totalRuleCount} 条
               <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                （启用 {enabledCount} 条）
+                （进程 {state.processRules.length} · 普通 {state.rules.length}；启用 {enabledCount} 条）
               </span>
             </dd>
           </div>
@@ -607,7 +599,8 @@ function RuleFormCard({
         </CardTitle>
         <CardDescription>
           规则保存前会按当前配置重新合成运行配置并执行真实 mihomo -t
-          校验；策略必须真实存在于当前运行配置（代理组 / 节点名或内置策略）。
+          校验；策略必须真实存在于当前运行配置（代理组 / 节点名或内置策略）。PROCESS-NAME /
+          PROCESS-PATH 请在上方「进程分流」中选择本机进程创建。
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -784,8 +777,8 @@ function RulesListCard({
           {rules.length > 0 && <Badge variant="secondary">{rules.length} 条</Badge>}
         </CardTitle>
         <CardDescription>
-          按从上到下的顺序匹配，优先于订阅规则；MATCH 兜底始终固定在列表末尾。启停、排序与删除同样先经真实
-          mihomo -t 校验。
+          普通用户规则按从上到下的顺序匹配，排在启用的进程规则之后、订阅规则之前；MATCH
+          兜底始终固定在列表末尾。启停、排序与删除同样先经真实 mihomo -t 校验。
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2.5">
@@ -1239,7 +1232,7 @@ function ImportExportCard({ onNotice }: { onNotice: Notify }) {
         </CardTitle>
         <CardDescription>
           导入支持 Clash 规则行（每行 TYPE,payload,policy[,no-resolve]，可带 "- " 前缀、# 注释或 rules:
-          标题）与 YAML 字符串列表；整批校验通过后追加保存，重复规则自动跳过。导出仅包含已启用规则，按生效顺序生成可重新导入的文本。
+          标题）与 YAML 字符串列表；PROCESS-NAME / PROCESS-PATH 会写入进程规则表，其余写入普通规则表；整批校验通过后追加保存，重复规则自动跳过。导出仅包含已启用规则，按生效顺序（进程规则在前、MATCH 最后）生成可重新导入的文本。
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

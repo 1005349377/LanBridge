@@ -31,6 +31,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "0002_routing_rules",
         sql: include_str!("../../migrations/0002_routing_rules.sql"),
     },
+    Migration {
+        version: 3,
+        name: "0003_process_rules",
+        sql: include_str!("../../migrations/0003_process_rules.sql"),
+    },
 ];
 
 const SCHEMA_MIGRATIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (

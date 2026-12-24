@@ -10,11 +10,11 @@
 
 use std::convert::TryFrom;
 
-use rusqlite::Row;
+use rusqlite::{params, Row};
 
 use crate::models::rule::{RoutingRule, RuleType};
 
-use super::{Database, DatabaseError, DbResult};
+use super::{Database, DbResult};
 
 const RULE_COLUMNS: &str = "id, rule_type, payload, policy, enabled, no_resolve, sort_order, \
      created_at, updated_at";
@@ -47,8 +47,30 @@ fn row_to_rule(row: &Row<'_>) -> rusqlite::Result<RoutingRule> {
     })
 }
 
-fn to_i64(value: u64, field: &str) -> DbResult<i64> {
-    i64::try_from(value).map_err(|_| DatabaseError::InvalidInput(format!("{field}超出范围")))
+/// 在给定事务中按切片顺序写入 `routing_rules`（供单表 / 双表事务替换共用；`sort_order` 取切片下标）。
+pub(super) fn insert_routing_rules(
+    tx: &rusqlite::Transaction<'_>,
+    rules: &[RoutingRule],
+) -> rusqlite::Result<()> {
+    for (index, rule) in rules.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO routing_rules \
+             (id, rule_type, payload, policy, enabled, no_resolve, sort_order, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                rule.id,
+                rule.rule_type.as_str(),
+                rule.payload,
+                rule.policy,
+                rule.enabled,
+                rule.no_resolve,
+                index as i64,
+                rule.created_at as i64,
+                rule.updated_at as i64,
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 impl Database {
@@ -70,28 +92,13 @@ impl Database {
     /// 在单个事务内全量替换用户规则（删除旧记录后按切片顺序写入，`sort_order` 以切片下标为准）。
     ///
     /// 任意 INSERT 失败（如第二条 MATCH、非法规则类型）都会回滚整个事务，旧规则保持不变。
+    /// 仅测试使用；生产提交统一走 [`Database::replace_rule_tables`] 同时替换两张规则表。
+    #[cfg(test)]
     pub fn replace_routing_rules(&self, rules: &[RoutingRule]) -> DbResult<()> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM routing_rules", [])?;
-        for (index, rule) in rules.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO routing_rules \
-                 (id, rule_type, payload, policy, enabled, no_resolve, sort_order, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                rusqlite::params![
-                    rule.id,
-                    rule.rule_type.as_str(),
-                    rule.payload,
-                    rule.policy,
-                    rule.enabled,
-                    rule.no_resolve,
-                    to_i64(index as u64, "规则顺序")?,
-                    to_i64(rule.created_at, "创建时间")?,
-                    to_i64(rule.updated_at, "更新时间")?,
-                ],
-            )?;
-        }
+        insert_routing_rules(&tx, rules)?;
         tx.commit()?;
         Ok(())
     }

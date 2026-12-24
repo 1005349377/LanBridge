@@ -26,6 +26,7 @@ use crate::database::Database;
 use crate::mihomo::config;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::models::mihomo::MihomoPorts;
+use crate::models::process::ProcessRule;
 use crate::models::rule::{
     RoutingRule, RuleChangeResult, RuleExportResult, RuleImportResult, RuleType, RuleValidationResult,
     RulesState,
@@ -36,7 +37,15 @@ use crate::profiles::compose::{
 use crate::profiles::service as profile_service;
 use crate::profiles::{self, validate, ProfilePaths};
 
+use crate::process::validate as process_validate;
+
 use super::validate as rule_validate;
+
+/// 规则提交快照：`routing_rules`（普通规则 + MATCH）与 `process_rules`（进程规则）。
+pub(crate) struct RuleTables {
+    pub routing: Vec<RoutingRule>,
+    pub process: Vec<ProcessRule>,
+}
 
 const BUILT_IN_POLICIES: [&str; 5] = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"];
 
@@ -175,10 +184,11 @@ fn build_desired(paths: &ProfilePaths, db: &Database) -> AppResult<ComposedSelec
     build_selection(paths, db, override_text.as_deref())
 }
 
-/// 根据规则集合生成 `override.yaml` 文本（保留其它顶层键，仅替换 `rules` 段）。
+/// 根据两张规则表生成 `override.yaml` 文本（保留其它顶层键，仅替换 `rules` 段）。
 ///
+/// 生效顺序：启用的进程规则（表内顺序）→ 启用的普通用户规则 → `MATCH` 兜底。
 /// 返回 `None` 表示没有剩余键且没有启用规则（调用方应删除覆写文件）。
-fn render_override_text(paths: &ProfilePaths, rules: &[RoutingRule]) -> AppResult<Option<String>> {
+fn render_override_text(paths: &ProfilePaths, tables: &RuleTables) -> AppResult<Option<String>> {
     let existing = profiles::read_optional_text(&paths.override_path())
         .map_err(|err| rule_err(format!("读取用户覆写配置失败：{err}")))?;
     let mut map = match existing.as_deref().filter(|text| !text.trim().is_empty()) {
@@ -200,9 +210,16 @@ fn render_override_text(paths: &ProfilePaths, rules: &[RoutingRule]) -> AppResul
     }
     validate_structure(&map, "用户覆写配置").map_err(|err| rule_err(err.to_string()))?;
 
-    let mut regular_rules = Vec::new();
+    let mut rendered_rules = Vec::new();
     let mut match_rules = Vec::new();
-    for rule in rules.iter().filter(|rule| rule.enabled) {
+
+    // 进程规则：始终排在普通规则之前
+    for rule in tables.process.iter().filter(|rule| rule.enabled) {
+        let rendered = process_validate::render_process_rule(rule).map_err(rule_err)?;
+        rendered_rules.push(Value::from(rendered));
+    }
+
+    for rule in tables.routing.iter().filter(|rule| rule.enabled) {
         let normalized =
             rule_validate::normalize_rule(rule.rule_type, &rule.payload, &rule.policy, rule.no_resolve)
                 .map_err(rule_err)?;
@@ -210,12 +227,12 @@ fn render_override_text(paths: &ProfilePaths, rules: &[RoutingRule]) -> AppResul
         if rule.rule_type.is_match() {
             match_rules.push(Value::from(rendered));
         } else {
-            regular_rules.push(Value::from(rendered));
+            rendered_rules.push(Value::from(rendered));
         }
     }
-    regular_rules.extend(match_rules);
-    if !regular_rules.is_empty() {
-        map.insert(Value::from("rules"), Value::Sequence(regular_rules));
+    rendered_rules.extend(match_rules);
+    if !rendered_rules.is_empty() {
+        map.insert(Value::from("rules"), Value::Sequence(rendered_rules));
     }
 
     if map.is_empty() {
@@ -256,17 +273,23 @@ fn normalize_order(rules: &mut Vec<RoutingRule>) {
     *rules = regular;
 }
 
-/// 校验整个规则集合：数量上限、单一 MATCH、字段合法性、无完全重复项。
-fn validate_collection(rules: &[RoutingRule]) -> AppResult<()> {
-    if rules.len() > rule_validate::MAX_RULES {
-        return Err(rule_err(format!(
-            "用户规则数量不能超过 {} 条",
-            rule_validate::MAX_RULES
-        )));
+/// 进程规则保持相对顺序并重写 `sort_order`。
+fn normalize_process_order(rules: &mut [ProcessRule]) {
+    for (index, rule) in rules.iter_mut().enumerate() {
+        rule.sort_order = index as u32;
     }
+}
+
+/// 校验路由规则集合：禁止进程类型（应由进程分流管理）、字段合法性、单一 MATCH、无完全重复项。
+fn validate_collection(rules: &[RoutingRule]) -> AppResult<()> {
     let mut match_count = 0usize;
     let mut seen: HashSet<(RuleType, String, String, bool)> = HashSet::new();
     for rule in rules {
+        if matches!(rule.rule_type, RuleType::ProcessName | RuleType::ProcessPath) {
+            return Err(rule_err(
+                "PROCESS-NAME / PROCESS-PATH 规则请通过规则页「进程分流」管理",
+            ));
+        }
         let normalized =
             rule_validate::normalize_rule(rule.rule_type, &rule.payload, &rule.policy, rule.no_resolve)
                 .map_err(rule_err)?;
@@ -292,6 +315,51 @@ fn validate_collection(rules: &[RoutingRule]) -> AppResult<()> {
     Ok(())
 }
 
+/// 校验进程规则集合：数量上限、字段合法性、无重复项（同类型 + 同匹配内容 + 同策略）。
+fn validate_process_collection(rules: &[ProcessRule]) -> AppResult<()> {
+    if rules.len() > process_validate::MAX_PROCESS_RULES {
+        return Err(rule_err(format!(
+            "进程规则数量不能超过 {} 条",
+            process_validate::MAX_PROCESS_RULES
+        )));
+    }
+    let mut seen: HashSet<(RuleType, String, String)> = HashSet::new();
+    for rule in rules {
+        let normalized = process_validate::normalize_process_rule(
+            rule.rule_type,
+            &rule.process_name,
+            &rule.process_path,
+            &rule.policy,
+        )
+        .map_err(rule_err)?;
+        let key = (
+            normalized.rule_type,
+            normalized.payload().to_string(),
+            normalized.policy.clone(),
+        );
+        if !seen.insert(key) {
+            return Err(rule_err(format!(
+                "存在重复进程规则：{}",
+                normalized.render()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// 校验两张规则表：用户规则总数上限（含进程规则）+ 各自校验。
+fn validate_tables(tables: &RuleTables) -> AppResult<()> {
+    let total = tables.routing.len() + tables.process.len();
+    if total > rule_validate::MAX_RULES {
+        return Err(rule_err(format!(
+            "用户规则数量不能超过 {} 条（含进程规则）",
+            rule_validate::MAX_RULES
+        )));
+    }
+    validate_collection(&tables.routing)?;
+    validate_process_collection(&tables.process)
+}
+
 fn is_duplicate(rules: &[RoutingRule], normalized: &rule_validate::NormalizedRule, exclude_id: Option<&str>) -> bool {
     rules.iter().any(|rule| {
         Some(rule.id.as_str()) != exclude_id
@@ -310,11 +378,38 @@ fn parse_input(
 ) -> AppResult<rule_validate::NormalizedRule> {
     let kind = RuleType::parse(rule_type).ok_or_else(|| {
         rule_err(format!(
-            "不支持的规则类型：{}（支持 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / IP-CIDR6 / GEOIP / PROCESS-NAME / PROCESS-PATH / MATCH）",
+            "不支持的规则类型：{}（支持 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / IP-CIDR6 / GEOIP / MATCH；PROCESS-NAME / PROCESS-PATH 请通过进程分流管理）",
             rule_type.trim()
         ))
     })?;
+    if matches!(kind, RuleType::ProcessName | RuleType::ProcessPath) {
+        return Err(rule_err(
+            "PROCESS-NAME / PROCESS-PATH 规则请通过规则页「进程分流」管理",
+        ));
+    }
     rule_validate::normalize_rule(kind, payload, policy, no_resolve).map_err(rule_err)
+}
+
+/// 解析合并后运行配置中的 `find-process-mode`（缺省按 Mihomo 默认 `strict`）。
+fn process_find_mode_from_candidate(candidate: &str) -> String {
+    if let Ok(Value::Mapping(map)) = serde_yaml_ng::from_str::<Value>(candidate) {
+        for (key, value) in &map {
+            let is_mode = key
+                .as_str()
+                .map(|name| name.eq_ignore_ascii_case("find-process-mode"))
+                .unwrap_or(false);
+            if is_mode {
+                if let Some(text) = value.as_str() {
+                    let trimmed = text.trim().to_ascii_lowercase();
+                    if !trimmed.is_empty() {
+                        return trimmed;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    "strict".to_string()
 }
 
 fn config_modified_after_start(working_dir: &Path, started_at_ms: Option<u64>) -> bool {
@@ -329,39 +424,48 @@ fn config_modified_after_start(working_dir: &Path, started_at_ms: Option<u64>) -
     }
 }
 
-/// 回滚辅助：恢复旧规则、旧覆写文件并清理候选文件（尽力而为）。
+/// 回滚辅助：恢复旧两张规则表、旧覆写文件并清理候选文件（尽力而为）。
 fn rollback(
     paths: &ProfilePaths,
     db: &Database,
-    old_rules: &[RoutingRule],
+    old_tables: &RuleTables,
     old_override_raw: Option<&str>,
     candidate_path: Option<&Path>,
 ) {
-    let _ = db.replace_routing_rules(old_rules);
+    let _ = db.replace_rule_tables(&old_tables.routing, &old_tables.process);
     let _ = write_optional_file(&paths.override_path(), old_override_raw);
     if let Some(path) = candidate_path {
         let _ = fs::remove_file(path);
     }
 }
 
-/// 规则变更的统一提交入口：内存修改 → 校验 → 真实 `mihomo -t` → DB / 覆写 / 运行配置。
-fn commit_rules(
+/// 规则变更的统一提交入口（普通规则与进程规则共用）：
+/// 内存修改 → 规范化 → 校验 → 物化覆写 → 合成候选 → 真实 `mihomo -t`（运行配置变化时）→
+/// 单事务替换两张规则表 → 写覆写 → 备份替换运行配置；失败回滚。
+pub(crate) fn commit_rule_tables(
     paths: &ProfilePaths,
     db: &Database,
     manager: &MihomoProcessManager,
-    mutate: impl FnOnce(&mut Vec<RoutingRule>) -> AppResult<()>,
+    mutate: impl FnOnce(&mut RuleTables) -> AppResult<()>,
 ) -> AppResult<RuleChangeResult> {
     let _guard = profile_service::override_lock();
-    let old_rules = db.list_routing_rules().map_err(AppError::from)?;
+    let old_tables = RuleTables {
+        routing: db.list_routing_rules().map_err(AppError::from)?,
+        process: db.list_process_rules().map_err(AppError::from)?,
+    };
     let old_override_raw = profiles::read_optional_text(&paths.override_path())
         .map_err(|err| rule_err(format!("读取用户覆写配置失败：{err}")))?;
 
-    let mut new_rules = old_rules.clone();
-    mutate(&mut new_rules)?;
-    normalize_order(&mut new_rules);
-    validate_collection(&new_rules)?;
+    let mut tables = RuleTables {
+        routing: old_tables.routing.clone(),
+        process: old_tables.process.clone(),
+    };
+    mutate(&mut tables)?;
+    normalize_order(&mut tables.routing);
+    normalize_process_order(&mut tables.process);
+    validate_tables(&tables)?;
 
-    let new_override_text = render_override_text(paths, &new_rules)?;
+    let new_override_text = render_override_text(paths, &tables)?;
     let selection = build_selection(paths, db, new_override_text.as_deref())?;
     let working_dir = paths.working_dir();
     let existing_config =
@@ -377,7 +481,7 @@ fn commit_rules(
         None
     };
 
-    if let Err(err) = db.replace_routing_rules(&new_rules) {
+    if let Err(err) = db.replace_rule_tables(&tables.routing, &tables.process) {
         if let Some(path) = &candidate_path {
             let _ = fs::remove_file(path);
         }
@@ -386,7 +490,13 @@ fn commit_rules(
 
     if old_override_raw != new_override_text {
         if let Err(err) = write_optional_file(&paths.override_path(), new_override_text.as_deref()) {
-            rollback(paths, db, &old_rules, old_override_raw.as_deref(), candidate_path.as_deref());
+            rollback(
+                paths,
+                db,
+                &old_tables,
+                old_override_raw.as_deref(),
+                candidate_path.as_deref(),
+            );
             return Err(rule_err(format!("保存用户覆写配置失败：{err}")));
         }
     }
@@ -401,7 +511,13 @@ fn commit_rules(
         ) {
             Ok(changed) => runtime_config_changed = changed,
             Err(err) => {
-                rollback(paths, db, &old_rules, old_override_raw.as_deref(), Some(path));
+                rollback(
+                    paths,
+                    db,
+                    &old_tables,
+                    old_override_raw.as_deref(),
+                    Some(path),
+                );
                 return Err(map_profile_err(err));
             }
         }
@@ -413,12 +529,15 @@ fn commit_rules(
         && (runtime_config_changed
             || config_modified_after_start(&working_dir, status.started_at_ms));
     let state = RulesState {
-        rules: new_rules,
+        rules: tables.routing,
+        process_rules: tables.process,
         subscription_rules: selection.subscription_rules,
         policy_options: selection.policy_options,
         active_profile_name: selection.active_profile_name,
         core_running,
         restart_required,
+        process_find_mode: process_find_mode_from_candidate(&selection.candidate),
+        process_rule_limit: process_validate::MAX_PROCESS_RULES as u32,
         updated_at_ms: now_ms(),
     };
     Ok(RuleChangeResult {
@@ -428,7 +547,17 @@ fn commit_rules(
     })
 }
 
-/// 读取规则页完整状态（用户规则、订阅规则、策略建议、是否需重启核心）。
+/// 普通规则变更入口（委托统一提交）。
+fn commit_rules(
+    paths: &ProfilePaths,
+    db: &Database,
+    manager: &MihomoProcessManager,
+    mutate: impl FnOnce(&mut Vec<RoutingRule>) -> AppResult<()>,
+) -> AppResult<RuleChangeResult> {
+    commit_rule_tables(paths, db, manager, |tables| mutate(&mut tables.routing))
+}
+
+/// 读取规则页完整状态（用户规则、进程规则、订阅规则、策略建议、是否需重启核心）。
 pub fn get_rules_state(
     paths: &ProfilePaths,
     db: &Database,
@@ -436,6 +565,7 @@ pub fn get_rules_state(
 ) -> AppResult<RulesState> {
     let _guard = profile_service::override_lock();
     let rules = db.list_routing_rules().map_err(AppError::from)?;
+    let process_rules = db.list_process_rules().map_err(AppError::from)?;
     let selection = build_desired(paths, db)?;
     let status = manager.status();
     let core_running = status.running;
@@ -449,11 +579,14 @@ pub fn get_rules_state(
             || config_modified_after_start(&working_dir, status.started_at_ms));
     Ok(RulesState {
         rules,
+        process_rules,
         subscription_rules: selection.subscription_rules,
         policy_options: selection.policy_options,
         active_profile_name: selection.active_profile_name,
         core_running,
         restart_required,
+        process_find_mode: process_find_mode_from_candidate(&selection.candidate),
+        process_rule_limit: process_validate::MAX_PROCESS_RULES as u32,
         updated_at_ms: now_ms(),
     })
 }
@@ -601,7 +734,8 @@ pub fn reorder_routing_rules(
     })
 }
 
-/// 批量导入规则（追加到现有用户规则；完全重复项与多余 MATCH 跳过并计数）。
+/// 批量导入规则（追加到现有规则；进程类型写入 process_rules，其余写入 routing_rules；
+/// 完全重复项与多余 MATCH 跳过并计数）。
 pub fn import_routing_rules(
     paths: &ProfilePaths,
     db: &Database,
@@ -614,34 +748,86 @@ pub fn import_routing_rules(
     }
     let mut imported: u32 = 0;
     let mut skipped: u32 = 0;
-    let result = commit_rules(paths, db, manager, |rules| {
+    let result = commit_rule_tables(paths, db, manager, |tables| {
         for normalized in &parsed {
-            let duplicate = is_duplicate(rules, normalized, None);
-            let extra_match = normalized.rule_type.is_match()
-                && rules.iter().any(|rule| rule.rule_type.is_match());
-            if duplicate || extra_match {
-                skipped += 1;
-                continue;
+            match normalized.rule_type {
+                RuleType::ProcessName | RuleType::ProcessPath => {
+                    let (process_name, process_path) = match normalized.rule_type {
+                        RuleType::ProcessPath => ("", normalized.payload.as_str()),
+                        _ => (normalized.payload.as_str(), ""),
+                    };
+                    let process_normalized = process_validate::normalize_process_rule(
+                        normalized.rule_type,
+                        process_name,
+                        process_path,
+                        &normalized.policy,
+                    )
+                    .map_err(rule_err)?;
+                    let duplicate = tables.process.iter().any(|rule| {
+                        rule.rule_type == process_normalized.rule_type
+                            && rule.payload() == process_normalized.payload()
+                            && rule.policy == process_normalized.policy
+                    });
+                    if duplicate {
+                        skipped += 1;
+                        continue;
+                    }
+                    if tables.process.len() >= process_validate::MAX_PROCESS_RULES {
+                        return Err(rule_err(format!(
+                            "进程规则数量不能超过 {} 条",
+                            process_validate::MAX_PROCESS_RULES
+                        )));
+                    }
+                    if tables.routing.len() + tables.process.len() >= rule_validate::MAX_RULES {
+                        return Err(rule_err(format!(
+                            "用户规则数量不能超过 {} 条（含进程规则）",
+                            rule_validate::MAX_RULES
+                        )));
+                    }
+                    let now = now_ms();
+                    tables.process.push(ProcessRule {
+                        id: Uuid::new_v4().to_string(),
+                        rule_type: process_normalized.rule_type,
+                        process_name: process_normalized.process_name,
+                        process_path: process_normalized.process_path,
+                        policy: process_normalized.policy,
+                        enabled: true,
+                        sort_order: 0,
+                        created_at: now,
+                        updated_at: now,
+                    });
+                    imported += 1;
+                }
+                _ => {
+                    let rules = &mut tables.routing;
+                    let duplicate = is_duplicate(rules, normalized, None);
+                    let extra_match = normalized.rule_type.is_match()
+                        && rules.iter().any(|rule| rule.rule_type.is_match());
+                    if duplicate || extra_match {
+                        skipped += 1;
+                        continue;
+                    }
+                    if rules.len() + tables.process.len() >= rule_validate::MAX_RULES {
+                        return Err(rule_err(format!(
+                            "用户规则数量不能超过 {} 条（含进程规则）",
+                            rule_validate::MAX_RULES
+                        )));
+                    }
+                    let now = now_ms();
+                    rules.push(RoutingRule {
+                        id: Uuid::new_v4().to_string(),
+                        rule_type: normalized.rule_type,
+                        payload: normalized.payload.clone(),
+                        policy: normalized.policy.clone(),
+                        enabled: true,
+                        no_resolve: normalized.no_resolve,
+                        sort_order: 0,
+                        created_at: now,
+                        updated_at: now,
+                    });
+                    imported += 1;
+                }
             }
-            if rules.len() >= rule_validate::MAX_RULES {
-                return Err(rule_err(format!(
-                    "用户规则数量不能超过 {} 条",
-                    rule_validate::MAX_RULES
-                )));
-            }
-            let now = now_ms();
-            rules.push(RoutingRule {
-                id: Uuid::new_v4().to_string(),
-                rule_type: normalized.rule_type,
-                payload: normalized.payload.clone(),
-                policy: normalized.policy.clone(),
-                enabled: true,
-                no_resolve: normalized.no_resolve,
-                sort_order: 0,
-                created_at: now,
-                updated_at: now,
-            });
-            imported += 1;
         }
         Ok(())
     })?;
@@ -654,12 +840,18 @@ pub fn import_routing_rules(
     })
 }
 
-/// 导出已启用规则（按生效顺序，YAML 风格 `- 规则行` 文本，可直接重新导入）。
+/// 导出已启用规则（按生效顺序：进程规则在前，其次普通规则，MATCH 最后；
+/// YAML 风格 `- 规则行` 文本，可直接重新导入）。
 pub fn export_routing_rules(db: &Database) -> AppResult<RuleExportResult> {
     let _guard = profile_service::override_lock();
+    let process_rules = db.list_process_rules().map_err(AppError::from)?;
     let rules = db.list_routing_rules().map_err(AppError::from)?;
     let mut lines: Vec<String> = Vec::new();
     let mut match_lines: Vec<String> = Vec::new();
+    for rule in process_rules.iter().filter(|rule| rule.enabled) {
+        let rendered = process_validate::render_process_rule(rule).map_err(rule_err)?;
+        lines.push(rendered);
+    }
     for rule in rules.iter().filter(|rule| rule.enabled) {
         let normalized =
             rule_validate::normalize_rule(rule.rule_type, &rule.payload, &rule.policy, rule.no_resolve)
@@ -675,7 +867,7 @@ pub fn export_routing_rules(db: &Database) -> AppResult<RuleExportResult> {
     let exported_at_ms = now_ms();
     let rule_count = lines.len();
     let mut content = format!(
-        "# LanBridge 用户规则导出（已启用 {rule_count} 条，按生效顺序；可直接在规则页重新导入）\n"
+        "# LanBridge 用户规则导出（已启用 {rule_count} 条，按生效顺序：进程规则在前；可直接在规则页重新导入）\n"
     );
     for line in &lines {
         content.push_str("- ");
@@ -689,17 +881,20 @@ pub fn export_routing_rules(db: &Database) -> AppResult<RuleExportResult> {
     })
 }
 
-/// 使用真实 `mihomo -t` 校验按当前 DB 规则合成的运行配置（不写数据库、不替换运行配置）。
+/// 使用真实 `mihomo -t` 校验按当前 DB 两张规则表合成的运行配置（不写数据库、不替换运行配置）。
 pub fn validate_rules_config(
     paths: &ProfilePaths,
     db: &Database,
 ) -> AppResult<RuleValidationResult> {
     let _guard = profile_service::override_lock();
-    let rules = db.list_routing_rules().map_err(AppError::from)?;
+    let tables = RuleTables {
+        routing: db.list_routing_rules().map_err(AppError::from)?,
+        process: db.list_process_rules().map_err(AppError::from)?,
+    };
     let checked_at_ms = now_ms();
     let outcome = (|| -> Result<(), String> {
-        validate_collection(&rules).map_err(|err| err.to_string())?;
-        let override_text = render_override_text(paths, &rules).map_err(|err| err.to_string())?;
+        validate_tables(&tables).map_err(|err| err.to_string())?;
+        let override_text = render_override_text(paths, &tables).map_err(|err| err.to_string())?;
         let selection = build_selection(paths, db, override_text.as_deref())
             .map_err(|err| err.to_string())?;
         let working_dir = paths.working_dir();

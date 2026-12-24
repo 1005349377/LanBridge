@@ -126,7 +126,13 @@ pub fn normalize_rule(
             }
         }
         RuleType::ProcessPath => {
-            if !payload.contains('\\') && !payload.contains('/') {
+            if payload.contains('/') {
+                return Err(
+                    "PROCESS-PATH 需使用 Windows 路径（反斜杠 \\），例如 C:\\Program Files\\App\\app.exe"
+                        .to_string(),
+                );
+            }
+            if !payload.contains('\\') {
                 return Err(
                     "PROCESS-PATH 需填写进程完整路径（如 C:\\Program Files\\App\\app.exe）"
                         .to_string(),
@@ -396,7 +402,9 @@ mod tests {
         assert!(err(RuleType::Match, "", "DIRECT", true).contains("不支持 no-resolve"));
         assert!(err(RuleType::Domain, "a.com", "DIRECT", true).contains("不支持 no-resolve"));
         assert!(err(RuleType::ProcessName, r"C:\chrome.exe", "DIRECT", false).contains("PROCESS-PATH"));
+        assert!(err(RuleType::ProcessName, "C:/chrome.exe", "DIRECT", false).contains("PROCESS-PATH"));
         assert!(err(RuleType::ProcessPath, "chrome.exe", "DIRECT", false).contains("完整路径"));
+        assert!(err(RuleType::ProcessPath, "C:/Program Files/App/app.exe", "DIRECT", false).contains("反斜杠"));
     }
 
     #[test]

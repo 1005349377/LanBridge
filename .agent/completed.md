@@ -4,6 +4,14 @@
 
 ---
 
+## P3-003 · 2026-12-24 · 进程分流
+
+- **任务卡**：`.agent/tasks/P3-003-process-routing.md`
+- **Rust**：`migrations/0003_process_rules.sql`（`process_rules` 表 + 迁移旧 `routing_rules` 进程类型行并双表 `ROW_NUMBER()` 重排 `sort_order`，version 3）；`database/process_rules.rs`（`list/insert/replace_process_rules`、`replace_rule_tables` 单事务双表替换）；`models/process.rs`（`ProcessRule`、`LocalProcess`、`LocalProcessList`）；`RulesState` 扩展 `processRules` / `processFindMode`（缺省 `strict`）/ `processRuleLimit`（200）；`AppError::Process`；`process/validate.rs`（名称 / 路径 / 策略校验，`PROCESS-PATH` 必须 Windows 反斜杠路径、`PROCESS-NAME` 禁止路径分隔符）；`process/enumerate.rs`（Toolhelp32 + `QueryFullProcessImageNameW` 真实枚举，去重排序、受保护进程 `path: None`）；`process/service.rs`（6 个业务操作，经 `rules/service.rs` 统一 `commit_rule_tables`：共享 `override_lock`、两表同事务、仅运行配置变化才真实 `mihomo -t`、失败回滚）；生效顺序 = 进程规则 → 用户普通规则 → 订阅规则 → 用户 `MATCH`；导入分流两表、导出按生效顺序（进程在前）；`commands/process.rs` 6 命令注册于 `lib.rs`；`Cargo.toml` `windows-sys` 增加 `Win32_System_Diagnostics_ToolHelp`。
+- **前端**：`types/process.ts`、`services/tauri.ts` 6 函数、`hooks/use-process-rules.ts`（本机进程按需查询不轮询、进程 mutation invalidate `["rules"]`）、`features/rules/ProcessRulesSection.tsx`（进程分流区块、本机进程选择面板含搜索 / 刷新 / 路径不可用提示、匹配方式 / 策略 / 启用、列表启停 / 排序 / 编辑 / 删除二次确认、`find-process-mode: off` 告警）、`RulesPage.tsx` 接入并移除手动规则中的进程类型、`nav-items.ts` 更新；端到端中发现并修复 mutation 错误残留（`resetFormMutations()`）。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **168 passed / 0 failed**（新增 15 项）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + CDP 真实 Mihomo v1.19.35 端到端 **39 / 39 通过**、0 控制台错误、截图 01–05（`E:/WorkBuddy/2026-12-22-16-51-19/p3-003-e2e/results.json`）：真实枚举 121 进程、选择 `node.exe` 生成 `PROCESS-NAME` / `PROCESS-PATH`、真实 Node 502 / curl 200、停用与排序真实生效、非法策略真实 `-t` 失败回滚、应用层校验、DNS 覆写共存、`find-process-mode: off` 告警、导入导出往返、IPC 脱敏、重启应用持久化、系统代理原值 `127.0.0.1:7897` 全程未变。
+- **遗留**：`find-process-mode` 仅读取提示由用户配置决定；受保护进程仅支持按名称匹配；I-019 既有偶发仍存在（最终全量 168 passed）。
+
 ## P3-002 · 2026-12-24 · DNS 与 Fake-IP 设置
 
 - **任务卡**：`.agent/tasks/P3-002-dns-network.md`

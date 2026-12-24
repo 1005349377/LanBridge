@@ -6,6 +6,8 @@
 
 use serde::{Serialize, Serializer};
 
+use crate::models::process::ProcessRule;
+
 /// 支持的 Mihomo 规则类型（PROCESS-PATH 以 Mihomo 实际支持情况为准，本机 v1.19.35 已实测）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RuleType {
@@ -75,7 +77,7 @@ impl Serialize for RuleType {
     }
 }
 
-/// 用户分流规则（`routing_rules` 表的一条记录）。
+/// 用户路由规则（`routing_rules` 表的一条记录；不含进程规则，进程规则见 [`ProcessRule`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoutingRule {
@@ -91,12 +93,14 @@ pub struct RoutingRule {
     pub updated_at: u64,
 }
 
-/// `get_rules_state` 返回值：用户规则、订阅规则、策略建议与生效状态。
+/// `get_rules_state` 返回值：用户规则、进程规则、订阅规则、策略建议与生效状态。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RulesState {
-    /// 全部用户规则（已按生效顺序排序：普通规则在前，MATCH 兜底在最后）
+    /// 全部用户普通规则（已按生效顺序排序：普通规则在前，MATCH 兜底在最后）
     pub rules: Vec<RoutingRule>,
+    /// 全部进程规则（在用户普通规则之前生效，顺序为 sort_order）
+    pub process_rules: Vec<ProcessRule>,
     /// 当前启用配置中的订阅规则（只读；来自 `source.yaml` 的 `rules` 列表）
     pub subscription_rules: Vec<String>,
     /// 策略建议：运行配置中的代理组 / 节点名称 + 内置策略（真实存在，不含任何凭据）
@@ -107,6 +111,10 @@ pub struct RulesState {
     pub core_running: bool,
     /// 核心运行中且当前运行配置尚未加载（配置在核心启动后变更或与期望不一致）：需要重启核心
     pub restart_required: bool,
+    /// 合并后运行配置中的 `find-process-mode`（缺省按 Mihomo 默认 `strict`；`off` 时进程规则不生效）
+    pub process_find_mode: String,
+    /// 进程规则数量上限（含禁用规则）
+    pub process_rule_limit: u32,
     /// 本次查询时间（Unix 毫秒）
     pub updated_at_ms: u64,
 }
@@ -199,27 +207,47 @@ mod tests {
                 created_at: 1,
                 updated_at: 2,
             }],
+            process_rules: vec![ProcessRule {
+                id: "p1".to_string(),
+                rule_type: RuleType::ProcessName,
+                process_name: "node.exe".to_string(),
+                process_path: r"C:\Program Files\nodejs\node.exe".to_string(),
+                policy: "REJECT".to_string(),
+                enabled: true,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 2,
+            }],
             subscription_rules: vec!["MATCH,DIRECT".to_string()],
             policy_options: vec!["DIRECT".to_string()],
             active_profile_name: Some("demo".to_string()),
             core_running: false,
             restart_required: false,
+            process_find_mode: "strict".to_string(),
+            process_rule_limit: 200,
             updated_at_ms: 3,
         };
         let value = serde_json::to_value(&state).unwrap();
         let object = value.as_object().unwrap();
         for key in [
             "rules",
+            "processRules",
             "subscriptionRules",
             "policyOptions",
             "activeProfileName",
             "coreRunning",
             "restartRequired",
+            "processFindMode",
+            "processRuleLimit",
             "updatedAtMs",
         ] {
             assert!(object.contains_key(key), "缺少字段 {key}");
         }
         assert_eq!(value["rules"][0]["ruleType"], "DOMAIN-SUFFIX");
         assert_eq!(value["rules"][0]["noResolve"], false);
+        assert_eq!(value["processRules"][0]["ruleType"], "PROCESS-NAME");
+        assert_eq!(value["processRules"][0]["processName"], "node.exe");
+        assert_eq!(value["processFindMode"], "strict");
+        assert_eq!(value["processRuleLimit"], 200);
     }
 }

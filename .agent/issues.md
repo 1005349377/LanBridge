@@ -133,6 +133,7 @@
 - **现象**：2026-12-23 运行 `cargo test --lib` 全量（默认并行与 `--test-threads=1` 均出现过）时，偶尔有 1–2 个既有测试失败且每次不同：`mihomo::proxies::tests::stub_batch_limits_concurrency_and_isolates_failures`（`slow-*` 请求 `error sending request` 或并发时序断言）、`profiles::service::tests::refresh_updates_source_and_reports_failure_without_corrupting_state` / `refresh_of_enabled_profile_updates_runtime_config_and_backs_up`（`订阅下载失败：请求失败（error sending request）`）。单独运行对应测试均通过；P2-004 新增 12 项测试每次全量均通过；最终全量运行 **118 passed / 0 failed**。
 - **排查**：相关客户端已 `.no_proxy()`（Controller 与测试桩客户端）；失败集中在本地 `127.0.0.1` 临时端口桩服务，疑为 Windows 回环临时端口 / 监听冲突或桩服务端并发接受 / 关闭时序；非 P2-004 引入。全量测试前需清除 `HTTP_PROXY` 等环境变量（订阅下载使用 system-proxy，见 I-016）。
 - **后续**：后续专项排查测试桩（监听独占标志 / 端口重试 / 服务端响应写完后的关闭时序），或为易受时序影响的桩测试增加单测重试；不影响应用功能与系统代理验收。
+- **2026-12-24 更新**：P3-003 全量 `cargo test --lib` 期间再次偶发 1 项失败（`profiles::service::tests::remote_import_protects_url_and_hides_credentials_everywhere`，`订阅下载失败：请求失败（error sending request）`），单独重跑通过；清理代理环境变量后复跑全量 **168 passed / 0 failed**。仍未定位根因，保持 OPEN（低）。
 
 ### ~~I-020 · 已关闭（2026-12-24）· 第三方安全控件追加 ProxyOverride 绕过项导致系统代理误判冲突~~
 
