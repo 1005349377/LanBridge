@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P1、P2 全部完成并通过验收；P1-006（I-017 修复）✅ 完成；下一步 P3 专业功能（待用户确认）
+## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 规则管理 ✅ 完成，下一步 P3-002 DNS 与 Fake-IP 设置）
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 未开始
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅，2026-12-24 起）
 - **更新日期**：2026-12-24
-- **版本管理**：P2 验收、ProxyOverride 兼容修复与 P1-006 提交并推送至 `origin/main`（提交哈希见 `git log`）；工作区保持干净。
+- **版本管理**：P3-001 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
 
 ## 已完成阶段
 
@@ -12,6 +12,29 @@
 |---|---|---|
 | P0 工程初始化 | ✅ 完成 | 脚手架、布局路由、Rust 骨架、文档 |
 | P1 Mihomo 核心集成 | ✅ 完成并验收（2026-12-23）；P1-006 补充修复 2026-12-24 | P1-001 二进制检测、P1-002 配置/端口、P1-003 进程生命周期、P1-004 Controller 客户端、P1-005 核心日志与前端集成；P1-006 Job Object 守护（I-017）；全量 `cargo test --lib` 122 passed |
+
+## P3 任务拆分与进度
+
+| 编号 | 名称 | 依赖 | 核心交付 | 状态 |
+|---|---|---|---|---|
+| P3-001 | 规则管理（Rules） | P2-001 ~ P2-004 | SQLite 规则表与物化 `override.yaml`、规则 CRUD / 启停 / 排序 / 策略选择 / 导入导出、三层合并（用户 `MATCH` 恒最后且不硬编码默认兜底）、真实 `mihomo -t` 校验与备份、规则页 | ✅ 完成（2026-12-24） |
+| P3-002 | DNS 与 Fake-IP 设置 | P3-001 等 | DNS 覆写（nameserver / fallback / fake-ip / nameserver-policy）、真实 `mihomo -t` 校验与应用、设置页网络区块；DNS 诊断 P4 | 待开始（开工时细化任务卡） |
+| P3-003 | 进程分流 | 前置 P3 | `process_rules` 表、本机进程枚举与选择、`PROCESS-NAME` / `PROCESS-PATH` 规则生成与规则页联动 | 待开始 |
+| P3-004 | TUN 模式 | 前置 P3 | Wintun 与权限检查、明确授权的最小权限提权启动、TUN 配置生成与启停、异常退出 / 网络恢复与故障诊断提示 | 待开始 |
+| P3-005 | 开机启动与关闭行为 | 前置 P3 | 当前用户 Run 注册表开机启动、关闭行为 / 最小化到托盘设置、启动参数处理 | 待开始 |
+| P3-006 | 系统托盘 | 前置 P3 | 托盘图标与菜单（显示隐藏主窗口、启停核心 / 代理、核心状态、退出清理流程）、关闭到托盘 | 待开始 |
+| P3-007 | 备份恢复与数据维护 | 前置 P3 | 配置备份增强与版本管理、数据目录 / 诊断信息导出、配置与数据恢复、重置流程 | 待开始 |
+| P3 验收 | 整体验收 | P3-001 ~ P3-007 | 域名与进程规则真实生效、TUN / 系统代理状态验证、退出后系统网络恢复 | 待开始 |
+
+任务卡：`.agent/tasks/P3-001-rules-management.md`（✅ 实际结果已记录）与 P3-002 ~ P3-007、P3-acceptance 计划卡（开工时细化）。
+
+## P3-001 实际结果（2026-12-24）
+
+- **数据层**：`0002_routing_rules.sql` + `database/rules.rs`；`routing_rules` 表 CHECK 约束与单 `MATCH` 部分唯一索引；`models/rule.rs`、`AppError::Rule`（「规则错误：…」）。
+- **校验 / 服务**：`rules/validate.rs`（9 类规则的纯函数校验、导入解析带行号与上限、规则行渲染）；`rules/service.rs`（全局 `rules_lock`、变更 → 排序规范化 → 校验 → 合成 → 真实 `mihomo -t` → DB 事务 → 原子写 `override.yaml`（保留其它键）→ 备份并替换 `config.yaml`，失败回滚）；策略建议来自运行配置代理组 / 节点名 + 内置策略；`get_rules_state.restartRequired` 比较期望合成与现有配置。
+- **合并语义**：`profiles/compose.rs` 生效顺序 = 用户普通规则 → 订阅规则 → 用户 `MATCH`；存在用户 `MATCH` 时过滤订阅 `MATCH`；无用户 `MATCH` 不注入默认兜底；无启用配置时 `disable_profile` / `delete_profile` / `reconcile_startup_config` 仍合成 `override.yaml` 覆写层。
+- **命令 / 前端**：`commands/rules.rs` 9 个命令 + `lib.rs` 注册；`types/rule.ts`、`services/tauri.ts` 9 个函数、`hooks/use-rules.ts`、`RulesPage.tsx` 重写（状态概览、表单、列表启停 / 排序 / 编辑 / 二次确认删除、兜底策略卡片、导入导出、只读订阅规则、校验配置、重启核心提示）；`nav-items.ts` 更新。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **142 passed / 0 failed**（新增 20 项，含真实 `mihomo -t` 成功 / 失败路径）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + CDP 真实核心与本地订阅 / 源站桩端到端 **43 / 43 通过**、0 控制台错误、截图 01–04（`E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/`）：域名 REJECT / DIRECT 真实生效、用户规则优先、用户 `MATCH,REJECT` 拦截未知流量、失败安全、UI 排序 / 导入 / 导出 / 校验 / 删除、重启持久化、系统代理原值未变。详见任务卡与 D-030。
 
 ## P2 任务拆分与进度
 
@@ -81,8 +104,9 @@
 - I-018：✅ 已关闭（用户手动清理回收站后 D 盘可用约 23.6 GB，E 盘默认 target 构建正常）。
 - I-020：✅ 已关闭（P2 验收修复 ProxyOverride 集合包含匹配，见 D-028）。
 - I-019：既有本地回环桩单测在全量运行时偶发 `error sending request`（单独运行通过；P2 验收期间再次复现，最终全量 122 passed）；非 P2-004 引入，待专项排查测试桩。
-- I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置。
+- I-015：含 `GEOIP` / `GEOSITE` 规则且缺少 geodata 的配置，校验与启动会尝试联网下载（约 20s 失败）；`VALIDATE_TIMEOUT=40s` 以返回真实错误，本机离线环境无法启用此类配置；P3-001 实测 `GEOIP` 在 `mihomo -t` 中等待约 10 s 后失败，规则表单已允许输入但校验仍失败，待后续 geodata 预置 / 镜像方案。
 - I-016：父进程环境中的 `HTTP_PROXY` 等代理变量会影响核心测速请求（Agent 探测/脚本启动核心前需清除）；从桌面正常启动应用不受影响。
+- I-021：TanStack Query 默认在窗口失焦时暂停 `refetchInterval`（全站轮询统一行为）；P3-001 端到端确认外部 IPC 写入规则后，失焦的规则页需等待聚焦轮询或点击「刷新」才展示。应用内所有变更经 UI mutation 即时刷新，不受影响；按需在后续任务评估是否统一开启 `refetchIntervalInBackground`。
 
 ## 清理约定
 
@@ -100,8 +124,9 @@
 
 ## 下一步
 
-**P1 与 P2 全部完成并通过验收。** 后续需用户确认后再开始，不自动提前进入：
+**P3 专业功能进行中（用户已确认开始）：**
 
-1. **P3 专业功能**：规则（Rules）、DNS、TUN、进程分流、开机启动、系统托盘、备份恢复等（按 `PROJECT_SPEC.md` 拆分任务卡逐项推进）。
-2. 可选清理：I-019 既有回环桩测试偶发失败专项排查；I-009 核心优雅关闭。
-3. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p2-accept-e2e/`、`p1-006-e2e/` 脚本）。
+1. P3-001 规则管理 ✅ 完成并记录（2026-12-24）。
+2. 下一步 **P3-002 DNS 与 Fake-IP 设置**：开工前先细化 `.agent/tasks/P3-002-dns-network.md` 任务卡（范围、实测依据、验收标准），再按一次一个任务推进；之后依次 P3-003 进程分流、P3-004 TUN 模式、P3-005 开机启动与关闭行为、P3-006 系统托盘、P3-007 备份恢复与数据维护、P3 整体验收。
+3. 可选遗留：I-015 GEOIP geodata 预置 / 镜像；I-019 既有回环桩测试偶发失败；I-009 核心优雅关闭；I-021 失焦轮询暂停评估。
+4. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/`、`p2-accept-e2e/`）。

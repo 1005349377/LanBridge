@@ -54,7 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         path: "/rules",
         title: "规则",
-        description: "分流规则管理与校验",
+        description: "分流规则管理、启停排序、策略选择与真实校验",
         icon: ListFilter,
         phase: "P3",
       },

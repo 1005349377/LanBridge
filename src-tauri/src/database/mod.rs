@@ -20,6 +20,7 @@ use rusqlite::Connection;
 
 pub mod migrations;
 pub mod profiles;
+pub mod rules;
 
 /// 数据库文件名（位于应用数据目录下）。
 pub const DB_FILE_NAME: &str = "lanbridge.db";
@@ -154,7 +155,7 @@ mod tests {
                 .expect("read foreign_keys");
             assert_eq!(foreign_keys, 1);
 
-            for table in ["schema_migrations", "profiles", "app_settings"] {
+            for table in ["schema_migrations", "profiles", "app_settings", "routing_rules"] {
                 let count: i64 = conn
                     .query_row(
                         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -222,7 +223,7 @@ mod tests {
         match Database::open(&dir) {
             Err(DatabaseError::SchemaTooNew { found, supported }) => {
                 assert_eq!(found, 999);
-                assert_eq!(supported, 1);
+                assert_eq!(supported, 2);
             }
             other => panic!("应拒绝更高版本的数据库，实际：{:?}", other.err()),
         }

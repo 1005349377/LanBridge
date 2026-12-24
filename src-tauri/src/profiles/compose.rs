@@ -9,6 +9,8 @@
 //! - 托管键始终取应用值，订阅与覆写都不能改写它们；
 //! - P3 之前剥离订阅中的 `tun` 与 `listeners`（避免未经授权启用 TUN / 入站监听）；
 //! - `rules` 合并：覆写规则在前（用户规则优先）+ 订阅规则在后；
+//! - 用户 `MATCH` 兜底规则恒置于最终（所有订阅规则之后）；存在用户 `MATCH` 时忽略订阅中的
+//!   `MATCH`，保证用户显式配置的未知流量最终策略真实生效（未配置时不添加任何默认兜底规则）；
 //! - 其它顶层键：覆写覆盖同名订阅键，其余按确定性顺序输出；
 //! - 输出包含 `profile.store-selected: true`（P2-003 节点选择持久化依赖）。
 
@@ -235,6 +237,15 @@ fn ensure_named_mapping(item: &Value, key: &str, label: &'static str) -> Result<
     Ok(())
 }
 
+/// 判断规则列表项是否为 `MATCH`（仅看第一段，大小写不敏感）。
+fn is_match_rule(value: &Value) -> bool {
+    value
+        .as_str()
+        .and_then(|text| text.split(',').next())
+        .map(|head| head.trim().eq_ignore_ascii_case("MATCH"))
+        .unwrap_or(false)
+}
+
 /// 生成运行配置 YAML 文本（纯函数，不读写文件）。
 ///
 /// - `source`：当前启用配置的原文（`None` 表示无启用配置 → P1 最小托管配置）；
@@ -361,8 +372,24 @@ pub fn compose_runtime_config(
         out.insert(key, value);
     }
 
-    let mut rules = override_rules;
-    rules.extend(source_rules);
+    let mut rules = Vec::new();
+    let mut user_regular_rules = Vec::new();
+    let mut user_match_rules = Vec::new();
+    for item in override_rules {
+        if is_match_rule(&item) {
+            user_match_rules.push(item);
+        } else {
+            user_regular_rules.push(item);
+        }
+    }
+    rules.extend(user_regular_rules);
+    if user_match_rules.is_empty() {
+        rules.extend(source_rules);
+    } else {
+        // 用户显式配置了 MATCH：置于所有规则之后，并忽略订阅中的 MATCH（否则用户兜底永远不可达）
+        rules.extend(source_rules.into_iter().filter(|item| !is_match_rule(item)));
+        rules.extend(user_match_rules);
+    }
     if !rules.is_empty() {
         out.insert(Value::from(RULES_KEY), Value::Sequence(rules));
     }
@@ -546,6 +573,69 @@ custom-key: user-value
         assert!(!v1.contains("new.example"));
         assert!(v2.contains("new.example"));
         assert!(!v2.contains("old.example"));
+    }
+
+    #[test]
+    fn user_match_rule_is_last_and_replaces_subscription_match() {
+        let source = r#"
+rules:
+  - DOMAIN-SUFFIX,sub.example,DIRECT
+  - MATCH,DIRECT
+"#;
+        // 即使用户 MATCH 在覆写里写在前面，合并后也必须位于所有订阅规则之后
+        let override_text = r#"
+rules:
+  - MATCH,REJECT
+  - DOMAIN-SUFFIX,user.example,PROXY
+  - MATCH-LIKE,not-a-match,DIRECT
+"#;
+        let value = compose_ok(Some(source), Some(override_text));
+        let rules: Vec<String> = value
+            .as_mapping()
+            .unwrap()
+            .get("rules")
+            .and_then(Value::as_sequence)
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            rules,
+            vec![
+                "DOMAIN-SUFFIX,user.example,PROXY",
+                "MATCH-LIKE,not-a-match,DIRECT",
+                "DOMAIN-SUFFIX,sub.example,DIRECT",
+                "MATCH,REJECT",
+            ]
+        );
+    }
+
+    #[test]
+    fn without_user_match_subscription_match_is_preserved_in_order() {
+        let source = r#"
+rules:
+  - DOMAIN-SUFFIX,sub.example,DIRECT
+  - MATCH,DIRECT
+"#;
+        let override_text = "rules:\n  - DOMAIN-SUFFIX,user.example,REJECT\n";
+        let value = compose_ok(Some(source), Some(override_text));
+        let rules: Vec<&str> = value
+            .as_mapping()
+            .unwrap()
+            .get("rules")
+            .and_then(Value::as_sequence)
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            rules,
+            vec![
+                "DOMAIN-SUFFIX,user.example,REJECT",
+                "DOMAIN-SUFFIX,sub.example,DIRECT",
+                "MATCH,DIRECT",
+            ]
+        );
     }
 
     #[test]

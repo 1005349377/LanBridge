@@ -79,7 +79,7 @@ pub fn validate_import_content(content: &str) -> AppResult<()> {
 }
 
 /// 读取用户覆写文件（不存在或仅空白视为无覆写）。
-fn read_override_text(paths: &ProfilePaths) -> AppResult<Option<String>> {
+pub(crate) fn read_override_text(paths: &ProfilePaths) -> AppResult<Option<String>> {
     let text = super::read_optional_text(&paths.override_path())
         .map_err(|err| profile_err(format!("读取用户覆写配置失败：{err}")))?;
     Ok(text.filter(|value| !value.trim().is_empty()))
@@ -100,12 +100,12 @@ fn read_profile_source(paths: &ProfilePaths, id: &str) -> AppResult<String> {
 }
 
 /// 读取当前运行配置的 Secret；不存在或非法时生成新的随机 Secret。
-fn current_or_new_secret(working_dir: &Path) -> String {
+pub(crate) fn current_or_new_secret(working_dir: &Path) -> String {
     config::read_secret(working_dir).unwrap_or_else(config::generate_secret)
 }
 
 /// 生成候选运行配置文本（不写盘、不校验）。
-fn compose_candidate(
+pub(crate) fn compose_candidate(
     source: Option<&str>,
     override_text: Option<&str>,
     secret: &str,
@@ -115,7 +115,7 @@ fn compose_candidate(
         .map_err(|err| profile_err(err.to_string()))
 }
 
-fn read_current_config(working_dir: &Path) -> AppResult<Option<String>> {
+pub(crate) fn read_current_config(working_dir: &Path) -> AppResult<Option<String>> {
     match fs::read_to_string(working_dir.join(config::RUNTIME_CONFIG_FILE)) {
         Ok(text) => Ok(Some(text)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -124,7 +124,7 @@ fn read_current_config(working_dir: &Path) -> AppResult<Option<String>> {
 }
 
 /// 写入并校验候选配置（独立临时文件，不影响当前 `config.yaml`）；成功返回候选文件路径。
-fn prepare_validated_candidate(working_dir: &Path, candidate: &str) -> AppResult<PathBuf> {
+pub(crate) fn prepare_validated_candidate(working_dir: &Path, candidate: &str) -> AppResult<PathBuf> {
     fs::create_dir_all(working_dir)
         .map_err(|err| profile_err(format!("创建运行目录失败：{err}")))?;
     let candidate_path = working_dir.join("config.yaml.candidate");
@@ -138,7 +138,7 @@ fn prepare_validated_candidate(working_dir: &Path, candidate: &str) -> AppResult
 }
 
 /// 备份旧运行配置并原子替换为已校验的候选文件；内容未变化时不备份不替换。
-fn install_validated_candidate(
+pub(crate) fn install_validated_candidate(
     working_dir: &Path,
     candidate_path: &Path,
     candidate: &str,
@@ -306,8 +306,10 @@ pub fn disable_profile(
     let record = require_profile(db, id)?;
     let mut changed = false;
     if record.enabled {
+        // 无启用配置时仍保留用户覆写层（规则 / DNS 等），只移除订阅原文
         let secret = current_or_new_secret(&paths.working_dir());
-        let candidate = compose_candidate(None, None, &secret)?;
+        let override_text = read_override_text(paths)?;
+        let candidate = compose_candidate(None, override_text.as_deref(), &secret)?;
         changed = apply_candidate_config(paths, &candidate)?;
     }
     let updated = db.set_profile_enabled(&record.id, false)?;
@@ -328,8 +330,10 @@ pub fn delete_profile_with_files(
     let record = require_profile(db, id)?;
     let mut restart_required = false;
     if record.enabled {
+        // 删除启用配置后回退到「无启用配置 + 用户覆写层」（保留规则等），保持与停用一致
         let secret = current_or_new_secret(&paths.working_dir());
-        let candidate = compose_candidate(None, None, &secret)?;
+        let override_text = read_override_text(paths)?;
+        let candidate = compose_candidate(None, override_text.as_deref(), &secret)?;
         let changed = apply_candidate_config(paths, &candidate)?;
         restart_required = core_running && changed;
     }
@@ -625,14 +629,19 @@ pub fn reconcile_startup_config(paths: &ProfilePaths, db: &Database) {
     let Ok(records) = db.list_profiles() else {
         return;
     };
-    let Some(active) = records.into_iter().find(|record| record.enabled) else {
-        return;
-    };
+    let active = records.into_iter().find(|record| record.enabled);
     let _ = (|| -> AppResult<()> {
-        let source = read_profile_source(paths, &active.id)?;
+        let source = match active.as_ref() {
+            Some(record) => Some(read_profile_source(paths, &record.id)?),
+            None => None,
+        };
         let override_text = read_override_text(paths)?;
+        // 无启用配置且无用户覆写时保持现有最小运行配置，不额外重写
+        if source.is_none() && override_text.is_none() {
+            return Ok(());
+        }
         let secret = current_or_new_secret(&paths.working_dir());
-        let candidate = compose_candidate(Some(&source), override_text.as_deref(), &secret)?;
+        let candidate = compose_candidate(source.as_deref(), override_text.as_deref(), &secret)?;
         apply_candidate_config(paths, &candidate)?;
         Ok(())
     })();

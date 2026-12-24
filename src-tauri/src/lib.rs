@@ -4,12 +4,12 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P2 基础代理（P2-001 配置元数据与 SQLite 数据层、P2-002 配置导入 / 合并 / 备份与自动更新、
-//! P2-003 代理组与节点运行时 / 真实延迟测试 / 切换、P2-004 Windows 系统代理管理与恢复）。
+//! 当前阶段：P3 专业功能进行中（P3-001 规则管理已完成）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
 //! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
-//! 立即更新、备份列表与恢复），以及系统代理状态查询 / 启用 / 关闭 / 放弃接管命令。
+//! 立即更新、备份列表与恢复）、系统代理状态查询 / 启用 / 关闭 / 放弃接管命令，以及规则状态查询、
+//! 规则增删改 / 启停 / 排序 / 导入 / 导出 / 真实配置校验命令（P3-001）。
 
 use tauri::Manager;
 
@@ -20,6 +20,7 @@ mod database;
 mod mihomo;
 mod models;
 mod profiles;
+mod rules;
 mod security;
 mod system;
 
@@ -89,7 +90,16 @@ pub fn run() {
             commands::system::get_system_proxy_status,
             commands::system::enable_system_proxy,
             commands::system::disable_system_proxy,
-            commands::system::forget_system_proxy_management
+            commands::system::forget_system_proxy_management,
+            commands::rules::get_rules_state,
+            commands::rules::create_routing_rule,
+            commands::rules::update_routing_rule,
+            commands::rules::delete_routing_rule,
+            commands::rules::set_routing_rule_enabled,
+            commands::rules::reorder_routing_rules,
+            commands::rules::import_routing_rules,
+            commands::rules::export_routing_rules,
+            commands::rules::validate_rules_config
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");

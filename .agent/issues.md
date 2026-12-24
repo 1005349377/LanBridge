@@ -92,6 +92,7 @@
 - **现象**：`mihomo -t` 或启动核心时，若配置包含 `GEOIP` / `GEOSITE` 规则且 `mihomo/` 工作目录下缺少 `geoip.metadb` / `geosite.dat`，Mihomo 会尝试从 GitHub 下载；本机对 GitHub 直连超时（同 I-006），约 20 s 后失败并报 `rules[...] error: can't download MMDB`。
 - **当前处置**：`VALIDATE_TIMEOUT` 设为 40 s，使该失败返回 Mihomo 的真实错误行而不是笼统的「校验超时」；校验失败保留旧运行配置。含此类规则的订阅在离线环境无法启用 / 启动核心，属核心自身依赖。
 - **后续**：后续阶段可考虑在设置中提供 geodata 预置 / 镜像下载（固定哈希校验）并放入 `mihomo/` 工作目录，或提示用户缺少 geodata；不在 P2 范围。
+- **P3-001 补充（2026-12-24）**：实测 `GEOIP` 规则经真实 `mihomo -t` 会先尝试下载 `geoip.metadb`，约 10 s 后失败并返回核心错误行；规则表单允许录入 `GEOIP` 但离线校验会失败（不改变旧配置）。仍待后续 geodata 预置 / 镜像或用户导入方案。
 
 ### I-016 · OPEN（低）· 父进程环境中的系统代理变量会影响核心测速请求
 
@@ -136,6 +137,13 @@
 
 - **现象**：P2 验收桌面会话中，启用系统代理并刷新 WinINet 后，`ProxyOverride` 被追加 `windows10.microdone.cn`（本机原值本身包含该项，安全控件在设置变更后会重新追加）。原 `matches_applied` 要求字符串完全相等，导致状态 `appliedActive=false / conflict=true`，设置页误报冲突、关闭被拒。
 - **修复**：`system/proxy.rs` 改为按绕过项集合包含匹配（本应用写入的绕过项全部存在即视为 applied）；删除 / 替换本应用条目仍判冲突；关闭按原始快照精确恢复。新增 2 项单测；验收端到端 37/37 通过。详见 D-028。
+
+
+### I-021 · OPEN（低）· TanStack Query 默认失焦暂停轮询，外部 IPC 变更后规则页需聚焦或手动刷新
+
+- **现象**：P3-001 端到端在桌面会话中（应用窗口未获得焦点）通过 IPC 直接创建规则后，规则页 8 s 轮询未在预期时间刷新，页面仍展示旧列表；点击页面「刷新」按钮（`invalidateQueries`）后立即更新。经实测 `useRulesState` 的 `refetchInterval` 受 TanStack Query 默认 `refetchIntervalInBackground: false` 控制，与全站其他轮询（`use-mihomo-status`、`use-profiles` 等）行为一致。
+- **影响**：仅影响应用失焦时由「UI 之外」触发的状态变化（如端到端脚本直接调用 IPC、未来托盘 / 后台操作）；用户应用内所有写操作经 mutation `onSettled`/`onSuccess` 即时刷新，不受影响；规则页亦提供「刷新」按钮。
+- **后续**：P3 后续任务涉及托盘 / 后台变更或全局状态时需要统一评估是否为关键轮询开启 `refetchIntervalInBackground: true`（会增加失焦时的 IPC 频率）；当前保持现状并记录。
 
 ## 已关闭
 

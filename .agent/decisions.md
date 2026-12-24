@@ -325,3 +325,18 @@
 - **依赖**：`windows-sys 0.101.0` 新增 `Win32_System_JobObjects`、`Win32_System_Threading` feature，不引入新 crate。
 - **验证**：`mihomo::job::tests`（真实 `ping` 子进程：Job 句柄释放即被终止；无效 PID 报错）；`mihomo::process::tests` 无回归；桌面端强杀应用后核心进程自动退出、端口释放，重启应用可直接再次启动核心（14/14 通过）；全量 `cargo test --lib` 122 passed。
 - **后续**：若未来核心会派生子进程，Job 会一并管理；如需要更早绑定可考虑 `CREATE_SUSPENDED` + 主线程恢复（当前无必要）。
+
+## D-030 · 2026-12-24 · P3-001 规则：SQLite 为事实源并物化到 override.yaml，用户 MATCH 恒最后且不硬编码默认兜底
+
+- **背景**：P3 首项需要用户可管理的分流规则（CRUD / 启停 / 排序 / 策略 / 导入导出 / 真实校验），同时保持 P2 的三层合并（应用托管参数 > `custom/override.yaml` > `source.yaml`）与 P2-002 的真实 `mihomo -t` 校验、备份替换机制。
+- **决策**：
+  - 新增 `routing_rules` 表（`0002_routing_rules.sql`）作为规则事实源，`sort_order` 由服务层按当前列表规范化并在单事务内全量替换；部分唯一索引 `WHERE rule_type = 'MATCH'` 保证最多一条 `MATCH`，服务层再做业务校验（仅启用规则参与重复判定，`MATCH` 按策略判定重复）。
+  - 变更后先由 `rules/service.rs` 将“启用普通规则 + 用户 `MATCH`（恒最后）”写入 `override.yaml` 的 `rules` 段（保留其它顶层键；无启用规则则移除 `rules` 段 / 文件），再合成候选调用真实 `mihomo -t`，通过后才提交 DB 并备份 / 原子替换 `config.yaml`；任何一步失败回滚 DB 与覆写文件，保留旧运行配置。
+  - 合并语义：`compose.rs` 输出顺序 = 用户启用普通规则（`sort_order`）→ 订阅规则 → 用户启用 `MATCH`；存在用户 `MATCH` 时过滤订阅中的 `MATCH`（保证用户显式兜底真实生效）；**不存在用户 `MATCH` 时不注入任何默认策略**（不硬编码 `DIRECT` / `PROXY`，订阅 `MATCH` 原样保留在订阅规则末尾）。未知流量交给 Mihomo 默认行为，界面持续提示未配置兜底。
+  - 无启用配置时规则仍可生效：`disable_profile` / `delete_profile_with_files` / `reconcile_startup_config` 合成都保留 `override.yaml` 覆写层；因此无启用配置时规则也可物化并写入运行配置。
+  - `no-resolve` 仅允许 `IP-CIDR / IP-CIDR6 / GEOIP`（DB CHECK + 校验层）；`MATCH` 无 payload；策略名必须真实存在于运行配置（代理组 / 节点名）或内置 `DIRECT / REJECT / REJECT-DROP / PASS / COMPATIBLE`，最终仍由 `mihomo -t` 把关。
+  - 校验 / 回滚 / 备份全部复用 `profiles/service.rs` 的合成、候选、`mihomo -t` 与备份替换能力（相关函数提升为 `pub(crate)`），`rules_lock` 为进程内单飞互斥；`get_rules_state.restartRequired` 用“当前期望合成结果 vs 现有 `config.yaml`”与 `core_running` 判定，而非仅看时间戳。
+  - 导入整批校验（任一非法行整批拒绝并返回行号），重复规则与多余 `MATCH` 计数跳过；导出仅包含已启用规则、按生效顺序并带可再导入的头部注释。
+- **理由**：保持 SQLite 单一事实源 + YAML 物化的一致性，复用既有成熟校验 / 备份链路；用户 `MATCH` 恒在订阅规则之后才能真正兜底未知流量；不硬编码默认策略符合“用户显式配置、不伪造状态”的原则。
+- **影响 / 备选**：规则变更在核心运行时仅标记 `restartRequired`（不自动重启核心，由用户点击「重启核心」）；规则集（`rule-providers`）与规则命中统计不在本任务。Mihomo `-t` 不校验重复或位置错误的 `MATCH`，由应用层保证；不存在的策略由 `-t` 拒绝（实测 `proxy [X] not found`）。
+- **运维 / 测试注意**：TanStack Query 默认在窗口失焦时暂停 `refetchInterval`，端到端中通过外部 IPC 写入规则后需点击「刷新」或等待聚焦轮询才能看到新状态（登记 I-021；应用内 UI 操作自身 `invalidateQueries` 即时刷新）。

@@ -6,9 +6,9 @@ Windows 10/11 x64 专业级网络代理客户端，基于 Tauri 2 + React 19 + R
 
 ## 当前状态
 
-- **阶段**：P0、P1 完成并验收（P1-006 补充 Job Object 守护，强杀应用不再遗留核心孤儿进程）；P2（基础代理）全部完成并通过整体验收（2026-12-24，端到端 37/37）：P2-001 配置元数据与 SQLite 数据层、P2-002 订阅/本地配置导入、三层合并、真实 `mihomo -t` 校验与备份恢复、自动更新及配置页、P2-003 代理组与节点真实读取、真实延迟测试（单 / 批量）、Selector 切换与代理页、P2-004 Windows 系统代理管理（快照 / 启用 / 关闭 / 冲突不覆盖 / PAC 临时清空与恢复 / 停止核心、正常退出、强杀重启恢复）与设置页 / 仪表盘卡片
-- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`、`list_profiles`、`rename_profile`、`delete_profile`、`import_local_profile`、`import_remote_profile`、`enable_profile`、`disable_profile`、`refresh_profile`、`list_config_backups`、`restore_config_backup`、`get_mihomo_proxies`、`test_proxy_delay`、`test_proxies_delay`、`select_proxy`、`get_system_proxy_status`、`enable_system_proxy`、`disable_system_proxy`、`forget_system_proxy_management`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页；SQLite 数据层（`<app_data_dir>/lanbridge.db`）；配置页（本地 YAML / 远程订阅导入、DPAPI 保护订阅 URL、`source.yaml` / `custom/override.yaml` / `config.yaml` 三层合并、真实 `mihomo -t` 校验与失败保留旧配置、运行配置备份与恢复、后台自动更新）；代理页（真实代理组与节点白名单读取、静态端点补充、单节点 / 批量真实延迟测试、Selector 切换与重启持久化、搜索 / 协议筛选 / 延迟排序、未运行与失败状态）；设置页（真实系统代理管理区块：状态、启用 / 关闭、冲突与放弃接管、PAC 提示；其余设置仅阶段占位）与仪表盘系统代理状态卡片
-- **尚未实现**：规则 / DNS / TUN / 链式代理 / 连接等 P3+ 功能；应用与操作日志、日志级别筛选 / 清空导出（后续任务，见 `.agent/issues.md` I-011）
+- **阶段**：P0、P1 完成并验收（P1-006 补充 Job Object 守护，强杀应用不再遗留核心孤儿进程）；P2（基础代理）全部完成并通过整体验收（2026-12-24，端到端 37/37）：P2-001 配置元数据与 SQLite 数据层、P2-002 订阅/本地配置导入、三层合并、真实 `mihomo -t` 校验与备份恢复、自动更新及配置页、P2-003 代理组与节点真实读取、真实延迟测试（单 / 批量）、Selector 切换与代理页、P2-004 Windows 系统代理管理（快照 / 启用 / 关闭 / 冲突不覆盖 / PAC 临时清空与恢复 / 停止核心、正常退出、强杀重启恢复）与设置页 / 仪表盘卡片；P3 专业功能进行中：P3-001 规则管理（DONE，2026-12-24，SQLite `routing_rules` + `0002_routing_rules.sql`、规则物化 `custom/override.yaml`、三层合并用户规则优先且用户 `MATCH` 恒最后、不硬编码默认兜底、CRUD / 启停 / 排序 / 策略选择 / 导入导出、真实 `mihomo -t` 校验与备份、规则页；端到端 43/43）
+- **已具备**：桌面壳（Tauri 2）、主窗口布局（侧边栏 + 顶部状态栏 + 主内容区）、8 个模块路由与占位页、shadcn/ui + Tailwind 主题；Rust 模块边界与真实 IPC（`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`get_mihomo_ports`、`check_mihomo_ports`、`prepare_mihomo_config`、`start_mihomo`、`stop_mihomo`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs`、`list_profiles`、`rename_profile`、`delete_profile`、`import_local_profile`、`import_remote_profile`、`enable_profile`、`disable_profile`、`refresh_profile`、`list_config_backups`、`restore_config_backup`、`get_mihomo_proxies`、`test_proxy_delay`、`test_proxies_delay`、`select_proxy`、`get_system_proxy_status`、`enable_system_proxy`、`disable_system_proxy`、`forget_system_proxy_management`、`get_rules_state`、`create_routing_rule`、`update_routing_rule`、`delete_routing_rule`、`set_routing_rule_enabled`、`reorder_routing_rules`、`import_routing_rules`、`export_routing_rules`、`validate_rules_config`）；仪表盘真实核心启停与运行状态、最近核心日志、核心日志页；SQLite 数据层（`<app_data_dir>/lanbridge.db`）；配置页（本地 YAML / 远程订阅导入、DPAPI 保护订阅 URL、`source.yaml` / `custom/override.yaml` / `config.yaml` 三层合并、真实 `mihomo -t` 校验与失败保留旧配置、运行配置备份与恢复、后台自动更新）；代理页（真实代理组与节点白名单读取、静态端点补充、单节点 / 批量真实延迟测试、Selector 切换与重启持久化、搜索 / 协议筛选 / 延迟排序、未运行与失败状态）；设置页（真实系统代理管理区块：状态、启用 / 关闭、冲突与放弃接管、PAC 提示；其余设置仅阶段占位）与仪表盘系统代理状态卡片；规则页（用户规则列表启停 / 排序 / 编辑 / 删除二次确认、最终兜底 `MATCH` 配置、订阅规则只读展示、导入导出、真实 `mihomo -t` 配置校验、策略建议与重启核心提示）
+- **尚未实现**：DNS / 进程分流 / TUN / 托盘 / 备份维护及链式代理 / 连接等后续 P3 / P4 功能；应用与操作日志、日志级别筛选 / 清空导出（后续任务，见 `.agent/issues.md` I-011）
 
 ## 环境要求（Windows）
 
@@ -46,7 +46,7 @@ cd src-tauri && cargo check   # Rust 编译检查
 │  ├─ hooks/ stores/ services/ types/ utils/
 ├─ src-tauri/               Rust 桌面后端
 │  ├─ binaries/             Mihomo Sidecar 存放目录（*.exe 不入库）
-│  ├─ migrations/           SQLite 迁移脚本（0001_init.sql）
+│  ├─ migrations/           SQLite 迁移脚本（0001_init.sql、0002_routing_rules.sql）
 │  ├─ capabilities/         Tauri 最小权限能力
 │  └─ src/
 │     ├─ commands/          Tauri 命令白名单
@@ -54,9 +54,10 @@ cd src-tauri && cargo check   # Rust 编译检查
 │     ├─ models/            跨层数据模型
 │     ├─ mihomo/            核心集成（P1：启停 / Controller / 日志；P2-003：代理读取 / 延迟测试 / 切换）
 │     ├─ profiles/          配置导入、三层合并、真实校验、备份与自动更新（P2-002）
+│     ├─ rules/             分流规则校验、物化、真实校验与导入导出（P3-001）
 │     ├─ system/            系统集成（P2-004：Windows 系统代理管理与恢复；TUN / 托盘等 P3 占位）
 │     ├─ chain/             链式代理（P4）
-│     ├─ database/          SQLite 数据层（P2-001：Database、迁移执行器、profiles 仓储）
+│     ├─ database/          SQLite 数据层（P2-001：Database、迁移执行器、profiles 仓储；P3-001：rules 仓储）
 │     └─ security/          凭据与脱敏（P1 redact / P2 DPAPI credentials）
 ├─ scripts/
 │  └─ fetch-mihomo.ps1      按固定版本 + SHA-256 下载 Mihomo 核心二进制

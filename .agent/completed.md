@@ -4,6 +4,16 @@
 
 ---
 
+## P3-001 · 2026-12-24 · 规则管理（Rules）
+
+- **任务卡**：`.agent/tasks/P3-001-rules-management.md`
+- **数据层**：`migrations/0002_routing_rules.sql`（`routing_rules` 表：9 类 `rule_type` CHECK、`payload` / `policy` / `no_resolve` 约束、`MATCH` 部分唯一索引、`(sort_order, created_at)` 索引）+ `database/migrations.rs` 注册 version 2；`database/rules.rs`（`list_routing_rules`、`replace_routing_rules` 单事务全量替换并重写排序）；`models/rule.rs`（`RuleType`、`RoutingRule`、`RulesState`、各结果模型，camelCase）；`AppError::Rule`（「规则错误：…」）。
+- **校验 / 服务**：`rules/validate.rs`（`normalize_rule` / `render_rule` / `parse_rule_line` / `parse_import_text`：逗号 / 换行 / 控制字符禁止、策略非空 ≤120、域名与 CIDR / GEOIP / PROCESS 类型专属校验、`no-resolve` 仅 `IP-CIDR / IP-CIDR6 / GEOIP`、`MATCH` 无 payload、导入 BOM / 注释 / `rules:` / `- ` 前缀 / 引号 / 行号错误 / 512 KiB 与 5000 行上限）；`rules/service.rs`（`rules_lock` 互斥；写路径：DB → 变更 → 排序规范 → 业务校验（重复 / 单 MATCH / 上限）→ 合成候选 → 真实 `mihomo -t`（`config.yaml.candidate`）→ DB 事务替换 → 原子写 `override.yaml`（保留其它顶层键；用户普通规则在前、用户 MATCH 恒最后；无内容删除）→ 备份并原子替换 `config.yaml`，失败回滚；`restartRequired = core_running && (运行配置变化 || config 修改晚于启动)`；策略建议 = 运行配置代理组 / 节点名 + 内置 `DIRECT / REJECT / REJECT-DROP / PASS / COMPATIBLE`；`get_rules_state` / `validate_rules_config` / `export_routing_rules` / `import_routing_rules`）。
+- **合并语义（`profiles/compose.rs`）**：生效顺序 = 用户启用普通规则（`sort_order`）→ 订阅规则 → 用户启用 `MATCH`；存在用户 `MATCH` 时过滤订阅 `MATCH`；无用户 `MATCH` 时不硬编码默认兜底（订阅 `MATCH` 保留）；`disable_profile` / `delete_profile_with_files` / `reconcile_startup_config` 无启用配置时也保留 `override.yaml` 覆写层；`profiles/service.rs` 相关函数 `pub(crate)` 复用。
+- **命令与前端**：`commands/rules.rs` 9 个命令（`get_rules_state`、`create_routing_rule`、`update_routing_rule`、`delete_routing_rule`、`set_routing_rule_enabled`、`reorder_routing_rules`、`import_routing_rules`、`export_routing_rules`、`validate_rules_config`）注册于 `lib.rs`；`types/rule.ts`、`services/tauri.ts` 9 个函数、`hooks/use-rules.ts`、`RulesPage.tsx` 重写（状态概览、新增 / 编辑表单与策略 datalist、规则列表启停 / 上移下移 / 编辑 / 二次确认删除、最终兜底策略卡片、导入导出（粘贴 / 文件、复制 / 下载 .yaml）、订阅规则只读、校验配置、需重启提示与「重启核心」按钮）；`nav-items.ts` 描述更新。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **142 passed / 0 failed**（新增 20 项：models 3、database/rules 3、validate 6、compose 2、service 6，含真实 `mihomo -t` 成功 / 失败路径）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + CDP 真实 Mihomo + 本地订阅 / 源站桩端到端 **43 / 43 通过**、0 控制台错误、截图 01–04（`E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/results.json`）：基线空状态、非法 `IP-CIDR` 校验、远程订阅启用后订阅规则只读与策略建议、`allowed.test` REJECT 502 / DIRECT 200、用户规则优先于订阅规则（`order.test`）、复选框停用恢复、用户 `MATCH,REJECT` 取代订阅 `MATCH,DIRECT`（`unknown.test` 200 → 502）、重复规则与不存在策略失败安全、UI 排序、UI 导入含非法行整批拒绝与合法导入跳过重复、导出 4 条启用规则、校验配置、二次确认删除、IPC 无 Secret / token、重启持久化、最终系统代理原值 `127.0.0.1:7897` 未变。
+- **实测 / 遗留**：Mihomo v1.19.35 `-t` 不校验重复或位置错误的 `MATCH`（应用层保证）；不存在的策略被 `-t` 拒绝；GEOIP 缺 geodata 时 `-t` 联网下载约 10 s 失败（I-015 仍 OPEN）；新增 I-021（TanStack Query 失焦暂停轮询，规则页外部 IPC 变更需聚焦或手动刷新，应用内 UI 变更即时刷新）；规则集（rule-providers）、进程自动发现（P3-003）、DNS / TUN 覆写界面留后续任务。
+
 ## P1-006 · 2026-12-24 · 强制结束应用时防止 Sidecar 孤儿进程（Windows Job Object，修复 I-017）
 
 - **任务卡**：`.agent/tasks/P1-006-sidecar-orphan-job-object.md`

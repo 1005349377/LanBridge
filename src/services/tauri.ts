@@ -18,6 +18,14 @@ import type {
   ProxyDelayBatchResult,
   ProxyDelayResult,
 } from "@/types/proxy";
+import type {
+  RuleChangeResult,
+  RuleExportResult,
+  RuleImportResult,
+  RuleInput,
+  RulesState,
+  RuleValidationResult,
+} from "@/types/rule";
 import type { SystemProxyStatus } from "@/types/system";
 
 /**
@@ -193,4 +201,70 @@ export function disableSystemProxy(): Promise<SystemProxyStatus> {
 /** 放弃系统代理接管（只清除状态文件，不修改当前注册表） */
 export function forgetSystemProxyManagement(): Promise<SystemProxyStatus> {
   return call<SystemProxyStatus>("forget_system_proxy_management");
+}
+
+/* ------------------------------ 分流规则（rules） ------------------------------ */
+
+/** 读取规则页状态（用户规则、订阅规则、策略建议、核心是否需要重启） */
+export function getRulesState(): Promise<RulesState> {
+  return call<RulesState>("get_rules_state");
+}
+
+/** 新增规则（Rust 侧真实 mihomo -t 校验通过后写入数据库、override.yaml 与运行配置） */
+export function createRoutingRule(input: RuleInput): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("create_routing_rule", {
+    ruleType: input.ruleType,
+    payload: input.payload,
+    policy: input.policy,
+    enabled: input.enabled,
+    noResolve: input.noResolve,
+  });
+}
+
+/** 编辑规则（校验通过后才提交；失败时保持旧规则与旧运行配置） */
+export function updateRoutingRule(
+  id: string,
+  input: RuleInput,
+): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("update_routing_rule", {
+    id,
+    ruleType: input.ruleType,
+    payload: input.payload,
+    policy: input.policy,
+    enabled: input.enabled,
+    noResolve: input.noResolve,
+  });
+}
+
+/** 删除规则 */
+export function deleteRoutingRule(id: string): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("delete_routing_rule", { id });
+}
+
+/** 启用 / 停用规则 */
+export function setRoutingRuleEnabled(
+  id: string,
+  enabled: boolean,
+): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("set_routing_rule_enabled", { id, enabled });
+}
+
+/** 调整规则顺序（必须传入当前全部规则 id；MATCH 仍固定末尾） */
+export function reorderRoutingRules(ids: string[]): Promise<RuleChangeResult> {
+  return call<RuleChangeResult>("reorder_routing_rules", { ids });
+}
+
+/** 批量导入规则（YAML 列表或 Clash 规则行；逐行校验，整批通过后保存） */
+export function importRoutingRules(content: string): Promise<RuleImportResult> {
+  return call<RuleImportResult>("import_routing_rules", { content });
+}
+
+/** 导出已启用规则（按生效顺序生成可重新导入的文本） */
+export function exportRoutingRules(): Promise<RuleExportResult> {
+  return call<RuleExportResult>("export_routing_rules");
+}
+
+/** 使用真实 mihomo -t 校验当前规则合成的运行配置（不修改任何文件） */
+export function validateRulesConfig(): Promise<RuleValidationResult> {
+  return call<RuleValidationResult>("validate_rules_config");
 }
