@@ -34,6 +34,12 @@ import type {
 import type { SystemProxyStatus } from "@/types/system";
 import type { TunState } from "@/types/tun";
 import type { BasicSettings, BasicSettingsState } from "@/types/basic";
+import type {
+  ConfigBackupCreateResult,
+  ConfigBackupExport,
+  DiagnosticsExport,
+  MaintenanceState,
+} from "@/types/maintenance";
 
 /**
  * 前端访问 Rust 后端的唯一入口。
@@ -376,4 +382,31 @@ export function saveBasicSettings(settings: BasicSettings): Promise<BasicSetting
 /** 启用 / 修复 / 关闭当前用户开机启动（写删 HKCU Run 注册表值并回读校验） */
 export function setAutostartEnabled(enabled: boolean): Promise<BasicSettingsState> {
   return call<BasicSettingsState>("set_autostart_enabled", { enabled });
+}
+
+/* ------------------------------ 数据与维护（maintenance，P3-007-A） ------------------------------ */
+
+/** 查询数据目录、当前配置摘要与本地配置备份版本列表（只读） */
+export function getMaintenanceState(): Promise<MaintenanceState> {
+  return call<MaintenanceState>("get_maintenance_state");
+}
+
+/** 创建一份本地配置备份版本（含配置原文与节点信息，不含订阅 URL 与凭据；保留最近 10 份） */
+export function createConfigBackup(): Promise<ConfigBackupCreateResult> {
+  return call<ConfigBackupCreateResult>("create_config_backup");
+}
+
+/** 导出指定本地版本（只读，不修改版本文件、不新增版本） */
+export function exportConfigBackup(fileName: string): Promise<ConfigBackupExport> {
+  return call<ConfigBackupExport>("export_config_backup", { fileName });
+}
+
+/** 删除指定本地版本（备份包与元数据） */
+export function deleteConfigBackup(fileName: string): Promise<MaintenanceState> {
+  return call<MaintenanceState>("delete_config_backup", { fileName });
+}
+
+/** 生成脱敏诊断信息文本（只读、不落盘） */
+export function exportDiagnostics(): Promise<DiagnosticsExport> {
+  return call<DiagnosticsExport>("export_diagnostics");
 }

@@ -8,6 +8,7 @@
 pub mod app;
 pub mod basic;
 pub mod dns;
+pub mod maintenance;
 pub mod mihomo;
 pub mod process;
 pub mod profiles;

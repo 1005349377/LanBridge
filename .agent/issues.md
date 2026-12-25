@@ -167,6 +167,12 @@
 - **修复（P3-006）**：新增系统托盘图标与原生菜单（显示主窗口 / 核心状态与启停 / 系统代理状态与启停 / 退出）；`CloseBehavior` 扩展 `minimize_to_tray`（关闭隐藏到托盘，托盘不可用回退最小化，`resolve_close_action` 覆盖全组合）；托盘「退出 LanBridge」先置 `explicit_exit` 再 `app.exit(0)`，`on_window_event` 对显式退出放行并沿用 `RunEvent::Exit` 清理（恢复系统代理 / 清 TUN / 停止核心）；系统关机 / 注销沿用 tao `WM_ENDSESSION(TRUE) → process::exit(0)`（不被关闭拦截、不阻塞关机、清理由下次启动恢复兜底），端到端模拟 `WM_ENDSESSION` 投递到 `Tauri Window` 与 `Tao Thread Event Target` 验证通过。详见 D-036 与 `.agent/tasks/P3-006-system-tray.md`。
 - **验证**：`cargo test --lib` 233 passed；桌面端端到端 23/23（含隐藏后托盘退出清理、`--minimized` 回归、关机模拟无残留），系统代理与 Run 注册表恢复原值。
 
+### I-025 · OPEN（低）· 诊断导出的最近核心日志条目可能因消息内嵌换行产生续行
+
+- **现象**：`security/redact::sanitize_log_line` 仅去除控制字符与 ANSI（保留 `\t`），不折叠消息内的 `\n`；核心日志本身按行采集，但 Mihomo 个别日志消息可能包含内嵌换行（端到端中 `[最近核心日志]` 实测出现一次），导致 `render_diagnostics` 中该条日志在诊断文本里占多行，续行没有 `- <UTC>（Unix 毫秒：N）[stdout|stderr]` 前缀。
+- **影响**：仅影响诊断文本的观感与行计数；所有内容仍经二次 `sanitize_log_line` 脱敏，无敏感信息泄露，也不影响配置 / 版本 / 备份功能。
+- **后续**：在 `render_diagnostics` 输出日志消息前将 `\r` / `\n` / `\t` 折叠为空格（或单行截断），并在单测中覆盖；当前记录为已知低优先级边界，不阻塞 P3-007-B / P3 验收。
+
 ## 已关闭
 
 | 编号 | 问题 | 处理 | 关闭日期 |

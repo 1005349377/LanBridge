@@ -52,6 +52,10 @@ pub enum AppError {
     #[error("基础设置错误：{0}")]
     Basic(String),
 
+    /// 数据与维护（配置备份 / 本地版本 / 诊断导出）失败（消息已脱敏，不含 Secret 或凭据）
+    #[error("维护错误：{0}")]
+    Maintenance(String),
+
     /// 代理组 / 节点查询、延迟测试与切换失败（消息已脱敏，不含 Secret 或节点凭据）
     #[error("代理错误：{0}")]
     Proxy(String),

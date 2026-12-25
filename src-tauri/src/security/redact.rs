@@ -225,6 +225,24 @@ fn is_boundary(ch: char) -> bool {
             | '\''
             | ' '
             | '\t'
+            // 中文全角标点后紧跟敏感键（如「失败：token=...」「错误，password: ...」）也视为边界
+            | '：'
+            | '；'
+            | '，'
+            | '。'
+            | '、'
+            | '（'
+            | '）'
+            | '【'
+            | '】'
+            | '「'
+            | '」'
+            | '『'
+            | '』'
+            | '“'
+            | '”'
+            | '‘'
+            | '’'
     )
 }
 
@@ -242,7 +260,27 @@ fn is_value_delimiter(ch: char) -> bool {
     ch.is_whitespace()
         || matches!(
             ch,
-            '"' | '\'' | '&' | ',' | ';' | ')' | ']' | '}' | '<' | '>'
+            '"' | '\''
+                | '&'
+                | ','
+                | ';'
+                | ')'
+                | ']'
+                | '}'
+                | '<'
+                | '>'
+                // 中文全角标点作为值结束符，避免脱敏吞掉后续说明文本
+                | '，'
+                | '；'
+                | '。'
+                | '、'
+                | '：'
+                | '）'
+                | '】'
+                | '」'
+                | '』'
+                | '”'
+                | '’'
         )
 }
 
@@ -520,6 +558,22 @@ mod tests {
         assert_eq!(
             sanitize_log_line("access-token=xyz; session_id=abc", &[]),
             "access-token=***; session_id=***"
+        );
+    }
+
+    #[test]
+    fn redacts_sensitive_keys_after_fullwidth_punctuation() {
+        assert_eq!(
+            sanitize_log_line("写入错误：token=abc123 next=ok", &[]),
+            "写入错误：token=*** next=ok"
+        );
+        assert_eq!(
+            sanitize_log_line("失败：「password: hunter2」", &[]),
+            "失败：「password: ***」"
+        );
+        assert_eq!(
+            sanitize_log_line("请求失败，api_key=zzz；重试中", &[]),
+            "请求失败，api_key=***；重试中"
         );
     }
 

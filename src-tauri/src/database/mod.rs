@@ -97,6 +97,17 @@ impl Database {
         })
     }
 
+    /// 当前数据库已应用的最大迁移版本（`schema_migrations` 最大 `version`；空表为 0）。
+    pub fn schema_version(&self) -> DbResult<i64> {
+        let conn = self.lock();
+        let version: Option<i64> = conn.query_row(
+            "SELECT MAX(version) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(version.unwrap_or(0))
+    }
+
     /// 加锁访问连接；锁中毒时沿用进程内其余模块的约定恢复内部值。
     pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn
@@ -178,6 +189,10 @@ mod tests {
         let rows = migration_rows(&db);
         assert_eq!(rows.len(), migrations::MIGRATIONS.len());
         assert_eq!(rows[0], (1, "0001_init".to_string()));
+        assert_eq!(
+            db.schema_version().expect("schema version"),
+            migrations::MIGRATIONS.len() as i64
+        );
 
         drop(db);
         let _ = fs::remove_dir_all(&dir);

@@ -22,6 +22,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/common/PageHeader";
 import { BasicSettingsSection } from "@/features/settings/BasicSettingsSection";
+import { DataMaintenanceSection } from "@/features/settings/DataMaintenanceSection";
 import { DnsSettingsSection } from "@/features/settings/DnsSettingsSection";
 import { TunSettingsSection } from "@/features/settings/TunSettingsSection";
 import {
@@ -42,13 +43,8 @@ import {
 const PLANNED_SETTINGS: { title: string; phase: string; items: string }[] = [
   {
     title: "代理与核心设置",
-    phase: "P3",
-    items: "HTTP / SOCKS / Mixed 端口、代理模式、核心路径 / 更新与日志等级",
-  },
-  {
-    title: "数据与维护",
     phase: "后续阶段",
-    items: "数据目录、备份恢复、重置与诊断信息导出",
+    items: "HTTP / SOCKS / Mixed 端口、代理模式、核心路径 / 更新与日志等级",
   },
 ];
 
@@ -57,8 +53,10 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="设置"
-        description="已接入基础设置（当前用户开机启动、关闭行为与启动参数）、Windows 当前用户系统代理管理、DNS / Fake-IP 覆写与 TUN 模式（含权限检查、明确授权提权与故障诊断）；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
-        badge={<Badge variant="secondary">P2 · 系统代理 / P3 · 基础设置 / DNS / TUN</Badge>}
+        description="已接入基础设置（当前用户开机启动、关闭行为与启动参数）、Windows 当前用户系统代理管理、DNS / Fake-IP 覆写、TUN 模式（含权限检查、明确授权提权与故障诊断）以及数据与维护（数据目录、配置备份版本与诊断导出）；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
+        badge={
+          <Badge variant="secondary">P2 · 系统代理 / P3 · 基础设置 / DNS / TUN / 数据维护</Badge>
+        }
       />
 
       <div className="space-y-4">
@@ -70,6 +68,8 @@ export function SettingsPage() {
 
         <TunSettingsSection />
 
+        <DataMaintenanceSection />
+
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -77,7 +77,7 @@ export function SettingsPage() {
               其余设置（未开放）
             </CardTitle>
             <CardDescription>
-              以下设置尚未接入真实运行时能力，仅列出计划范围；当前不提供开关、输入框或模拟数值。
+              以下设置项尚未接入真实运行时能力，将随对应阶段逐步开放；当前不提供开关、输入框或模拟数值。
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-2 sm:grid-cols-2">
