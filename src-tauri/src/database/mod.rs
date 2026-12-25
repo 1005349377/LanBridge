@@ -22,6 +22,7 @@ pub mod migrations;
 pub mod process_rules;
 pub mod profiles;
 pub mod rules;
+pub mod settings;
 
 /// 数据库文件名（位于应用数据目录下）。
 pub const DB_FILE_NAME: &str = "lanbridge.db";

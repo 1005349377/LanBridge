@@ -48,6 +48,10 @@ pub enum AppError {
     #[error("TUN 错误：{0}")]
     Tun(String),
 
+    /// 基础设置（开机启动 / 关闭行为 / 启动参数）读写失败（消息不含凭据）
+    #[error("基础设置错误：{0}")]
+    Basic(String),
+
     /// 代理组 / 节点查询、延迟测试与切换失败（消息已脱敏，不含 Secret 或节点凭据）
     #[error("代理错误：{0}")]
     Proxy(String),

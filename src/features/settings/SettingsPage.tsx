@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/common/PageHeader";
+import { BasicSettingsSection } from "@/features/settings/BasicSettingsSection";
 import { DnsSettingsSection } from "@/features/settings/DnsSettingsSection";
 import { TunSettingsSection } from "@/features/settings/TunSettingsSection";
 import {
@@ -40,11 +41,6 @@ import {
 
 const PLANNED_SETTINGS: { title: string; phase: string; items: string }[] = [
   {
-    title: "基础设置",
-    phase: "P3",
-    items: "开机启动、关闭行为、最小化到托盘、主题与语言",
-  },
-  {
     title: "代理与核心设置",
     phase: "P3",
     items: "HTTP / SOCKS / Mixed 端口、代理模式、核心路径 / 更新与日志等级",
@@ -61,11 +57,13 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="设置"
-        description="已接入 Windows 当前用户系统代理管理、DNS / Fake-IP 覆写与 TUN 模式（含权限检查、明确授权提权与故障诊断）；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
-        badge={<Badge variant="secondary">P2 · 系统代理 / P3 · DNS / P3 · TUN</Badge>}
+        description="已接入基础设置（当前用户开机启动、关闭行为与启动参数）、Windows 当前用户系统代理管理、DNS / Fake-IP 覆写与 TUN 模式（含权限检查、明确授权提权与故障诊断）；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
+        badge={<Badge variant="secondary">P2 · 系统代理 / P3 · 基础设置 / DNS / TUN</Badge>}
       />
 
       <div className="space-y-4">
+        <BasicSettingsSection />
+
         <SystemProxySection />
 
         <DnsSettingsSection />

@@ -1,6 +1,7 @@
 //! 跨层数据模型（Serde 结构体）。
 
 pub mod app_info;
+pub mod basic;
 pub mod dns;
 pub mod mihomo;
 pub mod process;

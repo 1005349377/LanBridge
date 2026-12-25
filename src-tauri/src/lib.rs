@@ -12,11 +12,14 @@
 //! 规则增删改 / 启停 / 排序 / 导入 / 导出 / 真实配置校验命令（P3-001），
 //! DNS 与 Fake-IP 覆写状态查询 / 保存（真实 `mihomo -t` 校验后落盘）/ 关闭覆写命令（P3-002），
 //! 本机进程枚举、进程规则增删改 / 启停 / 排序命令（P3-003），
-//! TUN 状态查询 / 明确授权提权启用 / 关闭命令（P3-004）。
-//! `--lanbridge-tun-helper` 参数进入提权 helper 模式（在创建 Tauri 应用前处理）。
+//! TUN 状态查询 / 明确授权提权启用 / 关闭命令（P3-004），
+//! 基础设置状态查询 / 关闭行为保存 / 当前用户 Run 开机启动启停命令（P3-005）。
+//! `--lanbridge-tun-helper` 参数进入提权 helper 模式（在创建 Tauri 应用前处理）；
+//! `--autostart` / `--minimized` 启动参数在创建应用前解析，启动后最小化主窗口（P3-005）。
 
 use tauri::Manager;
 
+mod basic;
 mod chain;
 mod commands;
 mod core;
@@ -32,14 +35,35 @@ mod security;
 mod system;
 mod tun;
 
+use crate::basic::launch::LaunchOptions;
+use crate::basic::service::BasicSettingsManager;
 use crate::core::error::AppError;
 use crate::database::Database;
 use crate::mihomo::elevated;
 use crate::mihomo::process::MihomoProcessManager;
+use crate::models::basic::CloseBehavior;
 use crate::profiles::service as profile_service;
 use crate::profiles::ProfilePaths;
 use crate::system::proxy::SystemProxyManager;
 use crate::tun::service::TunNoticeState;
+
+/// 启动时最小化主窗口（`--autostart` / `--minimized`）。
+///
+/// 若窗口尚未创建完成则短暂异步重试，避免因窗口初始化时序导致最小化失效。
+fn minimize_main_window_when_ready(handle: tauri::AppHandle, remaining_attempts: u8) {
+    if let Some(window) = handle.get_webview_window("main") {
+        if let Err(err) = window.minimize() {
+            eprintln!("[lanbridge] 启动时最小化主窗口失败：{err}");
+        }
+        return;
+    }
+    if remaining_attempts > 0 {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            minimize_main_window_when_ready(handle, remaining_attempts - 1);
+        });
+    }
+}
 
 pub fn run() {
     // 提权 TUN helper 模式：不启动 WebView / Tauri，仅托管核心生命周期后退出
@@ -53,9 +77,12 @@ pub fn run() {
         std::process::exit(code);
     }
 
+    // 业务启动参数：--autostart（开机启动，隐式最小化）/ --minimized（最小化启动）
+    let launch_options = LaunchOptions::from_args(args.iter().cloned());
+
     let app = tauri::Builder::default()
         .manage(MihomoProcessManager::new())
-        .setup(|app| {
+        .setup(move |app| {
             // 数据目录解析或数据库初始化失败时直接中止启动并给出可读错误，
             // 不静默回退到临时目录（避免用户数据与配置“消失”）。
             let data_dir = app
@@ -64,6 +91,11 @@ pub fn run() {
                 .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
             let database = Database::open(&data_dir)?;
             let paths = ProfilePaths::new(data_dir.clone());
+
+            // 基础设置（P3-005）：加载关闭行为并记录本次启动参数；窗口关闭事件实时读取关闭行为
+            let basic_manager = BasicSettingsManager::load(&database, launch_options);
+            let startup_minimized = basic_manager.minimized_on_launch();
+            app.manage(basic_manager);
 
             // 启动恢复：清理上次异常退出遗留的 TUN 覆写段并记录恢复提示，再同步运行配置
             let notice = TunNoticeState::new();
@@ -90,11 +122,34 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 profile_service::auto_update_loop(handle).await;
             });
+
+            // 启动参数要求最小化（--autostart / --minimized）：窗口就绪后最小化主窗口
+            if startup_minimized {
+                minimize_main_window_when_ready(app.handle().clone(), 20);
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // 关闭行为（P3-005）：主窗口收到关闭请求时按当前设置决定退出或最小化保持后台运行
+            if window.label() != "main" {
+                return;
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let manager = window.state::<BasicSettingsManager>();
+                if manager.close_behavior() == CloseBehavior::Minimize {
+                    api.prevent_close();
+                    if let Err(err) = window.minimize() {
+                        eprintln!("[lanbridge] 关闭主窗口时最小化失败：{err}");
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::app::get_app_info,
             commands::app::get_backend_health,
+            commands::basic::get_basic_settings_state,
+            commands::basic::save_basic_settings,
+            commands::basic::set_autostart_enabled,
             commands::mihomo::get_mihomo_core_info,
             commands::mihomo::get_mihomo_ports,
             commands::mihomo::check_mihomo_ports,

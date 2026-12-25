@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-004 ✅ 完成；2026-12-25 追加订阅导入可用性修复 / I-015 关闭，下一步 P3-005 开机启动与关闭行为）
+## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-005 ✅ 完成；2026-12-25 追加订阅导入可用性修复 / I-015 关闭，下一步 P3-006 系统托盘）
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅，2026-12-25）
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅、P3-005 ✅，2026-12-25）
 - **更新日期**：2026-12-25
-- **版本管理**：P3-004 与订阅导入修复完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
+- **版本管理**：P3-005 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
 
 ## 已完成阶段
 
@@ -21,18 +21,25 @@
 | P3-002 | DNS 与 Fake-IP 设置 | P3-001 等 | DNS 覆写（nameserver / fallback / fake-ip / nameserver-policy）、真实 `mihomo -t` 校验与应用、设置页网络区块；DNS 诊断 P4 | ✅ 完成（2026-12-24） |
 | P3-003 | 进程分流 | 前置 P3 | `process_rules` 表、本机进程枚举与选择、`PROCESS-NAME` / `PROCESS-PATH` 规则生成与规则页联动 | ✅ 完成（2026-12-24） |
 | P3-004 | TUN 模式 | 前置 P3 | Wintun 与权限检查、明确授权的最小权限提权启动、TUN 配置生成与启停、异常退出 / 网络恢复与故障诊断提示 | ✅ 完成（2026-12-25） |
-| P3-005 | 开机启动与关闭行为 | 前置 P3 | 当前用户 Run 注册表开机启动、关闭行为 / 最小化到托盘设置、启动参数处理 | 待开始 |
+| P3-005 | 开机启动与关闭行为 | 前置 P3 | 当前用户 Run 注册表开机启动（stale 修复 / 损坏修复）、启动参数 `--autostart` / `--minimized`、关闭行为 `exit` / `minimize`（SQLite 持久化 + 窗口关闭事件）、设置页基础设置区块；最小化到托盘留给 P3-006 | ✅ 完成（2026-12-25） |
 | P3-006 | 系统托盘 | 前置 P3 | 托盘图标与菜单（显示隐藏主窗口、启停核心 / 代理、核心状态、退出清理流程）、关闭到托盘 | 待开始 |
 | P3-007 | 备份恢复与数据维护 | 前置 P3 | 配置备份增强与版本管理、数据目录 / 诊断信息导出、配置与数据恢复、重置流程 | 待开始 |
 | P3 验收 | 整体验收 | P3-001 ~ P3-007 | 域名与进程规则真实生效、TUN / 系统代理状态验证、退出后系统网络恢复 | 待开始 |
 
-任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`（✅ 实际结果已记录）与 P3-005 ~ P3-007、P3-acceptance 计划卡（开工时细化）。
+任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`、`.agent/tasks/P3-005-autostart-close.md`（✅ 实际结果已记录）与 P3-006、P3-007、P3-acceptance 计划卡（开工时细化）。
 
 ## 订阅导入可用性修复（2026-12-25，修复 I-015）
 
 - **根因**：用户反馈的真实订阅下载与结构校验成功，但启用时含 `GEOIP,CN,DIRECT` 规则触发 Mihomo 联网下载 `geoip.metadb`（被阻断）→ 约 40 s 后仅报「校验超时」。
 - **修复**：内置官方 `geoip.metadb` / `geosite.dat`（`src-tauri/resources/geodata/`，`geodata.rs` 编译进二进制并在 `mihomo -t` 与启动核心前幂等写入 / 修复工作目录）；`validate.rs` 专用 `GeodataUnavailable` 可读错误；`remote.rs` UA 兼容 `clash.meta; mihomo`、gzip / deflate 手动解压与大小限制、HTTP 状态原因映射、系统代理连接失败时直连回退一次、URL 校验与错误不回显凭据；`service.rs` 去 BOM / 空白并识别 HTML / 节点链接列表 / Base64 节点列表 / JSON 错误（提取脱敏服务端说明）。
 - **验证**：`cargo test --lib` **203 passed**；`pnpm typecheck` / `pnpm build` 通过；桌面端 + CDP + 真实核心 + 真实订阅端到端 **49 / 49**、0 控制台错误（`E:/WorkBuddy/2026-12-22-16-51-19/sub-import-e2e/results.json`）：真实订阅导入 6.5 s / 启用 5.6 s / 立即更新 6.5 s、127 节点 / 12 组 / 5384 规则、状态展示与全部错误分支、备份与切换、系统代理原值未变；测试后用户原有 AppData 已原样恢复。详见 D-034 与 `.agent/completed.md`。
+
+## P3-005 实际结果（2026-12-25）
+
+- **系统层 / 基础设置**：`system/autostart.rs`（`AutostartBackend`、`WindowsRunBackend` 经 Win32 Registry API 读写删 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下值 `LanBridge`，`"<exe>" --autostart`；`status` 返回 enabled / matchesCurrent / stale / entryCommand / expectedCommand / error；写入回读校验、删除回读确认；读取失败 / 类型损坏仍尝试覆盖修复；`FakeBackend` + 临时注册表键测试）；`basic/launch.rs`（`LaunchOptions` 解析 `--autostart` / `--minimized`，`supported_args()`）；`basic/service.rs`（`BasicSettingsManager` + `get_state` / `save_settings` / `set_autostart`；`app_settings` key `basic_settings`，`deny_unknown_fields` 非法内容回退 `exit`；`trayAvailable=false`）；`database/settings.rs`；`models/basic.rs`；`AppError::Basic`；`commands/basic.rs` 3 命令（`get_basic_settings_state` / `save_basic_settings` / `set_autostart_enabled`）。
+- **运行时**：`lib.rs` 创建应用前解析启动参数；`setup` 托管 `BasicSettingsManager`，`--autostart` / `--minimized` 时最小化 `main` 窗口（未就绪重试）；`on_window_event` 主窗口 `CloseRequested`：`minimize` → `prevent_close()` + `window.minimize()`（保持应用 / 核心 / 系统代理 / TUN 运行），`exit` → 放行沿用 `RunEvent::Exit` 清理。
+- **前端**：`types/basic.ts`、`services/tauri.ts` 3 函数、`hooks/use-basic-settings.ts`、`features/settings/BasicSettingsSection.tsx`（开机启动状态 / 注册表位置 / 当前值 / 期望命令、启用 / 修复 / 关闭、stale / 读取失败 / 不支持提示、关闭行为两个选项、本次启动与启动参数表、P3-006 托盘说明）、`SettingsPage.tsx` 接入并移除基础设置占位、`nav-items.ts`。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **222 passed / 0 failed**（+19）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + CDP + 真实注册表 + 真实 Mihomo 端到端 **19 / 19 通过**、0 控制台错误、截图 01–05（`E:/WorkBuddy/2026-12-22-16-51-19/p3-005-e2e/results.json`）：Run 值写入 / 删除 / stale 修复 / DWORD 损坏覆盖修复、关闭行为 minimize 关闭窗口 `IsIconic=true` 且核心同 PID 继续运行 / 恢复窗口、强杀重启持久化、exit 关闭退出清理核心无残留、`--autostart` / `--minimized` 最小化启动且不自动启动核心、系统代理原值不变、Run 值还原、用户 AppData 原样恢复。详见任务卡与 D-035；限制登记 I-023 / I-024；下一步 P3-006 系统托盘（并扩展关闭行为与显式退出通道）。
 
 ## P3-004 实际结果（2026-12-25）
 
@@ -159,6 +166,7 @@
 2. P3-002 DNS 与 Fake-IP 设置 ✅ 完成并记录（2026-12-24）。
 3. P3-003 进程分流 ✅ 完成并记录（2026-12-24）。
 4. P3-004 TUN 模式 ✅ 完成并记录（2026-12-25）。
-5. 下一步 **P3-005 开机启动与关闭行为**：开工前先细化 `.agent/tasks/P3-005-*.md` 任务卡（当前用户 Run 注册表开机启动、关闭行为 / 最小化到托盘设置、启动参数处理），再按一次一个任务推进；之后依次 P3-006 系统托盘、P3-007 备份恢复与数据维护、P3 整体验收。
-6. 可选遗留：I-015 GEOIP geodata 预置 / 镜像；I-019 既有回环桩测试偶发失败；I-009 核心优雅关闭；I-021 失焦轮询暂停评估；I-022 权限 / UAC 分支与幽灵设备清理。
-7. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/`、`p3-002-e2e/`、`p3-003-e2e/`、`p3-004-e2e/`、`p2-accept-e2e/`）。
+5. P3-005 开机启动与关闭行为 ✅ 完成并记录（2026-12-25）。
+6. 下一步 **P3-006 系统托盘**：细化 `.agent/tasks/P3-006-system-tray.md`（托盘图标与菜单、显示 / 隐藏主窗口、启停核心 / 代理、核心状态、托盘退出清理流程；扩展关闭行为为隐藏到托盘并增加显式退出标志，处理系统关机 / 注销语义，处理 I-024）；之后 P3-007 备份恢复与数据维护、P3 整体验收。
+7. 可选遗留：I-019 既有回环桩测试偶发失败；I-009 核心优雅关闭；I-021 失焦轮询暂停评估；I-022 权限 / UAC 分支与幽灵设备清理；I-023 开机启动未检测 StartupApproved；I-024 关闭行为=最小化待 P3-006 托盘 / 显式退出。
+8. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/`、`p3-002-e2e/`、`p3-003-e2e/`、`p3-004-e2e/`、`p3-005-e2e/`、`p2-accept-e2e/`）。

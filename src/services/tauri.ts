@@ -33,6 +33,7 @@ import type {
 } from "@/types/process";
 import type { SystemProxyStatus } from "@/types/system";
 import type { TunState } from "@/types/tun";
+import type { BasicSettings, BasicSettingsState } from "@/types/basic";
 
 /**
  * 前端访问 Rust 后端的唯一入口。
@@ -358,4 +359,21 @@ export function enableTun(): Promise<TunState> {
 /** 关闭 TUN 模式（移除配置、停止提权核心并恢复普通核心） */
 export function disableTun(): Promise<TunState> {
   return call<TunState>("disable_tun");
+}
+
+/* ------------------------------ 基础设置（basic） ------------------------------ */
+
+/** 查询关闭行为、当前用户 Run 开机启动真实状态、本次启动信息与支持的启动参数 */
+export function getBasicSettingsState(): Promise<BasicSettingsState> {
+  return call<BasicSettingsState>("get_basic_settings_state");
+}
+
+/** 保存关闭行为（SQLite 持久化并即时更新窗口关闭行为） */
+export function saveBasicSettings(settings: BasicSettings): Promise<BasicSettingsState> {
+  return call<BasicSettingsState>("save_basic_settings", { settings });
+}
+
+/** 启用 / 修复 / 关闭当前用户开机启动（写删 HKCU Run 注册表值并回读校验） */
+export function setAutostartEnabled(enabled: boolean): Promise<BasicSettingsState> {
+  return call<BasicSettingsState>("set_autostart_enabled", { enabled });
 }

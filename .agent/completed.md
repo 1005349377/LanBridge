@@ -4,6 +4,18 @@
 
 ---
 
+## P3-005 · 2026-12-25 · 开机启动与关闭行为
+
+- **任务卡**：`.agent/tasks/P3-005-autostart-close.md`
+- **范围**：当前用户 Run 注册表开机启动（写入 / 读取 / 删除 / 路径比对与修复 / 损坏类型覆盖修复）；启动参数 `--autostart` / `--minimized` 解析与最小化启动；关闭行为 `exit` / `minimize` 持久化与主窗口关闭事件处理；设置页基础设置区块。按范围决策不提前实现托盘（最小化到托盘留给 P3-006，`trayAvailable=false` 并在界面说明），关闭行为 `minimize` 当前最小化到任务栏保持后台运行。
+- **Rust**：`system/autostart.rs`（`AutostartBackend` trait、`WindowsRunBackend` Win32 Registry API、`expected_command`、`status`、`set_enabled`、`system_backend`；FakeBackend 单测 + 临时注册表键 `HKCU\Software\LanBridge\TestAutostart` 真实读写删测试）；`basic/launch.rs`（`LaunchOptions::from_args`、`minimized_on_launch`、`launch_info`、`supported_args`）；`basic/service.rs`（`BasicSettingsManager`、`load_settings`、`get_state`、`save_settings`、`set_autostart`、`BASIC_SETTINGS_KEY="basic_settings"`）；`database/settings.rs`（`get_setting` / `set_setting` UPSERT）；`models/basic.rs`（`CloseBehavior`、`BasicSettings`、`AutostartStatus`、`StartupArgInfo`、`LaunchInfo`、`BasicSettingsState`）；`AppError::Basic`；`commands/basic.rs` 3 命令；`lib.rs`（创建前解析启动参数、`setup` 托管管理器并按需最小化窗口、`on_window_event` 处理 `CloseRequested`）。
+- **前端**：`types/basic.ts`、`services/tauri.ts` 3 函数、`hooks/use-basic-settings.ts`（10 s 轮询 + mutation）、`features/settings/BasicSettingsSection.tsx`（开机启动状态徽标 / 注册表位置 / 当前值 / 期望命令、启用 / 修复 / 关闭按钮、stale / 读取失败 / 不支持和操作错误提示、关闭行为两个可点选项卡、本次启动信息、支持的启动参数表、P3-006 托盘说明）、`SettingsPage.tsx` 接入并移除「基础设置」占位、`nav-items.ts` 描述更新。
+- **测试**：`cargo check --lib` 0 warning；`cargo test --lib` **222 passed / 0 failed**（新增 19 项）；`pnpm typecheck`、`pnpm build` 通过。
+- **桌面端整体验证**（桌面会话 + CDP + 真实 Run 注册表 + 真实 Mihomo v1.19.35，`E:/WorkBuddy/2026-12-22-16-51-19/p3-005-e2e/results.json`）：**19 / 19 通过**、0 控制台错误、截图 01–05：初始未启用 / exit / 手动启动 → 启用开机启动写入真实 REG_SZ `"E:\...\lanbridge.exe" --autostart` 且状态 / UI 一致 → 关闭删除值 → 外部旧路径识别需修复 / 显示旧值与期望命令 → 修复更新为当前路径 → DWORD 损坏值读取报可读错误且可覆盖写入修复 → 关闭行为 minimize 保存 → 关闭窗口后应用存活、窗口 `IsIconic=true`、核心同 PID 保持就绪、无退出清理 → `ShowWindow` 恢复窗口 → 强杀重启后仍为 minimize → 改回 exit 并启动核心，关闭窗口后应用真正退出、核心终止无残留、运行配置保留 → `--autostart` 启动窗口最小化、状态 `launchedViaAutostart=true / startedMinimized=true / launchFlags=["--autostart"]`、不自动启动核心 / 无系统代理接管、设置页展示启动方式与参数 → `--minimized` 启动窗口最小化且非开机启动标记 → 全程系统代理注册表与原快照一致、Run 注册表无残留、无测试进程；测试后用户 AppData 原样恢复（逐文件比对一致）。
+- **遗留 / 限制**：最小化到系统托盘与托盘退出 / 显式退出标志留待 P3-006（I-024）；未检测任务管理器 StartupApproved 禁用状态（I-023）；开机启动不自动启动核心 / 接管系统代理 / 开启 TUN；`cargo test --lib` 全量仍偶发 I-019（本轮未复现）。
+
+---
+
 ## 订阅导入可用性修复 · 2026-12-25 · 内置 GeoData / 下载兼容 / 格式识别与错误提示（修复 I-015）
 
 - **任务来源**：用户反馈真实订阅地址无法导入（无独立任务卡，问题驱动）。

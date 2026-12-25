@@ -155,6 +155,18 @@
 - **另**：本机 PnP 保留若干 `Not Present` 的 Wintun 历史幽灵设备（`SWD\WINTUN`，如 `LanBridgeProbe` / `Meta Tunnel`，`GetAdaptersAddresses` 仍返回且 `up=false`；`Get-NetAdapter` / `Get-NetIPInterface` 不显示）。`system::tun::select_tun_adapter` 已仅匹配 `OperStatus == Up` 并新增 2 项单测，不影响网络与 TUN 启停；如需彻底清理，可用管理员身份在设备管理器手动移除这些隐藏设备。
 - **后续**：在普通用户账户 + 默认 UAC 提示的机器上做一次「启用 TUN 请求授权 / 取消授权 / 接受授权」桌面端验证；不阻塞 P3 后续任务。
 
+### I-023 · OPEN（低）· 开机启动未检测任务管理器「启动应用」禁用状态（StartupApproved）
+
+- **现象 / 限制**：P3-005 仅读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LanBridge` 值；若用户在任务管理器「启动应用」中将其禁用，Windows 会把状态写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`，Run 值本身仍存在，因此应用状态会显示「已启用」但实际登录不会自动拉起。
+- **影响**：仅在用户手动在任务管理器禁用后提示不准确；不影响 Run 值写入 / 删除 / 路径修复本身。
+- **后续**：可解析 `StartupApproved\Run` 二进制值（首字节启用 / 禁用标记）并在状态中提示「已被 Windows 启动应用设置禁用」，或提供重新启用；当前记录为已知限制，不阻塞 P3-006。
+
+### I-024 · OPEN（提示）· 关闭行为=最小化主窗口待 P3-006 补充托盘与显式退出通道
+
+- **现象 / 限制**：P3-005 的 `closeBehavior=minimize` 把主窗口最小化到任务栏（保持应用、核心、系统代理与 TUN 运行），不隐藏到托盘（托盘在 P3-006）。该行为下应用没有「一键退出且不被关闭拦截」的通道，且尚未区分用户点击关闭按钮与 Windows 关机 / 注销。
+- **影响**：当前可通过任务栏恢复窗口后在设置页改回「退出应用」再关闭，或从任务管理器结束进程；托盘退出与系统关机语义待 P3-006 完善。
+- **后续**：P3-006 接入托盘后：扩展关闭行为为隐藏到托盘，托盘菜单「退出」走显式退出标志（跳过 `CloseRequested` 最小化拦截，直接执行既有退出清理）；评估系统关机 / 注销时的放行策略并做端到端验证。
+
 ## 已关闭
 
 | 编号 | 问题 | 处理 | 关闭日期 |

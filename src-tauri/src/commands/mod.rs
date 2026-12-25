@@ -6,6 +6,7 @@
 //! - 错误统一返回 `core::error::AppError`，消息中不得包含凭据、Secret 或代理密码。
 
 pub mod app;
+pub mod basic;
 pub mod dns;
 pub mod mihomo;
 pub mod process;
