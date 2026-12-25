@@ -1,8 +1,11 @@
 //! 使用真实 `mihomo -t` 校验候选运行配置。
 //!
+//! - 校验前先把内置 GeoIP / GeoSite 数据准备到工作目录（`geodata::ensure_installed`），
+//!   避免含 `GEOIP` / `GEOSITE` 规则或 DNS GeoIP 回退的配置在离线环境触发核心联网下载；
 //! - 校验前先确认核心二进制完整（`binary::inspect_core`），校验不通过绝不执行；
 //! - 输出经统一脱敏并截断，错误信息不包含配置原文或 Secret；
-//! - 超时（[`VALIDATE_TIMEOUT`]）强制结束子进程并返回可读错误。
+//! - 超时（[`VALIDATE_TIMEOUT`]）强制结束子进程并返回可读错误（若残缺输出显示正在/曾经尝试
+//!   下载 geodata，则返回明确的 GeoIP / GeoSite 数据不可用提示）。
 
 use std::io::Read;
 use std::path::Path;
@@ -36,6 +39,12 @@ pub enum ValidateError {
     #[error("无法执行 mihomo -t 校验：{0}")]
     Spawn(String),
 
+    #[error("准备 GeoIP / GeoSite 数据失败：{0}")]
+    Geodata(String),
+
+    #[error("配置校验失败：需要 GeoIP / GeoSite 数据（geoip.metadb / geosite.dat），但本地数据不可用且核心无法联网下载（{0}）。请检查网络后重试；如仍失败请确认应用数据目录可写，或暂时移除配置中的 GEOIP / GEOSITE 规则。")]
+    GeodataUnavailable(String),
+
     #[error("mihomo -t 校验超时（超过 {} 秒）", VALIDATE_TIMEOUT.as_secs())]
     Timeout,
 
@@ -53,6 +62,10 @@ pub fn validate_with_mihomo(working_dir: &Path, candidate_path: &Path) -> Result
                 .unwrap_or_else(|| "核心二进制不可用".to_string()),
         ));
     }
+
+    // 内置 GeoIP / GeoSite 数据：随应用分发，避免核心在 `-t` 阶段尝试联网下载
+    crate::geodata::ensure_installed(working_dir)
+        .map_err(|err| ValidateError::Geodata(err.to_string()))?;
 
     let dir_arg = working_dir.to_string_lossy().into_owned();
     let file_arg = candidate_path.to_string_lossy().into_owned();
@@ -92,8 +105,14 @@ pub fn validate_with_mihomo(working_dir: &Path, candidate_path: &Path) -> Result
                 if started.elapsed() >= VALIDATE_TIMEOUT {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = stdout_reader.join();
-                    let _ = stderr_reader.join();
+                    let partial_stdout = stdout_reader.join().unwrap_or_default();
+                    let partial_stderr = stderr_reader.join().unwrap_or_default();
+                    let stdout_text = String::from_utf8_lossy(&partial_stdout);
+                    let stderr_text = String::from_utf8_lossy(&partial_stderr);
+                    if is_geodata_download_failure(&format!("{stdout_text}\n{stderr_text}")) {
+                        let detail = summarize_failure(&stdout_text, &stderr_text, None);
+                        return Err(ValidateError::GeodataUnavailable(detail));
+                    }
                     return Err(ValidateError::Timeout);
                 }
                 thread::sleep(Duration::from_millis(25));
@@ -110,17 +129,41 @@ pub fn validate_with_mihomo(working_dir: &Path, candidate_path: &Path) -> Result
 
     let stdout = stdout_reader.join().unwrap_or_default();
     let stderr = stderr_reader.join().unwrap_or_default();
+    let stdout_text = String::from_utf8_lossy(&stdout);
+    let stderr_text = String::from_utf8_lossy(&stderr);
 
     if status.success() {
         return Ok(());
     }
 
-    let detail = summarize_failure(
-        &String::from_utf8_lossy(&stdout),
-        &String::from_utf8_lossy(&stderr),
-        status.code(),
-    );
+    let detail = summarize_failure(&stdout_text, &stderr_text, status.code());
+    if is_geodata_download_failure(&format!("{stdout_text}\n{stderr_text}")) {
+        return Err(ValidateError::GeodataUnavailable(detail));
+    }
     Err(ValidateError::Rejected(detail))
+}
+
+/// 判断 `mihomo -t` 输出是否表明核心在尝试下载 GeoIP / GeoSite 数据（或因此失败）。
+///
+/// Mihomo v1.19 实测输出示例：
+/// - `Can't find MMDB, start download`
+/// - `can't initial GeoIP: can't download MMDB: ... context deadline exceeded`
+fn is_geodata_download_failure(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    [
+        "can't find mmdb",
+        "start download",
+        "can't download mmdb",
+        "can't initial geoip",
+        "can't download geoip",
+        "can't download geosite",
+        "can't initial geosite",
+        "geoip.metadb",
+        "country.mmdb",
+        "asn.mmdb",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// 从 `mihomo -t` 输出中提取关键错误行（脱敏、截断、去重）。
@@ -246,5 +289,42 @@ rules:
         let err = validate_with_mihomo(&dir, &candidate).expect_err("引用不存在的代理应校验失败");
         assert!(err.to_string().contains("配置校验未通过"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accepts_geoip_rule_with_bundled_geodata() {
+        // 含 GEOIP 规则且工作目录原本没有任何 geodata：应自动写入内置数据并通过真实 -t，
+        // 不再触发联网下载（此前会等待约 20–40 秒后失败）。
+        let dir = temp_dir("geoip");
+        let source = "rules:\n  - GEOIP,CN,DIRECT\n  - MATCH,DIRECT\n";
+        let candidate = write_candidate(&dir, Some(source));
+        let started = Instant::now();
+        validate_with_mihomo(&dir, &candidate).expect("含 GEOIP 规则应使用内置 geodata 通过校验");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "不应等待联网下载: {:?}",
+            started.elapsed()
+        );
+        assert!(dir.join(crate::geodata::GEOIP_METADB_FILE).is_file());
+        assert!(dir.join(crate::geodata::GEOSITE_DAT_FILE).is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recognizes_geodata_download_failures_in_mihomo_output() {
+        for line in [
+            "time=\"...\" level=info msg=\"Can't find MMDB, start download\"",
+            "time=\"...\" level=error msg=\"can't initial GeoIP: can't download MMDB: context deadline exceeded\"",
+            "level=error msg=\"can't download GeoSite\"",
+        ] {
+            assert!(is_geodata_download_failure(line), "应识别: {line}");
+        }
+        for line in [
+            "level=error msg=\"proxy [MissingProxy] not found\"",
+            "level=error msg=\"rules[1] [DOMAIN,example.com,MissingProxy] error: proxy [MissingProxy] not found\"",
+            "configuration file test is successful",
+        ] {
+            assert!(!is_geodata_download_failure(line), "不应误判: {line}");
+        }
     }
 }

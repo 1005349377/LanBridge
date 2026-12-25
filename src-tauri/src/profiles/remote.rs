@@ -1,16 +1,24 @@
-//! 远程订阅下载（P2-002）。
+//! 远程订阅下载（P2-002，2026-12-25 增强）。
 //!
 //! 约束：
 //! - 仅允许 `http://` / `https://` 且必须包含主机名；拒绝空白 / 控制字符，长度上限 [`MAX_URL_CHARS`]；
-//! - 下载大小上限：[`MAX_SUBSCRIPTION_BYTES`]，先检查 `Content-Length`，再流式累计计数；
+//! - 下载大小上限：[`MAX_SUBSCRIPTION_BYTES`]，先检查 `Content-Length`，再流式累计计数
+//!   （gzip / deflate 响应在解压时同样限制解压后大小）；
 //! - 重定向次数上限 [`MAX_REDIRECTS`]，连接 / 总超时见 [`CONNECT_TIMEOUT`] / [`TOTAL_TIMEOUT`]；
-//! - 非 2xx 状态返回可读错误且不保存任何内容；
+//! - 非 2xx 状态返回带原因说明的可读错误且不保存任何内容；
 //! - 错误信息不包含完整 URL、查询参数或凭据（`reqwest::Error::without_url` + 脱敏）；
-//! - 默认启用 reqwest `system-proxy`（读取系统 / 环境代理设置，用户常需经现有代理拉取订阅）；
-//!   不关闭 TLS 证书校验。
+//! - 先用默认客户端（读取系统代理 / 环境代理，用户常需经现有代理拉取订阅；请求头声明可接受 gzip /
+//!   deflate 并手动限制解压大小），仅当网络连接阶段失败（代理不可用 / 连接超时）时用直连客户端重试
+//!   一次，避免系统代理残留或指向不可用地址时完全无法导入；不关闭 TLS 证书校验；
+//! - User-Agent 附带 `clash.meta; mihomo` 兼容标识，让按 UA 区分输出格式的订阅服务返回 Clash YAML。
 
+use std::fmt;
+use std::io::{Cursor, Read};
 use std::time::Duration;
 
+use base64::Engine as _;
+use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
+use reqwest::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING};
 use reqwest::redirect::Policy;
 use reqwest::Client;
 
@@ -26,85 +34,194 @@ pub const MAX_REDIRECTS: usize = 5;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// 单次下载总超时
 pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(40);
+/// User-Agent：保留应用标识，并附带 Clash.Meta / Mihomo 兼容标识以让服务端返回 Clash 配置
+pub const USER_AGENT: &str = concat!(
+    "LanBridge/",
+    env!("CARGO_PKG_VERSION"),
+    " (clash.meta; mihomo)"
+);
 
 /// 下载错误（消息不含完整 URL 或凭据）。
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum DownloadError {
-    #[error("订阅 URL 无效：仅支持 http / https 且需包含主机名")]
-    InvalidUrl,
-
-    #[error("订阅 URL 过长（最大 {max} 个字符）")]
+    InvalidUrl(&'static str),
     UrlTooLong { max: usize },
-
-    #[error("连接订阅服务器超时")]
     ConnectTimeout,
-
-    #[error("订阅下载超时（超过 {} 秒）", TOTAL_TIMEOUT.as_secs())]
     Timeout,
-
-    #[error("重定向次数超过上限（最多 {MAX_REDIRECTS} 次）")]
     TooManyRedirects,
-
-    #[error("订阅下载失败：{0}")]
-    Transport(String),
-
-    #[error("订阅服务器返回错误状态：HTTP {0}")]
+    /// 连接阶段失败（DNS / TCP / TLS / 代理连接等）
+    Connect(String),
+    /// 已建立连接但发送请求失败
+    Request(String),
+    /// 读取响应体失败
+    Body(String),
+    /// 系统代理方式与直连方式均失败
+    Fallback { proxied: String, direct: String },
     Status(u16),
-
-    #[error("订阅内容过大（超过 {max_bytes} 字节上限）")]
     TooLarge { max_bytes: usize },
-
-    #[error("订阅内容不是有效的 UTF-8 文本")]
     InvalidEncoding,
-
-    #[error("订阅服务器返回空内容")]
+    /// 响应使用了不支持的压缩编码
+    UnsupportedEncoding(String),
+    /// 压缩响应解压失败
+    CorruptEncoding(&'static str),
     Empty,
+}
+
+impl fmt::Display for DownloadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidUrl(reason) => write!(formatter, "订阅 URL 无效：{reason}"),
+            Self::UrlTooLong { max } => write!(formatter, "订阅 URL 过长（最大 {max} 个字符）"),
+            Self::ConnectTimeout => write!(formatter, "连接订阅服务器超时"),
+            Self::Timeout => write!(
+                formatter,
+                "订阅下载超时（超过 {} 秒）",
+                TOTAL_TIMEOUT.as_secs()
+            ),
+            Self::TooManyRedirects => write!(
+                formatter,
+                "重定向次数超过上限（最多 {MAX_REDIRECTS} 次）"
+            ),
+            Self::Connect(detail) => write!(formatter, "无法连接到订阅服务器（{detail}）"),
+            Self::Request(detail) => write!(formatter, "请求失败（{detail}）"),
+            Self::Body(detail) => write!(formatter, "读取订阅响应失败（{detail}）"),
+            Self::Fallback { proxied, direct } => write!(
+                formatter,
+                "订阅下载失败：经系统代理 / 环境代理无法连接（{proxied}）；改用直连重试仍失败（{direct}）"
+            ),
+            Self::Status(code) => write!(formatter, "{}", describe_http_status(*code)),
+            Self::TooLarge { max_bytes } => write!(
+                formatter,
+                "订阅内容过大（超过 {max_bytes} 字节上限）"
+            ),
+            Self::InvalidEncoding => write!(formatter, "订阅内容不是有效的 UTF-8 文本"),
+            Self::UnsupportedEncoding(encoding) => write!(
+                formatter,
+                "订阅内容使用了不支持的压缩格式（{encoding}）"
+            ),
+            Self::CorruptEncoding(tag) => write!(
+                formatter,
+                "订阅内容解压失败（{tag}）：响应内容可能已损坏"
+            ),
+            Self::Empty => write!(formatter, "订阅服务器返回空内容"),
+        }
+    }
+}
+
+impl std::error::Error for DownloadError {}
+
+fn describe_http_status(code: u16) -> String {
+    match code {
+        400 => "订阅请求无效（HTTP 400）：请检查订阅地址是否完整".to_string(),
+        401 => "订阅认证失败（HTTP 401）：订阅地址可能已过期，请在服务商处重新获取".to_string(),
+        403 => "订阅被服务器拒绝访问（HTTP 403）：订阅地址可能已过期、被禁用或达到设备限制，请在服务商处检查".to_string(),
+        404 => "订阅地址不存在（HTTP 404）：请检查链接是否完整或已失效".to_string(),
+        408 => "订阅服务器处理超时（HTTP 408）：请稍后重试".to_string(),
+        429 => "订阅请求过于频繁（HTTP 429）：请稍后重试".to_string(),
+        500..=599 => format!("订阅服务器暂时不可用（HTTP {code}）：请稍后重试"),
+        _ => format!("订阅服务器返回错误状态：HTTP {code}"),
+    }
 }
 
 /// 校验订阅 URL：仅 http / https、无空白 / 控制字符、必须有主机名、长度受限。
 pub fn validate_url(raw: &str) -> Result<(), DownloadError> {
     let url = raw.trim();
-    if url.is_empty() || url.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
-        return Err(DownloadError::InvalidUrl);
+    if url.is_empty() {
+        return Err(DownloadError::InvalidUrl(
+            "不能为空，请粘贴完整的订阅链接（以 http:// 或 https:// 开头）",
+        ));
     }
     if url.chars().count() > MAX_URL_CHARS {
-        return Err(DownloadError::UrlTooLong { max: MAX_URL_CHARS });
+        return Err(DownloadError::UrlTooLong {
+            max: MAX_URL_CHARS,
+        });
     }
-    let head: String = url.chars().take(8).collect::<String>().to_ascii_lowercase();
-    let rest = if head.starts_with("https://") {
-        &url[8..]
-    } else if head.starts_with("http://") {
-        &url[7..]
+    if url.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err(DownloadError::InvalidUrl(
+            "地址中包含空格、换行或不可见字符，请重新复制完整链接",
+        ));
+    }
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        return Err(DownloadError::InvalidUrl(
+            "仅支持以 http:// 或 https:// 开头的订阅地址",
+        ));
+    }
+    let parsed = reqwest::Url::parse(url).map_err(|_| {
+        DownloadError::InvalidUrl("地址格式不正确（示例：https://example.com/subscribe?token=...）")
+    })?;
+    // `Url::parse("http:///path")` 会把路径段当作主机名，这里显式要求 `scheme://` 后
+    // 紧跟非空 authority，避免缺少主机的地址被误当成有效 URL。
+    let after_scheme = if lower.starts_with("https://") {
+        &url["https://".len()..]
     } else {
-        return Err(DownloadError::InvalidUrl);
+        &url["http://".len()..]
     };
-    let authority = rest
+    let authority = after_scheme
         .split(['/', '?', '#'])
         .next()
         .unwrap_or_default();
-    let host_port = authority.rsplit('@').next().unwrap_or_default();
-    if host_port.is_empty() || host_port.starts_with(':') {
-        return Err(DownloadError::InvalidUrl);
+    let has_host = parsed.host_str().map(|host| !host.is_empty()).unwrap_or(false);
+    if authority.is_empty() || !has_host {
+        return Err(DownloadError::InvalidUrl(
+            "缺少主机名（域名或 IP 地址）",
+        ));
     }
     Ok(())
 }
 
-/// 构造下载用 HTTP 客户端：限制重定向次数与超时，使用系统代理（默认），不关闭证书校验。
-pub fn build_client() -> Result<Client, DownloadError> {
+fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .redirect(Policy::limited(MAX_REDIRECTS))
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(TOTAL_TIMEOUT)
-        .user_agent(format!("LanBridge/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(USER_AGENT)
+}
+
+/// 构造默认下载客户端：限制重定向次数与超时，使用系统代理 / 环境代理，不关闭证书校验。
+pub fn build_client() -> Result<Client, DownloadError> {
+    client_builder().build().map_err(map_build_error)
+}
+
+/// 构造直连下载客户端（忽略系统代理与环境代理），用于代理连接失败后的回退重试。
+pub fn build_direct_client() -> Result<Client, DownloadError> {
+    client_builder()
+        .no_proxy()
         .build()
-        .map_err(|err| map_send_error(err))
+        .map_err(map_build_error)
 }
 
 /// 下载订阅文本（UTF-8，去除 BOM）。
+///
+/// 先使用系统代理 / 环境代理；仅在连接阶段失败时尝试直连一次。
 pub async fn download_text(url: &str) -> Result<String, DownloadError> {
     validate_url(url)?;
-    let client = build_client()?;
-    download_text_with_client(&client, url.trim(), MAX_SUBSCRIPTION_BYTES).await
+    let url = url.trim();
+    let proxied = build_client()?;
+    let direct = build_direct_client()?;
+    download_with_fallback(&proxied, &direct, url, MAX_SUBSCRIPTION_BYTES).await
+}
+
+/// 按「默认客户端 → 直连客户端」顺序下载：仅在连接阶段失败（代理不可用 / 连接超时）时回退。
+pub async fn download_with_fallback(
+    primary: &Client,
+    fallback: &Client,
+    url: &str,
+    max_bytes: usize,
+) -> Result<String, DownloadError> {
+    match download_text_with_client(primary, url, max_bytes).await {
+        Ok(text) => Ok(text),
+        Err(err @ (DownloadError::Connect(_) | DownloadError::ConnectTimeout)) => {
+            match download_text_with_client(fallback, url, max_bytes).await {
+                Ok(text) => Ok(text),
+                Err(direct_err) => Err(DownloadError::Fallback {
+                    proxied: err.to_string(),
+                    direct: direct_err.to_string(),
+                }),
+            }
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// 使用调用方提供的客户端下载订阅文本（便于测试自定义限制）。
@@ -113,7 +230,13 @@ pub async fn download_text_with_client(
     url: &str,
     max_bytes: usize,
 ) -> Result<String, DownloadError> {
-    let mut response = client.get(url).send().await.map_err(map_send_error)?;
+    let mut response = client
+        .get(url)
+        .header(ACCEPT, "application/yaml, text/yaml, text/plain, */*")
+        .header(ACCEPT_ENCODING, "gzip, deflate")
+        .send()
+        .await
+        .map_err(map_send_error)?;
 
     let status = response.status();
     if !status.is_success() {
@@ -125,13 +248,33 @@ pub async fn download_text_with_client(
         }
     }
 
-    let mut body: Vec<u8> = Vec::new();
+    let encoding = response
+        .headers()
+        .get(CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        encoding.as_str(),
+        "" | "identity" | "gzip" | "x-gzip" | "deflate"
+    ) {
+        return Err(DownloadError::UnsupportedEncoding(encoding));
+    }
+
+    let mut raw: Vec<u8> = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(map_body_error)? {
-        if body.len().saturating_add(chunk.len()) > max_bytes {
+        if raw.len().saturating_add(chunk.len()) > max_bytes {
             return Err(DownloadError::TooLarge { max_bytes });
         }
-        body.extend_from_slice(&chunk);
+        raw.extend_from_slice(&chunk);
     }
+
+    let body = match encoding.as_str() {
+        "gzip" | "x-gzip" => decompress_gzip(&raw, max_bytes)?,
+        "deflate" => decompress_deflate(&raw, max_bytes)?,
+        _ => raw,
+    };
 
     if body.is_empty() {
         return Err(DownloadError::Empty);
@@ -143,9 +286,46 @@ pub async fn download_text_with_client(
         .to_string())
 }
 
+fn read_limited<R: Read>(
+    reader: R,
+    max_bytes: usize,
+    tag: &'static str,
+) -> Result<Vec<u8>, DownloadError> {
+    let mut out = Vec::new();
+    let mut limited = reader.take(max_bytes as u64 + 1);
+    limited
+        .read_to_end(&mut out)
+        .map_err(|_| DownloadError::CorruptEncoding(tag))?;
+    if out.len() > max_bytes {
+        return Err(DownloadError::TooLarge { max_bytes });
+    }
+    Ok(out)
+}
+
+fn decompress_gzip(raw: &[u8], max_bytes: usize) -> Result<Vec<u8>, DownloadError> {
+    read_limited(GzDecoder::new(Cursor::new(raw)), max_bytes, "gzip")
+}
+
+fn decompress_deflate(raw: &[u8], max_bytes: usize) -> Result<Vec<u8>, DownloadError> {
+    // HTTP `deflate` 规范为 zlib 包装；部分服务端直接发送原始 deflate 流，失败时再尝试原始格式。
+    match read_limited(
+        ZlibDecoder::new(Cursor::new(raw)),
+        max_bytes,
+        "deflate",
+    ) {
+        Ok(out) => Ok(out),
+        Err(err @ DownloadError::TooLarge { .. }) => Err(err),
+        Err(_) => read_limited(DeflateDecoder::new(Cursor::new(raw)), max_bytes, "deflate"),
+    }
+}
+
 fn sanitized_reqwest_text(err: reqwest::Error) -> String {
     let raw = err.without_url().to_string();
     redact::truncate_chars(&redact::sanitize_log_line(&raw, &[]), 200)
+}
+
+fn map_build_error(err: reqwest::Error) -> DownloadError {
+    DownloadError::Request(sanitized_reqwest_text(err))
 }
 
 fn map_send_error(err: reqwest::Error) -> DownloadError {
@@ -162,9 +342,9 @@ fn map_send_error(err: reqwest::Error) -> DownloadError {
     let is_connect = err.is_connect();
     let detail = sanitized_reqwest_text(err);
     if is_connect {
-        DownloadError::Transport(format!("无法连接到订阅服务器（{detail}）"))
+        DownloadError::Connect(detail)
     } else {
-        DownloadError::Transport(format!("请求失败（{detail}）"))
+        DownloadError::Request(detail)
     }
 }
 
@@ -172,7 +352,25 @@ fn map_body_error(err: reqwest::Error) -> DownloadError {
     if err.is_timeout() {
         return DownloadError::Timeout;
     }
-    DownloadError::Transport(format!("读取订阅响应失败（{}）", sanitized_reqwest_text(err)))
+    DownloadError::Body(sanitized_reqwest_text(err))
+}
+
+/// 将剥离空白后的 Base64 文本解码为 UTF-8（供「Base64 节点列表」识别复用）。
+pub fn decode_base64_text(text: &str) -> Option<String> {
+    let compact: String = text.chars().filter(|ch| !ch.is_ascii_whitespace()).collect();
+    if compact.len() < 24 {
+        return None;
+    }
+    let bytes = if compact.ends_with('=') {
+        base64::engine::general_purpose::STANDARD
+            .decode(compact.as_bytes())
+            .ok()?
+    } else {
+        base64::engine::general_purpose::STANDARD_NO_PAD
+            .decode(compact.as_bytes())
+            .ok()?
+    };
+    String::from_utf8(bytes).ok()
 }
 
 #[cfg(test)]
@@ -225,6 +423,34 @@ pub(crate) mod stub {
                 body: Vec::new(),
                 omit_content_length: false,
             }
+        }
+
+        pub(crate) fn with_header(mut self, key: &str, value: &str) -> Self {
+            self.headers.push((key.to_string(), value.to_string()));
+            self
+        }
+
+        pub(crate) fn ok_gzip(body: &[u8]) -> Self {
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(body).expect("gzip encode");
+            let compressed = encoder.finish().expect("gzip finish");
+            Self::ok(compressed).with_header("Content-Encoding", "gzip")
+        }
+
+        pub(crate) fn ok_deflate(body: &[u8], zlib_wrapped: bool) -> Self {
+            let compressed = if zlib_wrapped {
+                let mut encoder =
+                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+                encoder.write_all(body).expect("zlib encode");
+                encoder.finish().expect("zlib finish")
+            } else {
+                let mut encoder =
+                    flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+                encoder.write_all(body).expect("deflate encode");
+                encoder.finish().expect("deflate finish")
+            };
+            Self::ok(compressed).with_header("Content-Encoding", "deflate")
         }
 
         fn to_bytes(&self) -> Vec<u8> {
@@ -331,6 +557,8 @@ mod tests {
             "https://sub.example.com/api/v1/subscribe?token=abc",
             "http://127.0.0.1:8080/config.yaml",
             "HTTPS://Example.COM/sub",
+            "  https://s.example.com/link/token123?clash=1  ",
+            "https://例子.example.com/sub",
         ] {
             assert!(validate_url(ok).is_ok(), "应接受 {ok}");
         }
@@ -347,7 +575,7 @@ mod tests {
             "https://example.com/sub\nX: y",
         ] {
             assert!(
-                matches!(validate_url(bad), Err(DownloadError::InvalidUrl)),
+                matches!(validate_url(bad), Err(DownloadError::InvalidUrl(_))),
                 "应拒绝 {bad:?}"
             );
         }
@@ -356,6 +584,29 @@ mod tests {
             validate_url(&long),
             Err(DownloadError::UrlTooLong { .. })
         ));
+    }
+
+    #[test]
+    fn invalid_url_messages_are_actionable_and_never_echo_credentials() {
+        let err = validate_url("sub.example.com/link/secret-token-123").unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("http:// 或 https://"), "message: {message}");
+        assert!(!message.contains("secret-token-123"), "message: {message}");
+
+        let err = validate_url("https://example.com/sub?token=secret-abc\nX: 1").unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("空格、换行或不可见字符"), "message: {message}");
+        assert!(!message.contains("secret-abc"), "message: {message}");
+    }
+
+    #[test]
+    fn http_status_messages_explain_likely_causes() {
+        assert!(describe_http_status(403).contains("HTTP 403"));
+        assert!(describe_http_status(403).contains("过期"));
+        assert!(describe_http_status(404).contains("HTTP 404"));
+        assert!(describe_http_status(429).contains("HTTP 429"));
+        assert!(describe_http_status(502).contains("HTTP 502"));
+        assert!(describe_http_status(418).contains("HTTP 418"));
     }
 
     #[tokio::test]
@@ -369,6 +620,120 @@ mod tests {
             .await
             .expect("download");
         assert_eq!(text, "proxies: []\nrules: []\n");
+    }
+
+    #[tokio::test]
+    async fn decompresses_gzip_and_deflate_responses() {
+        let body = b"proxies:\n  - name: demo\n    type: direct\nrules:\n  - MATCH,DIRECT\n".to_vec();
+        let server = StubServer::start({
+            let gz_body = body.clone();
+            move |path| match path {
+                "/gzip" => StubResponse::ok_gzip(&gz_body),
+                "/zlib" => StubResponse::ok_deflate(&gz_body, true),
+                "/raw-deflate" => StubResponse::ok_deflate(&gz_body, false),
+                "/br" => StubResponse::ok("unused").with_header("Content-Encoding", "br"),
+                "/corrupt" => {
+                    StubResponse::ok(b"not-really-gzip".to_vec()).with_header("Content-Encoding", "gzip")
+                }
+                _ => StubResponse::not_found(),
+            }
+        });
+        let client = test_client(5000, 5);
+
+        for path in ["/gzip", "/zlib", "/raw-deflate"] {
+            let text = download_text_with_client(&client, &server.url(path), MAX_SUBSCRIPTION_BYTES)
+                .await
+                .unwrap_or_else(|err| panic!("{path} 应能解压: {err}"));
+            assert_eq!(text.as_bytes(), body.as_slice(), "{path}");
+        }
+
+        let err = download_text_with_client(&client, &server.url("/br"), 1024)
+            .await
+            .expect_err("br 不支持");
+        assert!(matches!(err, DownloadError::UnsupportedEncoding(ref tag) if tag == "br"));
+        assert!(err.to_string().contains("不支持的压缩格式"));
+
+        let err = download_text_with_client(&client, &server.url("/corrupt"), 1024)
+            .await
+            .expect_err("损坏 gzip 应失败");
+        assert!(matches!(err, DownloadError::CorruptEncoding("gzip")), "实际: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn enforces_size_limit_after_decompression() {
+        // 高压缩比内容：压缩后很小，但解压后超过 max_bytes
+        let payload = vec![b'a'; 4096];
+        let server = StubServer::start(move |path| match path {
+            "/gzip" => StubResponse::ok_gzip(&payload),
+            _ => StubResponse::not_found(),
+        });
+        let client = test_client(5000, 5);
+        let err = download_text_with_client(&client, &server.url("/gzip"), 1024)
+            .await
+            .expect_err("解压后超限应失败");
+        assert!(matches!(err, DownloadError::TooLarge { max_bytes: 1024 }), "实际: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_direct_when_proxy_connect_fails() {
+        let server = StubServer::start(|path| match path {
+            "/sub" => StubResponse::ok("proxies: []\n"),
+            _ => StubResponse::not_found(),
+        });
+        // 指向一个未监听的回环端口作为不可用的代理
+        let closed_port = {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            listener.local_addr().expect("addr").port()
+        };
+        let broken_proxy = Client::builder()
+            .proxy(reqwest::Proxy::http(format!("http://127.0.0.1:{closed_port}")).expect("proxy"))
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(400))
+            .timeout(Duration::from_millis(3000))
+            .build()
+            .expect("proxy client");
+        let direct = test_client(3000, 5);
+
+        let text = download_with_fallback(&broken_proxy, &direct, &server.url("/sub"), 1024)
+            .await
+            .expect("代理不可用时应回退直连");
+        assert_eq!(text, "proxies: []\n");
+    }
+
+    #[tokio::test]
+    async fn reports_both_failures_when_fallback_also_fails() {
+        let closed_port = {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            listener.local_addr().expect("addr").port()
+        };
+        let broken_proxy = Client::builder()
+            .proxy(reqwest::Proxy::http(format!("http://127.0.0.1:{closed_port}")).expect("proxy"))
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(400))
+            .timeout(Duration::from_millis(3000))
+            .build()
+            .expect("proxy client");
+        // 直连也指向未监听端口
+        let dead_origin = {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            listener.local_addr().expect("addr").port()
+        };
+        let direct = Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(400))
+            .timeout(Duration::from_millis(3000))
+            .build()
+            .expect("direct client");
+        let url = format!("http://127.0.0.1:{dead_origin}/sub?token=super-secret-token");
+
+        let err = download_with_fallback(&broken_proxy, &direct, &url, 1024)
+            .await
+            .expect_err("两种方式都失败");
+        let message = err.to_string();
+        assert!(matches!(err, DownloadError::Fallback { .. }), "实际: {err:?}");
+        assert!(message.contains("系统代理") && message.contains("直连"), "message: {message}");
+        assert!(!message.contains("super-secret-token"), "message: {message}");
+        assert!(!message.contains(&dead_origin.to_string()), "message: {message}");
     }
 
     #[tokio::test]
@@ -407,6 +772,8 @@ mod tests {
             .await
             .expect_err("404 must fail");
         assert!(matches!(err, DownloadError::Status(404)), "实际: {err:?}");
+        let message = err.to_string();
+        assert!(message.contains("HTTP 404") && message.contains("不存在"), "message: {message}");
 
         let err = download_text_with_client(&client, &server.url("/empty"), 1024)
             .await
@@ -470,7 +837,7 @@ mod tests {
             .await
             .expect_err("closed port must fail");
         let message = err.to_string();
-        assert!(matches!(err, DownloadError::Transport(_)), "实际: {err:?}");
+        assert!(matches!(err, DownloadError::Connect(_)), "实际: {err:?}");
         assert!(!message.contains("super-secret-token-456"), "message: {message}");
         assert!(!message.contains(&addr.to_string()), "message: {message}");
     }
@@ -478,6 +845,15 @@ mod tests {
     #[tokio::test]
     async fn rejects_invalid_scheme_before_network() {
         let err = download_text("ftp://example.com/sub").await.unwrap_err();
-        assert!(matches!(err, DownloadError::InvalidUrl));
+        assert!(matches!(err, DownloadError::InvalidUrl(_)));
+    }
+
+    #[test]
+    fn base64_decoder_handles_padding_and_whitespace() {
+        let raw = "dm1lc3M6Ly9vbmU6Ly9leGFtcGxlLmNvbTox\nMjM=\n";
+        let decoded = decode_base64_text(raw).expect("decode");
+        assert!(decoded.starts_with("vmess://"));
+        assert!(decode_base64_text("short").is_none());
+        assert!(decode_base64_text("not base64 !!!").is_none());
     }
 }

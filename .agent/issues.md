@@ -87,13 +87,14 @@
 - **已完成（P2-002）**：`security/credentials.rs` 使用当前用户范围 DPAPI（`CryptProtectData` / `CryptUnprotectData` + `CRYPTPROTECT_UI_FORBIDDEN`）加密完整订阅 URL，密文写入 `<app_data>/secrets/sub-<uuid>.bin`（仅当前用户可解密）；`profiles.source_url` 只存 `sanitize_url` 后的脱敏地址，`credential_ref` 仅内部使用，`ProfileSummary` 只返回 `hasCredential`。
 - **验证**：`cargo test --lib` 覆盖 DPAPI 往返、密文文件不含明文、敏感 URL 脱敏、刷新失败 `last_error` 不含 URL；桌面端到端扫描 `%APPDATA%\com.lanbridge.desktop` 全部 15 个文件（DB / WAL / 密文 / 配置 / 日志 / 备份）无明文 token，IPC 列表与界面仅展示 `token=***`，删除配置后密文同步清理。详见任务卡 P2-002 与 D-024。
 
-### I-015 · OPEN（低）· 含 GEOIP / GEOSITE 规则的配置在缺少 geodata 时校验与启动需联网下载
+### I-015 · CLOSED（2026-12-25 修复）· 含 GEOIP / GEOSITE 规则的配置在缺少 geodata 时校验与启动需联网下载
 
 - **现象**：`mihomo -t` 或启动核心时，若配置包含 `GEOIP` / `GEOSITE` 规则且 `mihomo/` 工作目录下缺少 `geoip.metadb` / `geosite.dat`，Mihomo 会尝试从 GitHub 下载；本机对 GitHub 直连超时（同 I-006），约 20 s 后失败并报 `rules[...] error: can't download MMDB`。
 - **当前处置**：`VALIDATE_TIMEOUT` 设为 40 s，使该失败返回 Mihomo 的真实错误行而不是笼统的「校验超时」；校验失败保留旧运行配置。含此类规则的订阅在离线环境无法启用 / 启动核心，属核心自身依赖。
 - **后续**：后续阶段可考虑在设置中提供 geodata 预置 / 镜像下载（固定哈希校验）并放入 `mihomo/` 工作目录，或提示用户缺少 geodata；不在 P2 范围。
 - **P3-001 补充（2026-12-24）**：实测 `GEOIP` 规则经真实 `mihomo -t` 会先尝试下载 `geoip.metadb`，约 10 s 后失败并返回核心错误行；规则表单允许录入 `GEOIP` 但离线校验会失败（不改变旧配置）。仍待后续 geodata 预置 / 镜像或用户导入方案。
 - **P3-002 补充（2026-12-24）**：实测 `dns.enable: true` 且 `fallback` 非空时，缺省 `fallback-filter.geoip: true` 会让 `mihomo -t` 尝试下载 `geoip.metadb`（离线约 10–13 s 失败）；应用层已在保存 DNS 覆写时强制写入 `fallback-filter.geoip: false` 规避（`fallback` 仍生效，保留其它 `fallback-filter` 子键）；`nameserver-policy` 键使用 `geosite:...` / `rule-set:...` 会触发 `GeoSite.dat` 下载，已被校验层明确拒绝。含 `GEOIP` 规则或需 geosite 策略的场景仍受本问题限制。
+- **解决（2026-12-25）**：应用内置官方 `geoip.metadb`（8,595,934 字节）与 `geosite.dat`（4,395,398 字节）并经 `geodata::ensure_installed` 在每次 `mihomo -t` 与启动核心前幂等写入 `mihomo/` 工作目录（大小不一致视为不完整文件覆盖修复）；校验 / 启动输出若仍出现 geodata 下载失败特征，返回专用可读错误 `GeodataUnavailable` 而非笼统超时。真实订阅（含 `GEOIP,CN,DIRECT`）启用由 40 s 超时失败变为 5.6 s 通过，核心日志无下载记录，详见 D-034。
 
 ### I-016 · OPEN（低）· 父进程环境中的系统代理变量会影响核心测速请求
 

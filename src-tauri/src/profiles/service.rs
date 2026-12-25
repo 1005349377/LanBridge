@@ -72,6 +72,9 @@ pub fn validate_auto_update_interval(secs: u64) -> AppResult<()> {
 }
 
 /// 校验导入的配置文本：大小上限、非空、YAML 可解析、顶层结构与关键键类型合法。
+///
+/// 对常见的「非 Clash 配置」响应给出可操作的错误提示：HTML 错误页、明文节点分享链接、
+/// Base64 编码节点列表、订阅服务器返回的 JSON 错误信息。
 pub fn validate_import_content(content: &str) -> AppResult<()> {
     if content.len() > MAX_PROFILE_CONTENT_BYTES {
         return Err(profile_err(format!(
@@ -80,11 +83,177 @@ pub fn validate_import_content(content: &str) -> AppResult<()> {
             MAX_PROFILE_CONTENT_BYTES
         )));
     }
-    let map = super::compose::parse_top_mapping(content, "导入配置")
+    let trimmed = content.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Err(profile_err("YAML 结构无效（导入配置）：内容为空"));
+    }
+    if let Some(message) = describe_unsupported_text_payload(trimmed) {
+        return Err(profile_err(message));
+    }
+    let map = super::compose::parse_top_mapping(trimmed, "导入配置")
         .map_err(|err| profile_err(err.to_string()))?;
     super::compose::validate_structure(&map, "导入配置")
         .map_err(|err| profile_err(err.to_string()))?;
+    if let Some(message) = describe_error_mapping(&map) {
+        return Err(profile_err(message));
+    }
     Ok(())
+}
+
+const HTML_CONTENT_HINT: &str = "导入配置格式无效：内容看起来是网页（HTML）而不是 Clash / Mihomo 配置。\
+订阅地址可能已失效、需要登录或返回了错误页面；请确认链接可在浏览器直接下载 Clash YAML（部分服务需在地址后添加 ?clash=1），\
+或改为导入本地 Clash 配置文件。";
+
+const NODE_LIST_HINT: &str = "导入配置格式无效：内容看起来是 Base64 或节点分享链接列表（vmess / vless / ss / trojan 等），\
+而不是 Clash / Mihomo YAML 配置。请使用服务商提供的 Clash 订阅链接（部分服务需在地址后添加 ?clash=1），\
+或先将节点订阅转换为 Clash 配置后再导入。";
+
+const ERROR_PAYLOAD_HINT: &str = "导入配置格式无效：内容看起来是订阅服务器返回的错误信息（JSON），而不是 Clash / Mihomo 配置。\
+请检查订阅地址是否有效、是否已过期或被限制访问后重试。";
+
+/// 识别明显不是 Clash YAML 的文本内容，返回可操作的中文提示。
+fn describe_unsupported_text_payload(text: &str) -> Option<&'static str> {
+    if looks_like_html(text) {
+        return Some(HTML_CONTENT_HINT);
+    }
+    if looks_like_proxy_link_list(text) {
+        return Some(NODE_LIST_HINT);
+    }
+    if super::remote::decode_base64_text(text)
+        .map(|decoded| looks_like_proxy_link_list(&decoded))
+        .unwrap_or(false)
+    {
+        return Some(NODE_LIST_HINT);
+    }
+    None
+}
+
+fn looks_like_html(text: &str) -> bool {
+    let head: String = text.chars().take(1024).collect::<String>().to_ascii_lowercase();
+    let head = head.trim_start();
+    head.starts_with("<!doctype html")
+        || head.starts_with("<html")
+        || head.contains("<html")
+        || head.contains("<head")
+        || head.contains("<body")
+}
+
+fn looks_like_proxy_link_list(text: &str) -> bool {
+    const PROXY_SCHEMES: &[&str] = &[
+        "ss://",
+        "ssr://",
+        "vmess://",
+        "vless://",
+        "trojan://",
+        "hysteria://",
+        "hysteria2://",
+        "hy2://",
+        "tuic://",
+        "socks://",
+        "socks5://",
+        "wireguard://",
+        "anytls://",
+    ];
+    let first = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_ascii_lowercase);
+    match first {
+        Some(line) => PROXY_SCHEMES.iter().any(|scheme| line.starts_with(scheme)),
+        None => false,
+    }
+}
+
+/// 返回 JSON 错误响应的提示：顶层不含任何 Clash 配置键，但包含常见错误字段。
+/// 若响应中包含可读的服务端错误说明（`message` / `msg` / `error` / `detail`），
+/// 经脱敏与截断后附加到提示中，便于用户判断是订阅过期、权限不足还是地址错误。
+fn describe_error_mapping(map: &serde_yaml_ng::Mapping) -> Option<String> {
+    const CLASH_KEYS: &[&str] = &[
+        "proxies",
+        "proxy-groups",
+        "proxy-providers",
+        "rules",
+        "rule-providers",
+        "mixed-port",
+        "port",
+        "socks-port",
+        "dns",
+        "tun",
+        "hosts",
+        "sniffer",
+        "listeners",
+        "mode",
+        "log-level",
+        "external-controller",
+        "secret",
+        "profile",
+    ];
+    const ERROR_KEYS: &[&str] = &["error", "message", "msg", "code", "detail"];
+    let mut has_clash_key = false;
+    let mut has_error_key = false;
+    for key in map.keys() {
+        if let Some(name) = key.as_str() {
+            let lower = name.to_ascii_lowercase();
+            if CLASH_KEYS.contains(&lower.as_str()) {
+                has_clash_key = true;
+            }
+            if ERROR_KEYS.contains(&lower.as_str()) {
+                has_error_key = true;
+            }
+        }
+    }
+    if has_clash_key || !has_error_key {
+        return None;
+    }
+    match extract_error_detail(map) {
+        Some(detail) => Some(format!("{ERROR_PAYLOAD_HINT}（服务器返回：{detail}）")),
+        None => Some(ERROR_PAYLOAD_HINT.to_string()),
+    }
+}
+
+/// 从 JSON 错误对象中提取服务端说明文本（仅取可读标量，脱敏并限制长度）。
+fn extract_error_detail(map: &serde_yaml_ng::Mapping) -> Option<String> {
+    const DETAIL_KEYS: &[&str] = &["message", "msg", "error", "detail"];
+    for key in DETAIL_KEYS {
+        let Some(value) = map.get(*key) else {
+            continue;
+        };
+        let raw = match value {
+            serde_yaml_ng::Value::String(text) => text.clone(),
+            serde_yaml_ng::Value::Number(number) => number.to_string(),
+            serde_yaml_ng::Value::Bool(flag) => flag.to_string(),
+            serde_yaml_ng::Value::Mapping(nested) => {
+                // 常见形式：{"error": {"message": "..."}}
+                let mut found = None;
+                for nested_key in DETAIL_KEYS {
+                    match nested.get(*nested_key) {
+                        Some(serde_yaml_ng::Value::String(text)) => {
+                            found = Some(text.clone());
+                            break;
+                        }
+                        Some(serde_yaml_ng::Value::Number(number)) => {
+                            found = Some(number.to_string());
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                match found {
+                    Some(text) => text,
+                    None => continue,
+                }
+            }
+            _ => continue,
+        };
+        let cleaned = crate::security::redact::sanitize_log_line(raw.trim(), &[]);
+        let compact = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        let trimmed = crate::security::redact::truncate_chars(&compact, 160);
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    None
 }
 
 /// 读取用户覆写文件（不存在或仅空白视为无覆写）。
@@ -780,6 +949,48 @@ rules:
 
         assert_eq!(env.profile_count(), 0, "失败导入不应留下数据库记录");
         assert!(!env.paths.data_dir().join("profiles").exists());
+    }
+
+    #[test]
+    fn rejects_html_node_list_and_error_payloads_with_readable_guidance() {
+        let env = TestEnv::new("non-clash");
+        let html = "<!DOCTYPE html>\n<html><head><title>502 Bad Gateway</title></head><body>error</body></html>";
+        let links = "vmess://eyJ2IjoiMiIsInBzIjoi5rWL6K+VIn0=\nss://YWVzLTEyOC1nY206cGFzc0BleGFtcGxlLmNvbTo4Mzg4\n";
+        // Base64("ss://YWVzLTEyOC1nY206cGFzc0BleGFtcGxlLmNvbTo4Mzg4\n")
+        let base64_links = "c3M6Ly9ZV1Z6TFRFeU9DMW5ZMjA2Y0dGemMwQmxlR0Z0Y0d4bExtTnZiVG80TXpnNAo=";
+        let json_error = r#"{"error":"subscription expired","code":401}"#;
+
+        for (label, content, expected) in [
+            ("html", html, "网页（HTML）"),
+            ("links", links, "节点分享链接"),
+            ("base64", base64_links, "Base64"),
+            ("json-error", json_error, "错误信息（JSON）"),
+        ] {
+            let err = import_local_profile(&env.paths, &env.db, "非Clash", content).unwrap_err();
+            let message = err.to_string();
+            assert!(message.contains(expected), "{label} 提示应包含「{expected}」: {message}");
+            assert!(!message.contains("eyJ2Ijoi"), "{label} 不应回显内容: {message}");
+        }
+        assert_eq!(env.profile_count(), 0, "非法格式不应写入数据库");
+
+        // JSON 错误响应中的服务端说明应保留在提示中，便于定位（如 token 过期）
+        let json_err = import_local_profile(&env.paths, &env.db, "JSON 错误", json_error)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            json_err.contains("错误信息（JSON）") && json_err.contains("subscription expired"),
+            "JSON 错误提示应包含服务端说明: {json_err}"
+        );
+    }
+
+    #[test]
+    fn accepts_content_with_bom_and_surrounding_blank_lines() {
+        let env = TestEnv::new("bom");
+        let content = format!("\u{feff}\n\n  {VALID_SOURCE}\n\n");
+        let summary = import_local_profile(&env.paths, &env.db, "带 BOM", &content)
+            .expect("BOM 与前后空行不应影响导入");
+        assert_eq!(summary.name, "带 BOM");
+        assert_eq!(env.profile_count(), 1);
     }
 
     // ---------------- 远程导入 ----------------

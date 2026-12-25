@@ -4,6 +4,17 @@
 
 ---
 
+## 订阅导入可用性修复 · 2026-12-25 · 内置 GeoData / 下载兼容 / 格式识别与错误提示（修复 I-015）
+
+- **任务来源**：用户反馈真实订阅地址无法导入（无独立任务卡，问题驱动）。
+- **根因**：订阅下载与 YAML 结构校验均成功；启用时真实 `mihomo -t` 遇到 `GEOIP,CN,DIRECT` 规则，因工作目录缺少 `geoip.metadb` 尝试联网下载（本机被阻断）约 40 s 后失败，应用仅返回「校验超时」（I-015）。附带问题：通用 UA 可能导致按 UA 返回非 Clash 格式；未声明 / 未处理 gzip 与 deflate；HTTP 状态错误缺少说明；系统代理不可用时无直连回退；HTML / 节点列表 / Base64 / JSON 错误页仅得到底层 YAML 错误；本地导入不剥离 BOM。
+- **Rust**：新增 `src-tauri/resources/geodata/{geoip.metadb,geosite.dat}` 与 `src-tauri/src/geodata.rs`（`include_bytes!`、`ensure_installed` 幂等写入 / 修复截断文件）；`profiles/validate.rs`（校验前安装 geodata；新增 `ValidateError::Geodata` / `GeodataUnavailable`；超时与非成功路径识别 geodata 下载失败特征并给出可操作提示）；`mihomo/process.rs::prepare_core` 与 `commands/mihomo.rs::prepare_mihomo_config` 启动前安装 geodata；`profiles/remote.rs` 重写下载层（`User-Agent: LanBridge/<ver> (clash.meta; mihomo)`、`Accept`、gzip / deflate 解压与解压后大小上限、不支持编码 / 损坏 / 空响应可读错误、HTTP 状态原因映射、URL 校验拒绝无主机名如 `http:///path`、错误永不回显 URL / 凭据、先系统代理后连接失败时直连回退一次）；`profiles/service.rs`（`validate_import_content` 去 BOM / 空白，识别 HTML / 明文节点链接 / Base64 节点列表 / JSON 错误并提取脱敏截断的服务端说明）；`Cargo.toml` 新增 `flate2 = "1"`、`base64 = "0.22"`。
+- **测试**：`cargo check --lib` 0 warning；`cargo test --lib` **203 passed / 0 failed**（新增 / 扩展 geodata 2、validate 2、remote 15、service 2 等）；`pnpm typecheck`、`pnpm build` 通过。
+- **桌面端整体验证**（桌面会话 + CDP + 真实 Mihomo v1.19.35 + 真实订阅 + 本地订阅桩，`E:/WorkBuddy/2026-12-22-16-51-19/sub-import-e2e/results.json`）：**49 / 49 通过**、0 控制台错误、截图 01 / 03–06：真实订阅 UI 导入 6.5 s → 启用 5.6 s（此前 40 s 超时失败）且写入 geodata（8,595,934 / 4,395,398 字节）→ 立即更新 6.5 s → 启动核心就绪、版本 v1.19.35、127 节点 / 12 策略组 / 5384 规则且含 `GeoIP,cn,DIRECT`、日志无 geodata 下载、无 token → 配置 / 代理 / 规则（订阅规则只读 5384 条）/ 日志 / 设置（DNS、TUN 未启用、系统代理原值）状态展示 → 本地导入（BOM / HTML 拒绝 / 非法 YAML 拒绝 / 漏引用配置启用被真实 `-t` 拒绝并保留旧配置与备份）→ 远程错误（HTML / Base64 / 链接列表 / JSON 错误含 `token expired` / 404 / 403 / 非 http(s) / 缺少主机名）提示可读且不回显 token、失败不落库 → gzip / deflate / UA 兼容导入成功 → 配置切换生成 2 份备份并切回 → 停止核心后无残留；全程系统代理注册表未变。测试使用临时隔离数据目录并在结束后清理，原用户数据已原样恢复（逐文件比对一致）。
+- **遗留**：I-015 关闭；I-019（既有偶发回环桩超时）仍 OPEN；`source_url` 路径 token 在配置页仍可见（既有脱敏范围限制，未改）；非 Clash 响应的 Base64 识别依赖内容为节点分享链接列表（普通随机 Base64 可能仍落入 YAML 解析错误）；`import_remote_profile` 尚未从 `Content-Disposition` 推导默认名称（保持用户填写）。构建产物因内置 geodata 增大约 13 MB。
+
+---
+
 ## P3-004 · 2026-12-25 · TUN 模式
 
 - **任务卡**：`.agent/tasks/P3-004-tun-mode.md`

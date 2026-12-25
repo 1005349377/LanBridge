@@ -29,6 +29,10 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 uuid = { version = "1.30.0", features = ["v4"] }
 # YAML 解析与生成（订阅原文 / 用户覆写 / 合并结果，保持映射键顺序）
 serde_yaml_ng = "0.10.0"
+# 订阅内容解压（gzip / deflate 响应）
+flate2 = "1"
+# 订阅内容格式识别（Base64 节点列表提示）
+base64 = "0.22"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

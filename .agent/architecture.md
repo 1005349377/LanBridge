@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P3-004 TUN 模式完成时的真实代码结构（2026-12-25）；后续任务随实现更新。
+> 当前文档描述 P3-004 TUN 模式与订阅导入修复完成时的真实代码结构（2026-12-25）；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -113,6 +113,7 @@ src-tauri/
 │  ├─ process.rs      ProcessRule、LocalProcess（path 可空）、LocalProcessList（camelCase，P3-003）
 │  ├─ tun.rs          WintunStatus、TunState（平台支持、驱动检查、权限、适配器 / 默认路由探测、固定参数、恢复提示；camelCase，不含 Secret 与配置原文，P3-004）
 │  └─ system.rs       SystemProxyStatus（platformSupported / managedByApp / enabled / appliedActive / currentProxyServer? / appliedAddress? / appliedAtMs? / snapshotAtMs? / conflict / hasAutoConfigUrl / disabledAutoConfig / coreRunning / coreReady / canEnable / canDisable / message?；camelCase，不含 AutoConfigURL 原文与凭据）
+├─ geodata.rs         内置 GeoIP / GeoSite 数据（`resources/geodata/geoip.metadb`、`geosite.dat`，`include_bytes!` 编译进二进制）；`ensure_installed(working_dir)` 幂等写入（已存在且大小一致跳过，大小不一致视为不完整文件原子覆盖修复），供 `profiles/validate.rs::validate_with_mihomo` 与核心启动前（`mihomo/process.rs::prepare_core`、`commands/mihomo.rs::prepare_mihomo_config`）调用，避免 `GEOIP` / `GEOSITE` 配置在 `-t` / 启动时联网下载 geodata（修复 I-015，D-034）
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
 ├─ mihomo/job.rs      ChildJobGuard：Windows Job Object（`CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `AssignProcessToJobObject`），应用被强杀 / 崩溃时随 Job 句柄关闭终止核心进程；非 Windows 空操作（P1-006）
 ├─ mihomo/config.rs   最小托管配置生成（复用 compose）、随机 Secret、`ensure_runtime_config` 复用已有合法配置、原子写入；`yaml_tun_enabled` / `runtime_tun_enabled`（P3-004）
@@ -319,3 +320,9 @@ src-tauri/
 - `src-tauri/binaries/mihomo-x86_64-pc-windows-msvc.exe`：固定的 Mihomo v1.19.35 Sidecar（SHA-256 见 `mihomo/binary.rs`）；`bundle.externalBin = ["binaries/mihomo"]`；**不纳入 Git**（`.gitignore` 忽略 `*.exe`），克隆后用 `scripts/fetch-mihomo.ps1`（`pnpm fetch:mihomo`）按固定版本 + SHA-256 下载。
 - 运行时数据：`<app_data_dir>/lanbridge.db`（SQLite，WAL 模式，伴有 `-wal` / `-shm`；仅本机，不纳入 Git）；`<app_data_dir>/system_proxy_state.json`（系统代理接管快照 / 期望状态，P2-004，仅本机）；`<app_data_dir>/mihomo/config.yaml`（合并后的运行配置，仅本机）；`<app_data_dir>/mihomo/config.yaml.candidate`（校验期间的临时候选，校验后删除）；`<app_data_dir>/mihomo/backups/config-<ms>.yaml`（最多 5 份）；`<app_data_dir>/profiles/<id>/source.yaml`（原始配置 / 订阅原文）；`<app_data_dir>/custom/override.yaml`（用户覆写层，P3-001 起 `rules` 段、P3-002 起 `dns` 段、P3-003 起进程规则同样写入 `rules` 段且位于最前，由对应服务物化并保留其它顶层键）；`<app_data_dir>/mihomo/config.validate.yaml`（单次校验临时文件，校验后删除）；`<app_data_dir>/secrets/sub-<uuid>.bin`（DPAPI 密文凭据，仅当前用户可解密）；核心日志 `<app_data_dir>/mihomo/logs/core.log`（及 `core.log.1`）；`<app_data_dir>/mihomo/logs/tun-helper-spec.json` / `tun-helper-status.json`（提权 helper 启动参数与状态，P3-004，仅本机）；Mihomo 自身 `store-selected` 缓存 `<app_data_dir>/mihomo/cache.db`（重启核心后保持 Selector 选择）——均仅本机，不纳入 Git。
 - `src-tauri/migrations/0001_init.sql` 为初始 Schema，`0002_routing_rules.sql` 为 P3-001 规则表迁移，`0003_process_rules.sql` 为 P3-003 进程规则表迁移（含旧进程类型行搬迁）；新迁移按版本递增新增文件并在 `database/migrations.rs` 的 `MIGRATIONS` 中登记。
+
+### 订阅导入数据流（2026-12-25 增强）
+
+1. 远程 / 本地导入先经 `profiles/remote.rs` 下载（仅 http / https、必须含主机名；`User-Agent: LanBridge/<version> (clash.meta; mihomo)`；`Accept-Encoding: gzip, deflate` 由 `flate2` 手动解压并对解压后内容执行 5 MiB 上限；默认经系统 / 环境代理，仅连接阶段失败时用 `.no_proxy()` 直连重试一次；非 2xx 映射为带原因说明的中文错误，所有错误不回显 URL / 凭据）或本地文件读取（去除 BOM 与首尾空白）。
+2. `profiles/service.rs::validate_import_content` 在 YAML 解析前识别 HTML 网页、明文节点链接列表、Base64 节点列表；解析后若顶层仅含 `error/message/msg/code/detail` 等键且无 Clash 配置键则判为 JSON 错误（附加脱敏截断的服务端说明）；校验 5 MiB 上限与 `validate_structure` 后写入源文件 / DPAPI 凭据。
+3. 启用 / 更新 / 启动核心前，`geodata::ensure_installed` 将内置 `geoip.metadb` / `geosite.dat` 幂等安装到 `mihomo/`；`profiles/validate.rs::validate_with_mihomo` 在真实 `mihomo -t` 前安装并校验，若输出仍出现 geodata 下载失败特征则返回 `ValidateError::GeodataUnavailable`（含可操作建议），超时路径同样读取部分输出分类，不再只报笼统超时。

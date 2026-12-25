@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-004 ✅ 完成，下一步 P3-005 开机启动与关闭行为）
+## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-004 ✅ 完成；2026-12-25 追加订阅导入可用性修复 / I-015 关闭，下一步 P3-005 开机启动与关闭行为）
 
 - **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅，2026-12-25）
 - **更新日期**：2026-12-25
-- **版本管理**：P3-004 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
+- **版本管理**：P3-004 与订阅导入修复完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
 
 ## 已完成阶段
 
@@ -27,6 +27,12 @@
 | P3 验收 | 整体验收 | P3-001 ~ P3-007 | 域名与进程规则真实生效、TUN / 系统代理状态验证、退出后系统网络恢复 | 待开始 |
 
 任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`（✅ 实际结果已记录）与 P3-005 ~ P3-007、P3-acceptance 计划卡（开工时细化）。
+
+## 订阅导入可用性修复（2026-12-25，修复 I-015）
+
+- **根因**：用户反馈的真实订阅下载与结构校验成功，但启用时含 `GEOIP,CN,DIRECT` 规则触发 Mihomo 联网下载 `geoip.metadb`（被阻断）→ 约 40 s 后仅报「校验超时」。
+- **修复**：内置官方 `geoip.metadb` / `geosite.dat`（`src-tauri/resources/geodata/`，`geodata.rs` 编译进二进制并在 `mihomo -t` 与启动核心前幂等写入 / 修复工作目录）；`validate.rs` 专用 `GeodataUnavailable` 可读错误；`remote.rs` UA 兼容 `clash.meta; mihomo`、gzip / deflate 手动解压与大小限制、HTTP 状态原因映射、系统代理连接失败时直连回退一次、URL 校验与错误不回显凭据；`service.rs` 去 BOM / 空白并识别 HTML / 节点链接列表 / Base64 节点列表 / JSON 错误（提取脱敏服务端说明）。
+- **验证**：`cargo test --lib` **203 passed**；`pnpm typecheck` / `pnpm build` 通过；桌面端 + CDP + 真实核心 + 真实订阅端到端 **49 / 49**、0 控制台错误（`E:/WorkBuddy/2026-12-22-16-51-19/sub-import-e2e/results.json`）：真实订阅导入 6.5 s / 启用 5.6 s / 立即更新 6.5 s、127 节点 / 12 组 / 5384 规则、状态展示与全部错误分支、备份与切换、系统代理原值未变；测试后用户原有 AppData 已原样恢复。详见 D-034 与 `.agent/completed.md`。
 
 ## P3-004 实际结果（2026-12-25）
 

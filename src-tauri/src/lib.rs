@@ -22,6 +22,7 @@ mod commands;
 mod core;
 mod database;
 mod dns;
+mod geodata;
 mod mihomo;
 mod models;
 mod process;

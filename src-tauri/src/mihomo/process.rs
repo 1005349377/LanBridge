@@ -106,12 +106,17 @@ fn prepare_core(
     let binary_path = binary::resolve_binary_path()
         .ok_or_else(|| AppError::Internal("未找到 Mihomo 核心二进制文件".to_string()))?;
 
-    // 2. 确保运行配置存在（已有配置——含启用配置合并结果——原样复用；缺失时写入最小托管配置）
+    // 2. 确保内置 GeoIP / GeoSite 数据在工作目录中（含 GEOIP / GEOSITE 规则或 DNS GeoIP
+    //    回退的配置若缺少数据会联网下载并阻塞 / 失败；启动前按需写入内置版本）
+    crate::geodata::ensure_installed(working_dir)
+        .map_err(|err| AppError::Internal(err.to_string()))?;
+
+    // 3. 确保运行配置存在（已有配置——含启用配置合并结果——原样复用；缺失时写入最小托管配置）
     let config_outcome = config::ensure_runtime_config(working_dir, ports)
         .map_err(|err| AppError::Internal(format!("写入 Mihomo 运行配置失败：{err}")))?;
     let secret = config::read_secret(working_dir);
 
-    // 3. 端口检查（真实 bind 探测；失败时给出逐项原因）
+    // 4. 端口检查（真实 bind 探测；失败时给出逐项原因）
     let port_report = ports::check_ports(ports);
     if !port_report.all_available {
         let reasons: Vec<String> = port_report
