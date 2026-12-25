@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-005 ✅ 完成；2026-12-25 追加订阅导入可用性修复 / I-015 关闭，下一步 P3-006 系统托盘）
+## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-006 ✅ 完成；2026-12-25 追加订阅导入可用性修复 / I-015 关闭，下一步 P3-007 备份恢复与数据维护）
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅、P3-005 ✅，2026-12-25）
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅、P3-005 ✅、P3-006 ✅，2026-12-25）
 - **更新日期**：2026-12-25
-- **版本管理**：P3-005 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
+- **版本管理**：P3-006 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
 
 ## 已完成阶段
 
@@ -22,17 +22,24 @@
 | P3-003 | 进程分流 | 前置 P3 | `process_rules` 表、本机进程枚举与选择、`PROCESS-NAME` / `PROCESS-PATH` 规则生成与规则页联动 | ✅ 完成（2026-12-24） |
 | P3-004 | TUN 模式 | 前置 P3 | Wintun 与权限检查、明确授权的最小权限提权启动、TUN 配置生成与启停、异常退出 / 网络恢复与故障诊断提示 | ✅ 完成（2026-12-25） |
 | P3-005 | 开机启动与关闭行为 | 前置 P3 | 当前用户 Run 注册表开机启动（stale 修复 / 损坏修复）、启动参数 `--autostart` / `--minimized`、关闭行为 `exit` / `minimize`（SQLite 持久化 + 窗口关闭事件）、设置页基础设置区块；最小化到托盘留给 P3-006 | ✅ 完成（2026-12-25） |
-| P3-006 | 系统托盘 | 前置 P3 | 托盘图标与菜单（显示隐藏主窗口、启停核心 / 代理、核心状态、退出清理流程）、关闭到托盘 | 待开始 |
+| P3-006 | 系统托盘 | 前置 P3 | 托盘图标与菜单（显示隐藏主窗口、启停核心 / 代理、核心状态、退出清理流程）、关闭到托盘 | ✅ 完成（2026-12-25） |
 | P3-007 | 备份恢复与数据维护 | 前置 P3 | 配置备份增强与版本管理、数据目录 / 诊断信息导出、配置与数据恢复、重置流程 | 待开始 |
 | P3 验收 | 整体验收 | P3-001 ~ P3-007 | 域名与进程规则真实生效、TUN / 系统代理状态验证、退出后系统网络恢复 | 待开始 |
 
-任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`、`.agent/tasks/P3-005-autostart-close.md`（✅ 实际结果已记录）与 P3-006、P3-007、P3-acceptance 计划卡（开工时细化）。
+任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`、`.agent/tasks/P3-005-autostart-close.md`、`.agent/tasks/P3-006-system-tray.md`（✅ 实际结果已记录）与 P3-007、P3-acceptance 计划卡（开工时细化）。
 
 ## 订阅导入可用性修复（2026-12-25，修复 I-015）
 
 - **根因**：用户反馈的真实订阅下载与结构校验成功，但启用时含 `GEOIP,CN,DIRECT` 规则触发 Mihomo 联网下载 `geoip.metadb`（被阻断）→ 约 40 s 后仅报「校验超时」。
 - **修复**：内置官方 `geoip.metadb` / `geosite.dat`（`src-tauri/resources/geodata/`，`geodata.rs` 编译进二进制并在 `mihomo -t` 与启动核心前幂等写入 / 修复工作目录）；`validate.rs` 专用 `GeodataUnavailable` 可读错误；`remote.rs` UA 兼容 `clash.meta; mihomo`、gzip / deflate 手动解压与大小限制、HTTP 状态原因映射、系统代理连接失败时直连回退一次、URL 校验与错误不回显凭据；`service.rs` 去 BOM / 空白并识别 HTML / 节点链接列表 / Base64 节点列表 / JSON 错误（提取脱敏服务端说明）。
 - **验证**：`cargo test --lib` **203 passed**；`pnpm typecheck` / `pnpm build` 通过；桌面端 + CDP + 真实核心 + 真实订阅端到端 **49 / 49**、0 控制台错误（`E:/WorkBuddy/2026-12-22-16-51-19/sub-import-e2e/results.json`）：真实订阅导入 6.5 s / 启用 5.6 s / 立即更新 6.5 s、127 节点 / 12 组 / 5384 规则、状态展示与全部错误分支、备份与切换、系统代理原值未变；测试后用户原有 AppData 已原样恢复。详见 D-034 与 `.agent/completed.md`。
+
+## P3-006 实际结果（2026-12-25）
+
+- **依赖 / 模型**：`tauri` 启用 `tray-icon` + `image-png` features；`models/basic.rs` `CloseBehavior` 增 `MinimizeToTray`（`minimize_to_tray`，旧值兼容、未知值回退 `exit`）；`models/tray.rs` `TraySnapshot`；`basic/service.rs` `CloseAction::{Exit, Minimize, HideToTray}`、`resolve_close_action(behavior, tray_available, explicit_exit)`（显式退出优先；`MinimizeToTray` 托盘不可用回退 `Minimize`）、`get_state(..., tray_available)` 真实值与回退提示；`commands/tray.rs` `get_tray_state`；`commands/basic.rs` 读取 `State<TrayState>::is_available()`。
+- **托盘（`system/tray.rs`）**：`TrayState`（available / explicit_exit / action_in_flight / last_error / handles）；纯函数 `parse_menu_action`、`truncate_chars`、`menu_error_label`（恒显示「最近托盘操作：正常」或截断「上次操作失败：…」）、`build_snapshot`（核心已停止 / 运行中（启动中）/ 运行中（就绪）；系统代理未接管 / 已接管 / 存在冲突 / 平台不支持；tooltip 与操作项启用状态）；`init` 用 `TrayIconBuilder` + 原生菜单（左键仅显示主窗口、右键弹菜单，仅 Windows，失败不阻断）；动作复用 `start_mihomo` / `stop_mihomo` / `enable_system_proxy` / `disable_system_proxy`（防重入、实时状态决策、成功清错 / 失败写错并立即刷新）；`spawn_sync_loop` 1.5 s 内容去重同步（`run_on_main_thread`）。
+- **运行时 / 前端**：`lib.rs` `manage(TrayState)` → `tray::init` → `spawn_sync_loop`，`on_window_event` 按 `resolve_close_action` 分支 `Exit` 放行 / `Minimize` 最小化 / `HideToTray` 隐藏，`--autostart` / `--minimized` 语义不变；`BasicSettingsSection.tsx` 第三项「最小化到系统托盘」（不可用禁用 + 回退说明）、真实托盘就绪文案、移除 P3-006 占位；`types/basic.ts` 更新。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **233 passed / 0 failed**（新增 11 项：`models::basic` 1、`basic::service` 2、`system::tray` 8）；`pnpm typecheck`、`pnpm build` 通过；桌面会话 + CDP + 真实 Mihomo + 真实注册表 + 真实托盘图标 / 原生菜单端到端 **23 / 23 通过**、0 控制台错误、截图 01–03（`E:/WorkBuddy/2026-12-22-16-51-19/p3-006-e2e/results.json`、`run7.out`）：左键 / 右键菜单读取与逐项点击（启动 / 停止核心、启用 / 关闭系统代理、显示主窗口、退出 LanBridge）、`minimize_to_tray` 隐藏（`IsWindowVisible=false`）与恢复、退出清理、重启持久化、冲突不覆盖与提示、端口占用失败 `lastError` 及清除、`minimize` / `exit` / `--minimized` 回归、`WM_ENDSESSION(1)` 关机模拟（向 `Tauri Window` 与 `Tao Thread Event Target` 投递，进程退出、核心随 Job Object 终止）；测试后系统代理与 Run 注册表原值一致、真实用户 AppData 已恢复并逐文件比对、缓存与临时文件已清理。详见任务卡与 D-036；I-024 关闭，I-023 保留 OPEN（低）；下一步 P3-007 备份恢复与数据维护（随后 P3 整体验收）。
 
 ## P3-005 实际结果（2026-12-25）
 

@@ -1,4 +1,4 @@
-//! 基础设置模型（P3-005）：开机启动、关闭行为与启动参数。
+//! 基础设置模型（P3-005 / P3-006）：开机启动、关闭行为与启动参数。
 //!
 //! - `AutostartStatus` 来自当前用户 Run 注册表的真实读取结果与当前程序路径对比；
 //! - `BasicSettingsState` 为 `get_basic_settings_state` / 保存 / 切换开机启动命令的共同返回视图；
@@ -15,6 +15,8 @@ pub enum CloseBehavior {
     Exit,
     /// 最小化主窗口保持后台运行（核心与系统代理 / TUN 继续工作）
     Minimize,
+    /// 最小化到系统托盘（隐藏主窗口，P3-006）：托盘不可用时回退为 `Minimize`
+    MinimizeToTray,
 }
 
 /// 持久化到 `app_settings`（key `basic_settings`）的基础设置。
@@ -87,7 +89,7 @@ pub struct BasicSettingsState {
     pub launch: LaunchInfo,
     /// 支持的启动参数说明
     pub startup_args: Vec<StartupArgInfo>,
-    /// 系统托盘是否已就绪（P3-006 接入前为 false，当前不提供最小化到托盘）
+    /// 系统托盘是否已就绪（Windows 且托盘图标创建成功；P3-006）
     pub tray_available: bool,
     /// 状态说明 / 警告（已脱敏）
     pub message: Option<String>,
@@ -109,8 +111,15 @@ mod tests {
             serde_json::to_string(&CloseBehavior::Minimize).unwrap(),
             "\"minimize\""
         );
+        assert_eq!(
+            serde_json::to_string(&CloseBehavior::MinimizeToTray).unwrap(),
+            "\"minimize_to_tray\""
+        );
         let parsed: CloseBehavior = serde_json::from_str("\"minimize\"").unwrap();
         assert_eq!(parsed, CloseBehavior::Minimize);
+        let parsed_tray: CloseBehavior = serde_json::from_str("\"minimize_to_tray\"").unwrap();
+        assert_eq!(parsed_tray, CloseBehavior::MinimizeToTray);
+        // 旧的未知值仍视为非法（实际枚举值为 minimize_to_tray）
         assert!(serde_json::from_str::<CloseBehavior>("\"tray\"").is_err());
         assert_eq!(CloseBehavior::default(), CloseBehavior::Exit);
     }
@@ -118,10 +127,10 @@ mod tests {
     #[test]
     fn basic_settings_round_trip_camel_case() {
         let settings = BasicSettings {
-            close_behavior: CloseBehavior::Minimize,
+            close_behavior: CloseBehavior::MinimizeToTray,
         };
         let value = serde_json::to_value(&settings).unwrap();
-        assert_eq!(value["closeBehavior"], "minimize");
+        assert_eq!(value["closeBehavior"], "minimize_to_tray");
         let back: BasicSettings = serde_json::from_value(value).unwrap();
         assert_eq!(back, settings);
         assert_eq!(BasicSettings::default().close_behavior, CloseBehavior::Exit);

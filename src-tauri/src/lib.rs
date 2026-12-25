@@ -4,7 +4,7 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P3 专业功能进行中（P3-001 规则管理、P3-002 DNS 与 Fake-IP 设置、P3-003 进程分流、P3-004 TUN 模式已完成）。
+//! 当前阶段：P3 专业功能进行中（P3-001 规则管理、P3-002 DNS 与 Fake-IP 设置、P3-003 进程分流、P3-004 TUN 模式、P3-005 开机启动与关闭行为、P3-006 系统托盘已完成）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
 //! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
@@ -13,7 +13,9 @@
 //! DNS 与 Fake-IP 覆写状态查询 / 保存（真实 `mihomo -t` 校验后落盘）/ 关闭覆写命令（P3-002），
 //! 本机进程枚举、进程规则增删改 / 启停 / 排序命令（P3-003），
 //! TUN 状态查询 / 明确授权提权启用 / 关闭命令（P3-004），
-//! 基础设置状态查询 / 关闭行为保存 / 当前用户 Run 开机启动启停命令（P3-005）。
+//! 基础设置状态查询 / 关闭行为保存 / 当前用户 Run 开机启动启停命令（P3-005）与
+//! 托盘状态查询命令（P3-006）；Windows 托盘图标 / 右键菜单（显示主窗口、核心与系统代理启停、退出）在
+//! `setup` 中创建，失败不阻断启动（`trayAvailable=false`）。
 //! `--lanbridge-tun-helper` 参数进入提权 helper 模式（在创建 Tauri 应用前处理）；
 //! `--autostart` / `--minimized` 启动参数在创建应用前解析，启动后最小化主窗口（P3-005）。
 
@@ -36,15 +38,15 @@ mod system;
 mod tun;
 
 use crate::basic::launch::LaunchOptions;
-use crate::basic::service::BasicSettingsManager;
+use crate::basic::service::{resolve_close_action, BasicSettingsManager, CloseAction};
 use crate::core::error::AppError;
 use crate::database::Database;
 use crate::mihomo::elevated;
 use crate::mihomo::process::MihomoProcessManager;
-use crate::models::basic::CloseBehavior;
 use crate::profiles::service as profile_service;
 use crate::profiles::ProfilePaths;
 use crate::system::proxy::SystemProxyManager;
+use crate::system::tray::{self, TrayState};
 use crate::tun::service::TunNoticeState;
 
 /// 启动时最小化主窗口（`--autostart` / `--minimized`）。
@@ -117,6 +119,14 @@ pub fn run() {
             }
             app.manage(proxy_manager);
 
+            // 系统托盘（P3-006）：托管状态后创建托盘图标与原生菜单；失败不阻断启动，
+            // 仅记录日志并保持 trayAvailable=false（关闭行为 minimize_to_tray 回退为最小化到任务栏）。
+            app.manage(TrayState::default());
+            match tray::init(app.handle()) {
+                Ok(()) => tray::spawn_sync_loop(app.handle().clone()),
+                Err(err) => eprintln!("[lanbridge] 系统托盘不可用：{err}"),
+            }
+
             // 后台自动更新：每 60 秒检查一次到期的远程订阅（失败记录 last_error 并按间隔重试）
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -130,16 +140,32 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // 关闭行为（P3-005）：主窗口收到关闭请求时按当前设置决定退出或最小化保持后台运行
+            // 关闭行为（P3-005 / P3-006）：主窗口收到关闭请求时按当前设置决定退出、最小化到任务栏或隐藏到托盘；
+            // 托盘「退出 LanBridge」已置显式退出标志，关闭请求一律放行以执行既有退出清理。
             if window.label() != "main" {
                 return;
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let manager = window.state::<BasicSettingsManager>();
-                if manager.close_behavior() == CloseBehavior::Minimize {
-                    api.prevent_close();
-                    if let Err(err) = window.minimize() {
-                        eprintln!("[lanbridge] 关闭主窗口时最小化失败：{err}");
+                let tray = window.state::<TrayState>();
+                let action = resolve_close_action(
+                    manager.close_behavior(),
+                    tray.is_available(),
+                    tray.is_explicit_exit(),
+                );
+                match action {
+                    CloseAction::Exit => {}
+                    CloseAction::Minimize => {
+                        api.prevent_close();
+                        if let Err(err) = window.minimize() {
+                            eprintln!("[lanbridge] 关闭主窗口时最小化失败：{err}");
+                        }
+                    }
+                    CloseAction::HideToTray => {
+                        api.prevent_close();
+                        if let Err(err) = window.hide() {
+                            eprintln!("[lanbridge] 关闭主窗口时隐藏到托盘失败：{err}");
+                        }
                     }
                 }
             }
@@ -150,6 +176,7 @@ pub fn run() {
             commands::basic::get_basic_settings_state,
             commands::basic::save_basic_settings,
             commands::basic::set_autostart_enabled,
+            commands::tray::get_tray_state,
             commands::mihomo::get_mihomo_core_info,
             commands::mihomo::get_mihomo_ports,
             commands::mihomo::check_mihomo_ports,

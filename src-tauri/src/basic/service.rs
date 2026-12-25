@@ -21,6 +21,34 @@ use super::launch::{self, LaunchOptions};
 /// `app_settings` 中基础设置的键名。
 pub const BASIC_SETTINGS_KEY: &str = "basic_settings";
 
+/// 主窗口收到关闭请求时的最终动作（P3-006）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// 放行关闭，退出应用并执行既有清理
+    Exit,
+    /// 最小化到任务栏保持后台运行
+    Minimize,
+    /// 隐藏到系统托盘保持后台运行
+    HideToTray,
+}
+
+/// 解析关闭行为：显式退出优先放行；`MinimizeToTray` 在托盘不可用时回退 `Minimize`（不困住用户）。
+pub fn resolve_close_action(
+    close_behavior: CloseBehavior,
+    tray_available: bool,
+    explicit_exit: bool,
+) -> CloseAction {
+    if explicit_exit {
+        return CloseAction::Exit;
+    }
+    match close_behavior {
+        CloseBehavior::Exit => CloseAction::Exit,
+        CloseBehavior::Minimize => CloseAction::Minimize,
+        CloseBehavior::MinimizeToTray if tray_available => CloseAction::HideToTray,
+        CloseBehavior::MinimizeToTray => CloseAction::Minimize,
+    }
+}
+
 /// 进程内关闭行为状态与本次启动信息（Tauri managed state）。
 pub struct BasicSettingsManager {
     close_behavior: RwLock<CloseBehavior>,
@@ -83,21 +111,35 @@ pub fn load_settings(db: &Database) -> BasicSettings {
 }
 
 /// 组合界面所需的基础设置状态（关闭行为 + 真实开机启动状态 + 本次启动信息）。
+///
+/// `tray_available` 来自真实托盘状态（P3-006）；当关闭行为为 `minimize_to_tray` 而托盘
+/// 不可用时，在 `message` 中提示实际按最小化主窗口处理。
 pub fn get_state(
     manager: &BasicSettingsManager,
     backend: &dyn AutostartBackend,
     exe: &Path,
+    tray_available: bool,
 ) -> BasicSettingsState {
     let autostart = autostart::status(backend, exe);
-    let message = if !autostart.supported {
-        Some("当前平台不支持开机启动设置（仅支持 Windows 当前用户注册表）。".to_string())
+    let mut messages: Vec<String> = Vec::new();
+    if !autostart.supported {
+        messages.push("当前平台不支持开机启动设置（仅支持 Windows 当前用户注册表）。".to_string());
     } else if autostart.stale {
-        Some(
+        messages.push(
             "检测到开机启动项指向其他程序路径（程序可能已移动或升级），可点击「修复开机启动」写入当前路径。"
                 .to_string(),
-        )
-    } else {
+        );
+    }
+    if manager.close_behavior() == CloseBehavior::MinimizeToTray && !tray_available {
+        messages.push(
+            "系统托盘当前不可用，关闭主窗口时按「最小化主窗口」处理（保持后台运行，可从任务栏恢复）。"
+                .to_string(),
+        );
+    }
+    let message = if messages.is_empty() {
         None
+    } else {
+        Some(messages.join(" "))
     };
 
     BasicSettingsState {
@@ -105,8 +147,7 @@ pub fn get_state(
         autostart,
         launch: manager.launch_info(),
         startup_args: launch::supported_args(),
-        // 系统托盘（P3-006）尚未接入，当前不提供「最小化到托盘」
-        tray_available: false,
+        tray_available,
         message,
         updated_at_ms: now_ms(),
     }
@@ -195,7 +236,7 @@ mod tests {
         let launch = LaunchOptions::default();
         let manager = BasicSettingsManager::load(&db, launch);
         let backend = FakeBackend::new(None);
-        let state = get_state(&manager, &backend, &exe());
+        let state = get_state(&manager, &backend, &exe(), false);
 
         assert_eq!(state.close_behavior, CloseBehavior::Exit);
         assert_eq!(state.autostart.enabled, false);
@@ -243,7 +284,7 @@ mod tests {
         let reloaded = BasicSettingsManager::load(&db, LaunchOptions::default());
         assert_eq!(reloaded.close_behavior(), CloseBehavior::Minimize);
         assert_eq!(
-            get_state(&reloaded, &FakeBackend::new(None), &exe()).close_behavior,
+            get_state(&reloaded, &FakeBackend::new(None), &exe(), true).close_behavior,
             CloseBehavior::Minimize
         );
 
@@ -298,7 +339,7 @@ mod tests {
         let manager = BasicSettingsManager::load(&db, launch);
 
         let backend = FakeBackend::new(Some("\"C:\\Old\\lanbridge.exe\" --autostart"));
-        let stale_state = get_state(&manager, &backend, &exe());
+        let stale_state = get_state(&manager, &backend, &exe(), false);
         assert!(stale_state.autostart.enabled);
         assert!(stale_state.autostart.stale);
         assert!(stale_state.message.as_deref().unwrap().contains("修复开机启动"));
@@ -312,7 +353,7 @@ mod tests {
         // 通过服务启用 / 修复 → 状态一致；再次关闭 → 移除
         let repaired = set_autostart(&backend, &exe(), true).expect("repair");
         assert!(repaired.enabled && repaired.matches_current && !repaired.stale);
-        let state = get_state(&manager, &backend, &exe());
+        let state = get_state(&manager, &backend, &exe(), false);
         assert!(state.message.is_none());
         assert!(state.autostart.enabled && state.autostart.matches_current);
 
@@ -333,6 +374,90 @@ mod tests {
             Some("\"C:\\Old\\lanbridge.exe\" --autostart")
         );
 
+        drop(manager);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_close_action_covers_all_combinations() {
+        use CloseAction::{Exit, HideToTray, Minimize};
+
+        // 显式退出优先于任何关闭行为与托盘可用性
+        for behavior in [
+            CloseBehavior::Exit,
+            CloseBehavior::Minimize,
+            CloseBehavior::MinimizeToTray,
+        ] {
+            for tray in [false, true] {
+                assert_eq!(
+                    resolve_close_action(behavior, tray, true),
+                    Exit,
+                    "显式退出应放行：{behavior:?} tray={tray}"
+                );
+            }
+        }
+
+        assert_eq!(resolve_close_action(CloseBehavior::Exit, false, false), Exit);
+        assert_eq!(resolve_close_action(CloseBehavior::Exit, true, false), Exit);
+        assert_eq!(
+            resolve_close_action(CloseBehavior::Minimize, false, false),
+            Minimize
+        );
+        assert_eq!(
+            resolve_close_action(CloseBehavior::Minimize, true, false),
+            Minimize
+        );
+        assert_eq!(
+            resolve_close_action(CloseBehavior::MinimizeToTray, true, false),
+            HideToTray
+        );
+        // 托盘不可用时回退最小化到任务栏，不困住用户
+        assert_eq!(
+            resolve_close_action(CloseBehavior::MinimizeToTray, false, false),
+            Minimize
+        );
+    }
+
+    #[test]
+    fn minimize_to_tray_persists_and_reports_tray_unavailable_fallback() {
+        let (dir, db) = temp_db("basic-tray");
+        let manager = BasicSettingsManager::load(&db, LaunchOptions::default());
+        let backend = FakeBackend::new(None);
+
+        save_settings(
+            &db,
+            &manager,
+            &BasicSettings {
+                close_behavior: CloseBehavior::MinimizeToTray,
+            },
+        )
+        .expect("save minimize_to_tray");
+        assert_eq!(manager.close_behavior(), CloseBehavior::MinimizeToTray);
+
+        let raw = settings_db::get_setting(&db, BASIC_SETTINGS_KEY)
+            .expect("read raw")
+            .expect("row present");
+        assert_eq!(raw, r#"{"closeBehavior":"minimize_to_tray"}"#);
+
+        // 重启加载后保持
+        let reloaded = BasicSettingsManager::load(&db, LaunchOptions::default());
+        assert_eq!(reloaded.close_behavior(), CloseBehavior::MinimizeToTray);
+
+        // 托盘可用：无回退提示
+        let with_tray = get_state(&reloaded, &backend, &exe(), true);
+        assert_eq!(with_tray.close_behavior, CloseBehavior::MinimizeToTray);
+        assert!(with_tray.tray_available);
+        assert!(with_tray.message.is_none());
+
+        // 托盘不可用：提示实际按最小化主窗口处理
+        let without_tray = get_state(&reloaded, &backend, &exe(), false);
+        assert!(!without_tray.tray_available);
+        let message = without_tray.message.expect("应提示托盘不可用回退");
+        assert!(message.contains("系统托盘当前不可用"));
+        assert!(message.contains("最小化主窗口"));
+
+        drop(reloaded);
         drop(manager);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

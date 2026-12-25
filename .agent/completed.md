@@ -4,6 +4,18 @@
 
 ---
 
+## P3-006 · 2026-12-25 · 系统托盘
+
+- **任务卡**：`.agent/tasks/P3-006-system-tray.md`
+- **范围**：Tauri 2 原生系统托盘（仅 Windows）与右键原生菜单（显示主窗口、核心状态与启停、系统代理状态与启停、最近托盘操作错误项、退出 LanBridge）；关闭行为扩展 `minimize_to_tray`（占隐藏到托盘，托盘不可用回退最小化）与 `resolve_close_action`；托盘显式退出标志通道（退出不被关闭拦截、走 `RunEvent::Exit` 清理）；托盘状态 1.5 s 同步去重与 `get_tray_state` 只读诊断；系统关机 / 注销沿用 tao `WM_ENDSESSION → process::exit(0)` 语义并端到端验证（关闭 I-024）。
+- **Rust**：`Cargo.toml` `tauri` 启用 `tray-icon` / `image-png`；`models/basic.rs` `CloseBehavior::MinimizeToTray`；`models/tray.rs` `TraySnapshot`；`basic/service.rs` `CloseAction` / `resolve_close_action` / `get_state(..., tray_available)` 回退提示；`system/tray.rs`（`TrayState`、菜单 id 常量、`parse_menu_action`、`truncate_chars`、`menu_error_label`、`build_snapshot`、`init` / `init_windows`、`show_main_window`、`request_exit`、`run_tray_action` / `execute_action` 复用 `start_mihomo` / `stop_mihomo` / `enable_system_proxy` / `disable_system_proxy`、`read_snapshot` / `refresh_and_apply`、`spawn_sync_loop`、`apply_snapshot`）；`commands/tray.rs` `get_tray_state`；`commands/basic.rs` 取 `State<TrayState>::is_available()`；`lib.rs` 托管 `TrayState`、初始化托盘与同步循环（失败不阻断）、`on_window_event` 按 `resolve_close_action` 分支 `Exit` / `Minimize` / `HideToTray`、注册 `get_tray_state`。
+- **前端**：`types/basic.ts` `CloseBehavior` 增 `minimize_to_tray`；`features/settings/BasicSettingsSection.tsx` 关闭行为第三项「最小化到系统托盘」（`sm:grid-cols-3`、托盘不可用禁用并说明回退、`close-option-minimize_to_tray`）、真实托盘状态说明并移除 P3-006 占位。
+- **测试**：`cargo check --lib` 0 warning；`cargo test --lib` **233 passed / 0 failed**（新增 11 项：`models::basic` 1、`basic::service` 2、`system::tray` 8）；`pnpm typecheck`、`pnpm build` 通过。
+- **桌面端整体验证**（桌面会话 + CDP + 真实 Mihomo v1.19.35 + 真实注册表 + 真实托盘图标 / 原生菜单，`E:/WorkBuddy/2026-12-22-16-51-19/p3-006-e2e/results.json`、`run7.out`）：**23 / 23 通过**、0 控制台错误、截图 01–03：`trayAvailable=true` 与第三项可选 → 右键托盘原生菜单（`WM_USER_TRAYICON + WM_RBUTTONUP` + `MN_GETHMENU` 读项）→ 点击「启动核心」真实就绪且菜单 / tooltip 更新 → 点击「启用系统代理」真实写入 `127.0.0.1:7893` 且状态文件一致 → 点击「关闭系统代理」按原始快照恢复并删状态文件 → 设置页保存 `minimize_to_tray` → 关闭窗口隐藏（`IsWindowVisible=false`）、应用 / 核心同 PID 就绪、代理仍接管 → 隐藏态左键托盘 / 菜单「显示主窗口」恢复可见并前台 → 隐藏 + 接管中托盘「退出 LanBridge」应用退出、核心终止、代理恢复、无残留 → 重启持久化且窗口正常可见 → 接管中外部改代理显示冲突 / 禁用并提示设置页、不覆盖外部值 → 冲突清理后回到未接管 → 端口 7890 被占点击「启动核心」失败：`lastError` 可读、菜单错误项「上次操作失败：…」禁用、不写注册表 / 状态文件；释放后成功清除错误 → `minimize` / `exit` / `--minimized` 行为回归 → 向 `Tauri Window` 与 `Tao Thread Event Target` 投递 `WM_ENDSESSION(1)`（`posted=2`）进程直接退出、核心随 Job Object 终止、无残留 → 无进程、Run 无残留、系统代理与原始快照一致。测试后真实用户 AppData 已恢复并逐文件比对一致；缓存与临时启动器 / 探测脚本已清理。
+- **遗留 / 限制**：`tray.error` 因 muda 无 `set_visible` 恒显示为只读状态项（正常 / 截断失败）；`--autostart` / `--minimized` 不自动进托盘；系统关机清理依赖下次启动恢复（未 hook WndProc）；I-023（StartupApproved 未检测）仍 OPEN（低）；I-019 仍 OPEN（低）。
+
+---
+
 ## P3-005 · 2026-12-25 · 开机启动与关闭行为
 
 - **任务卡**：`.agent/tasks/P3-005-autostart-close.md`

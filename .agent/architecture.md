@@ -1,6 +1,6 @@
 # 架构说明 — LanBridge
 
-> 当前文档描述 P3-005 基础设置完成时的真实代码结构（2026-12-25）；后续任务随实现更新。
+> 当前文档描述 P3-006 系统托盘完成时的真实代码结构（2026-12-25）；后续任务随实现更新。
 
 ## 1. 三层架构
 
@@ -22,7 +22,7 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-## 2. 前端结构（P3-005 实际）
+## 2. 前端结构（P3-006 实际）
 
 | 路径 | 职责 |
 |---|---|
@@ -45,7 +45,7 @@
 | `src/features/logs/LogsPage.tsx` | 核心日志页：最近 500 条、2s 自动刷新开关、关键词过滤、落盘路径/大小、加载/失败/空/无匹配状态 |
 | `src/features/profiles/ProfilesPage.tsx` | 配置页：本地 YAML / 远程订阅导入卡片（文件读取、5 MB 前端预检、自动更新档位）、配置列表（骨架/错误重试/空态；启用/停用/立即更新/重命名/删除二次确认；来源/启用/自动更新徽标、脱敏地址、缺凭据与 `lastError` 提示）、运行配置备份（时间/大小/恢复二次确认）、页面级 success/warning `notice`（`restartRequired` 提示重启核心）与 `ErrorBanner` |
 | `src/features/settings/SettingsPage.tsx` | 设置页：`PageHeader`「P2 · 系统代理 / P3 · 基础设置 / DNS / TUN」+ `BasicSettingsSection` 基础设置区块（P3-005：当前用户 Run 开机启动、关闭行为、启动参数）+ 真实「系统代理」区块（状态徽标、当前系统代理 / 本应用应用地址 / 原始设置快照 / 核心状态、启用 / 关闭按钮按 `canEnable` / `canDisable` 禁用并解释、PAC 临时清空警告、冲突 `role=alert` 面板含「放弃接管」/「重试」、操作失败 `role=alert`、非冲突 message 横幅）+ `DnsSettingsSection` 网络设置区块 + `TunSettingsSection` TUN 模式区块（Basic → SystemProxy → Dns → Tun）+「其余设置（未开放）」占位卡片（代理与核心设置 / 数据与维护），不展示假开关 |
-| `src/features/settings/BasicSettingsSection.tsx` | 基础设置区块（P3-005）：开机启动状态徽标与摘要（未启用 / 已启用 / 需修复 / 读取失败 / 当前平台不支持）、注册表位置 / 值名称 / 当前程序路径 / 期望启动命令 / 注册表当前值、启用 / 修复 / 关闭按钮（进行中状态与禁用规则）、stale 提示与读取失败错误、关闭行为两个可点选项卡（`close-option-exit` / `close-option-minimize`，`aria-pressed`）、本次启动信息（启动方式 / 启动时最小化 / 识别参数）、支持的启动参数表、P3-006 托盘说明、操作错误与刷新；`data-testid`：`basic-settings-section`、`basic-status-badge`、`autostart-block`、`close-behavior-block`、`launch-info-block`、`basic-action-error`；全部操作带 `aria-label` |
+| `src/features/settings/BasicSettingsSection.tsx` | 基础设置区块（P3-005 / P3-006）：开机启动状态徽标与摘要（未启用 / 已启用 / 需修复 / 读取失败 / 当前平台不支持）、注册表位置 / 值名称 / 当前程序路径 / 期望启动命令 / 注册表当前值、启用 / 修复 / 关闭按钮（进行中状态与禁用规则）、stale 提示与读取失败错误、关闭行为三个可点选项卡（`close-option-exit` / `close-option-minimize` / `close-option-minimize_to_tray`，`aria-pressed`，第三项「最小化到系统托盘」托盘不可用时禁用并说明回退）、本次启动信息（启动方式 / 启动时最小化 / 识别参数）、支持的启动参数表、真实托盘状态说明（可用 → 左键显示主窗口 / 右键菜单启停核心与系统代理并退出；不可用 → 最小化到托盘按最小化主窗口处理）、操作错误与刷新；`data-testid`：`basic-settings-section`、`basic-status-badge`、`autostart-block`、`close-behavior-block`、`launch-info-block`、`basic-action-error`；全部操作带 `aria-label` |
 | `src/features/settings/DnsSettingsSection.tsx` | DNS 与 Fake-IP 设置区块（P3-002）：来源徽标（DNS 覆写生效 / 跟随订阅 DNS / 内核默认 DNS）、启用覆写开关意向与取消勾选说明、DNS 模式 / 监听地址 / Fake-IP 网段 / IPv6、默认 DNS / Nameserver / Fallback / Fake-IP 过滤文本域（每行一个）、Nameserver 策略动态行（域名 + 服务器 + 添加 / 删除）、保存 / 关闭覆写、成功 / 失败提示、需重启横幅与「重启核心」、说明；`aria-label` 覆盖全部字段与操作；未编辑时跟随后端状态、编辑中不覆盖 |
 | `src/features/proxies/ProxiesPage.tsx` | 代理页：真实代理组卡片（类型徽标、可手动切换 / 由核心自动选择、当前选择；Selector 成员点击切换与切换中状态；非 Selector 只读）、节点列表（搜索名称 / 服务器、协议筛选、按延迟排序、单测 / 批量测速、延迟语义分档与未测试状态、失败原因）、未运行 / 未就绪 / 骨架 / 失败重试 / 空配置引导状态与底部说明 |
 | `src/features/rules/RulesPage.tsx` | 规则页（P3-001 / P3-003）：状态概览（启用配置、用户规则数 / 启用数含进程规则、订阅规则数、最终兜底策略、未配置 `MATCH` 警告、需重启横幅与「重启核心」按钮）、`ProcessRulesSection` 进程分流区块、新增 / 编辑规则表单（7 类手动规则、匹配内容、策略 datalist `rule-policy-options`、`no-resolve`、保存后启用）、用户规则列表（复选框启停、上移 / 下移、编辑、删除二次确认、规则语法；`MATCH` 恒在末尾）、最终兜底策略卡片、导入（粘贴 / 选择文件，逐行校验含行号）与导出（仅启用规则按生效顺序，复制 / 下载 .yaml）、订阅规则只读列表、校验配置按钮、加载骨架 / 错误 / 空状态与 success / warning 提示 |
@@ -67,7 +67,8 @@
 - **P3-001 现状**：规则页状态只来自 `get_rules_state`（SQLite 规则 + 当前启用配置订阅规则 + 策略建议 + 运行配置对比结果）；规则写操作全部在 Rust `rules/service.rs` 内完成「真实 `mihomo -t` → DB 事务 → `override.yaml` → 备份替换 `config.yaml`」，前端 mutation 仅在 `onSettled` 刷新状态并展示 `restartRequired` / 提示重启核心；规则导出文本由后端生成，前端不直接读写 YAML 文件。
 - **P3-002 现状**：DNS 设置区块只来自 `get_dns_state`（`override.yaml` `dns` 段 + 默认值 + 启用配置 / 订阅 DNS 检测 + 核心运行 / 重启需求）；保存 / 关闭全部在 Rust `dns/service.rs` 内完成「应用层校验 → 渲染 `override.yaml`（保留 `rules` 与未知键）→ 合成 → 真实 `mihomo -t` → 备份替换 `config.yaml`」，前端不直接读写 YAML 文件；`override.yaml` 的规则与 DNS 写路径共用 `profiles::service::override_lock()` 互斥。
 - **P2-004 现状**：系统代理状态只来自 `get_system_proxy_status`（设置页与仪表盘卡片共用 `useSystemProxyStatus` 2.5s 轮询，按钮禁用依据后端 `canEnable` / `canDisable` 并展示原因）；启用 / 关闭 / 放弃接管经 IPC mutation 后刷新系统代理状态与核心运行状态；`AutoConfigURL` 原文与凭据永不进入前端。
-- **P3-005 现状**：基础设置区块状态只来自 `get_basic_settings_state`（10 s 轮询；`closeBehavior` 来自 SQLite `app_settings` 与进程内管理器，开机启动状态每次读取当前用户 Run 注册表并与当前 exe 比对，启动信息来自本次命令行参数、`startupArgs` 来自 Rust 解析器定义，`trayAvailable` 恒 false 直到 P3-006）；启用 / 修复 / 关闭开机启动经 `set_autostart_enabled` 在 Rust 侧写删注册表并回读校验，关闭行为经 `save_basic_settings` 先写 SQLite 成功后更新内存，下一次窗口关闭事件立即生效；前端不直接读写注册表或数据库。窗口关闭拦截在 Rust `on_window_event` 完成（`minimize` → 最小化保持运行；`exit` → 放行沿用退出清理），`--autostart` / `--minimized` 的启动最小化也只在 Rust `setup` 中执行。
+- **P3-005 现状**：基础设置区块状态只来自 `get_basic_settings_state`（10 s 轮询；`closeBehavior` 来自 SQLite `app_settings` 与进程内管理器，开机启动状态每次读取当前用户 Run 注册表并与当前 exe 比对，启动信息来自本次命令行参数、`startupArgs` 来自 Rust 解析器定义，`trayAvailable` 来自真实 `TrayState`，P3-006 起）；启用 / 修复 / 关闭开机启动经 `set_autostart_enabled` 在 Rust 侧写删注册表并回读校验，关闭行为经 `save_basic_settings` 先写 SQLite 成功后更新内存，下一次窗口关闭事件立即生效；前端不直接读写注册表或数据库。窗口关闭拦截在 Rust `on_window_event` 完成（`resolve_close_action`：`minimize` → 最小化保持运行；`minimize_to_tray` → 托盘可用时隐藏窗口、不可用回退最小化；`exit` 或显式退出 → 放行沿用退出清理），`--autostart` / `--minimized` 的启动最小化也只在 Rust `setup` 中执行。
+- **P3-006 现状**：系统托盘图标、原生菜单、tooltip 与菜单项文本 / 启用状态全部由 Rust `system/tray.rs` 在 Windows 桌面会话维护（左键显示主窗口、右键原生菜单；约 1.5 s 状态同步仅在快照变化时更新）；菜单动作直接复用 `commands::mihomo::{start_mihomo, stop_mihomo}` 与 `commands::system::{enable_system_proxy, disable_system_proxy}`，不绕过后端不变量。前端仅通过 `get_basic_settings_state` 读取 `trayAvailable` 与托盘不可用提示，不轮询 `get_tray_state`（该命令只读、供诊断与端到端验证）。
 - **P3-004 现状**：设置页 TUN 区块只来自 `get_tun_state`（3 s 轮询；平台支持、Wintun 驱动、`uiElevated` / `coreElevated` / `helperRunning`、适配器 / 默认路由探测、固定参数、`notice` 恢复提示）；启用 / 关闭经 `enable_tun` / `disable_tun` 两个 async 命令，Rust 侧完成提权 helper 启动、真实 `mihomo -t`、备份替换与失败回滚，前端仅展示结果、确认面板与错误，不直接操作服务 / 适配器 / 配置；`ProxiesPage` 通过 `use-proxies` 轮询 `get_mihomo_proxies`（3s），测速与切换 mutation 刷新视图与核心运行状态；节点与延迟全部来自运行中 Mihomo，未测节点显示「未测试」而非 0 ms；切换后的选择由核心 `store-selected` 持久化。`src/types/proxy.ts` 与 Rust 模型对应；业务数据以后端 + SQLite / 核心为唯一事实来源，前端不做本地副本写回（测速结果仅作为会话内展示缓存，核心未就绪即清空）。
 
 ### 路由表
@@ -83,7 +84,7 @@
 | `/logs` | 日志 | P1（核心日志已接入；应用/操作日志后续接入） |
 | `/settings` | 设置 | P2 / P3（基础设置：开机启动 / 关闭行为 / 启动参数、系统代理真实管理、DNS 与 Fake-IP 覆写设置、TUN 模式已接入；其余设置后续阶段开放） |
 
-## 3. Rust 桌面服务层（P3-005 实际）
+## 3. Rust 桌面服务层（P3-006 实际）
 
 ```text
 src-tauri/
@@ -92,11 +93,12 @@ src-tauri/
 ├─ migrations/0003_process_rules.sql  process_rules 表（仅 PROCESS-NAME / PROCESS-PATH、名称 / 路径约束、排序索引）+ 迁入旧 routing_rules 进程行并双表 ROW_NUMBER() 重排 sort_order
 ├─ src/
 ├─ main.rs            仅调用 lanbridge_lib::run()（release 隐藏控制台）
-├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → 创建 `BasicSettingsManager::load(&database, LaunchOptions::from_args(...))` 并 `app.manage`（P3-005，启动参数 `--autostart` / `--minimized` 时在窗口就绪后最小化主窗口，未就绪每 80 ms 重试最多 20 次）→ 创建 `TunNoticeState` 并执行 `tun::service::recover_on_startup`（清理遗留 TUN 覆写并记录恢复提示）→ reconcile_startup_config → SystemProxyManager::new + startup_recovery（崩溃兜底恢复 / 释放，日志）→ manage(Database) / manage(TunNoticeState) / manage(SystemProxyManager)（失败中止启动）+ 后台 auto_update_loop + `on_window_event`（主窗口 `CloseRequested`：`CloseBehavior::Minimize` → `api.prevent_close()` + `window.minimize()`；`Exit` 放行）+ invoke_handler（含基础设置 3 命令、系统代理 4 命令、规则 9 命令、DNS 3 命令、进程 6 命令与 TUN 3 命令）；`run()` 开头检测 `--lanbridge-tun-helper` 并直接进入 helper 入口（不创建 Tauri 应用），随后解析 `LaunchOptions`；RunEvent::Exit 先 restore_on_exit → clear_tun_on_exit（静默移除 `override.yaml` 的 `tun` 段）→ MihomoProcessManager::shutdown
+├─ lib.rs             Builder：manage(MihomoProcessManager) + setup 解析 app_data_dir 并 Database::open → 创建 `BasicSettingsManager::load(&database, LaunchOptions::from_args(...))` 并 `app.manage`（P3-005，启动参数 `--autostart` / `--minimized` 时在窗口就绪后最小化主窗口，未就绪每 80 ms 重试最多 20 次）→ 创建 `TunNoticeState` 并执行 `tun::service::recover_on_startup`（清理遗留 TUN 覆写并记录恢复提示）→ reconcile_startup_config → SystemProxyManager::new + startup_recovery（崩溃兜底恢复 / 释放，日志）→ manage(Database) / manage(TunNoticeState) / manage(SystemProxyManager)（失败中止启动）→ `app.manage(TrayState::default())` 后调用 `tray::init(app.handle())`（成功启动 `tray::spawn_sync_loop`，失败仅 eprintln，不阻断启动）→ 后台 auto_update_loop + `on_window_event`（主窗口 `CloseRequested` 经 `resolve_close_action(close_behavior, tray_available, explicit_exit)`：`Exit` 放行；`Minimize` → `api.prevent_close()` + `window.minimize()`；`HideToTray` → `api.prevent_close()` + `window.hide()`）+ invoke_handler（含基础设置 3 命令、托盘 1 命令、系统代理 4 命令、规则 9 命令、DNS 3 命令、进程 6 命令与 TUN 3 命令）；`run()` 开头检测 `--lanbridge-tun-helper` 并直接进入 helper 入口（不创建 Tauri 应用），随后解析 `LaunchOptions`；RunEvent::Exit 先 restore_on_exit → clear_tun_on_exit（静默移除 `override.yaml` 的 `tun` 段）→ MihomoProcessManager::shutdown
 ├─ commands/
 │  ├─ mod.rs          命令白名单说明
 │  ├─ app.rs          get_app_info（应用元数据）、get_backend_health（运行时长）
-│  ├─ basic.rs        get_basic_settings_state、save_basic_settings(settings: BasicSettings)、set_autostart_enabled(enabled: bool)（P3-005）
+│  ├─ basic.rs        get_basic_settings_state、save_basic_settings(settings: BasicSettings)、set_autostart_enabled(enabled: bool)（P3-005；读取 `State<TrayState>::is_available()` 传入真实托盘可用性，P3-006）
+│  ├─ tray.rs         get_tray_state（async，只读实时 `TraySnapshot`，供诊断与端到端验证；P3-006）
 │  ├─ mihomo.rs       get_mihomo_core_info、get_mihomo_ports、check_mihomo_ports、prepare_mihomo_config（复用 ensure_runtime_config）、start_mihomo（运行配置启用 TUN 时自动走提权后端，P3-004）、stop_mihomo（终止核心前调用 restore_before_core_stop 与 clear_tun_config_on_core_stop）、get_mihomo_status、get_mihomo_runtime_status、get_mihomo_logs、get_mihomo_proxies、test_proxy_delay、test_proxies_delay、select_proxy（P2-003）、系统代理恢复编排（P2-004）
 │  ├─ system.rs       get_system_proxy_status、enable_system_proxy、disable_system_proxy、forget_system_proxy_management；core_availability 复用 runtime::query_runtime 取真实运行 / 就绪与 mixedPort（缺失回退 MihomoPorts::default().mixed），启用地址 127.0.0.1:<mixed>（P2-004）
 │  ├─ profiles.rs     list_profiles、rename_profile、delete_profile、import_local_profile、import_remote_profile、enable_profile、disable_profile、refresh_profile、list_config_backups、restore_config_backup（P2-002）
@@ -115,6 +117,7 @@ src-tauri/
 │  ├─ dns.rs          DnsPolicyEntry、DnsSettings（默认 fake-ip / 127.0.0.1:1053 / 198.18.0.1/16）、DnsState、DnsSaveResult（camelCase，P3-002）
 │  ├─ process.rs      ProcessRule、LocalProcess（path 可空）、LocalProcessList（camelCase，P3-003）
 │  ├─ tun.rs          WintunStatus、TunState（平台支持、驱动检查、权限、适配器 / 默认路由探测、固定参数、恢复提示；camelCase，不含 Secret 与配置原文，P3-004）
+│  ├─ tray.rs         TraySnapshot（available / tooltip / coreStatusLabel / coreActionLabel / coreActionEnabled / proxyStatusLabel / proxyActionLabel / proxyActionEnabled / lastError / updatedAtMs；camelCase，P3-006）
 │  └─ system.rs       SystemProxyStatus（platformSupported / managedByApp / enabled / appliedActive / currentProxyServer? / appliedAddress? / appliedAtMs? / snapshotAtMs? / conflict / hasAutoConfigUrl / disabledAutoConfig / coreRunning / coreReady / canEnable / canDisable / message?；camelCase，不含 AutoConfigURL 原文与凭据）
 ├─ geodata.rs         内置 GeoIP / GeoSite 数据（`resources/geodata/geoip.metadb`、`geosite.dat`，`include_bytes!` 编译进二进制）；`ensure_installed(working_dir)` 幂等写入（已存在且大小一致跳过，大小不一致视为不完整文件原子覆盖修复），供 `profiles/validate.rs::validate_with_mihomo` 与核心启动前（`mihomo/process.rs::prepare_core`、`commands/mihomo.rs::prepare_mihomo_config`）调用，避免 `GEOIP` / `GEOSITE` 配置在 `-t` / 启动时联网下载 geodata（修复 I-015，D-034）
 ├─ mihomo/binary.rs   Sidecar 定位、SHA-256 校验、`-v` 版本探测（`hidden_command` 隐藏控制台）
@@ -162,9 +165,10 @@ src-tauri/
 ├─ basic/
 │  ├─ mod.rs          P3-005 基础设置模块入口（launch / service）
 │  ├─ launch.rs       LaunchOptions::from_args（--autostart / --minimized，大小写不敏感、忽略未知参数）、minimized_on_launch、launch_info、supported_args
-│  └─ service.rs      BasicSettingsManager（RwLock<CloseBehavior> + LaunchOptions，DB 加载非法内容回退 exit）、get_state（组合真实注册表状态 / 关闭行为 / 启动信息 / trayAvailable=false）、save_settings（先写 app_settings 成功后更新内存）、set_autostart
+│  └─ service.rs      BasicSettingsManager（RwLock<CloseBehavior> + LaunchOptions，DB 加载非法内容回退 exit）、CloseAction::{Exit, Minimize, HideToTray}、resolve_close_action（显式退出优先；MinimizeToTray 托盘不可用回退 Minimize，P3-006）、get_state（组合真实注册表状态 / 关闭行为 / 启动信息 / 真实 tray_available，MinimizeToTray 且托盘不可用时 message 提示回退）、save_settings（先写 app_settings 成功后更新内存）、set_autostart
 ├─ system/
-│  ├─ mod.rs          P2-004 系统代理、P3-004 权限 / TUN 探测（elevation / tun）、P3-005 开机启动（autostart）；托盘为 P3-006
+│  ├─ mod.rs          P2-004 系统代理、P3-004 权限 / TUN 探测（elevation / tun）、P3-005 开机启动（autostart）、P3-006 系统托盘（tray）
+│  ├─ tray.rs         TRAY_ID / 菜单 id 常量（tray.show / core.status / core.toggle / proxy.status / proxy.toggle / error / exit）、TrayState（available / explicit_exit / action_in_flight / last_error / handles）、parse_menu_action、truncate_chars、menu_error_label、build_snapshot（纯函数）、init / init_windows（TrayIconBuilder + 原生菜单，左键仅显示窗口、右键弹菜单，仅 Windows，失败不阻断）、show_main_window、request_exit（置显式退出后 app.exit(0)）、run_tray_action（防重入 + async 复用 start/stop_mihomo 与 enable/disable_system_proxy 并在实时状态上重新决策）、read_snapshot / refresh_and_apply、spawn_sync_loop（1.5 s，内容去重）、apply_snapshot（run_on_main_thread 更新 tooltip / 菜单文本 / 启用状态 / 错误项）（P3-006）
 │  ├─ autostart.rs    AutostartBackend trait、WindowsRunBackend（Win32 Registry API 读写删 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下值 LanBridge，`REG_SZ` `"<exe>" --autostart`，缺失键 / 值返回 None）、expected_command、status（enabled / matchesCurrent / stale / entryCommand / expectedCommand / currentExe / error，大小写不敏感）、set_enabled（启用先读一致则跳过，否则写入并回读校验；读取失败仍尝试覆盖修复损坏类型；禁用删除并回读确认；失败返回可读错误且不破坏原值）、system_backend；FakeBackend + 临时键测试（P3-005）
 │  ├─ proxy.rs        ProxySettingsBackend（read/write/delete/notify_changed）、WindowsRegistryBackend（windows-sys：HKCU Internet Settings 4 键读写 / 删除 + InternetSetOptionW 通知，非 Windows UnsupportedBackend）、SystemProxyManager（status/enable/disable/forget/restore_before_core_stop/restore_on_exit/startup_recovery）、<app_data>/system_proxy_state.json（version=1、backup 存在性快照、applied、appliedAtMs/snapshotAtMs 原子写）、写入失败回滚、currentProxyServer 脱敏；FakeBackend 测试不触碰真实 Internet Settings
 │  ├─ elevation.rs   is_elevated()（TokenElevation）、launch_elevated()（ShellExecuteExW "runas" + SEE_MASK_NOCLOSEPROCESS）、ElevationError（Cancelled / Unsupported / Failed）
@@ -183,7 +187,7 @@ src-tauri/
 3. `LogStore::record`：追加写入 `<data_dir>/mihomo/logs/core.log`（UTF-8 文本，超 2 MiB 轮转为 `core.log.1`），同时进入内存环形缓冲；写失败记录 `fileError` 并继续保留内存数据。
 4. 前端通过 `get_mihomo_logs(limit)` 读取内存缓冲快照（`MihomoLogsReport`，含 `entries`、`totalBuffered`、`limit`、`logFilePath`、`logFileSizeBytes`、`logFileError`、`capturedAtMs`）；只读内存，不解析历史文件（I-011）。
 
-### IPC 契约（P3-005）
+### IPC 契约（P3-006）
 
 | 命令 | 入参 | 返回 | 说明 |
 |---|---|---|---|
@@ -239,15 +243,16 @@ src-tauri/
 | `enable_tun` | 无（`AppHandle` 解析托管状态） | `AppResult<TunState>` | async；明确确认后请求管理员授权（`ShellExecuteExW("runas")` 启动提权 helper）；固定 TUN 段物化 `override.yaml` 并真实 `mihomo -t`、备份替换 `config.yaml`；停止旧核心 → 提权核心 → 20 s 内等待核心存活 + 日志无 `Start TUN listening error` + 适配器 Up + 默认路由指向 TUN；失败回滚覆写 / 运行配置并尽力恢复旧核心，返回可读错误；取消授权返回可读错误 |
 | `disable_tun` | 无（`AppHandle` 解析托管状态） | `AppResult<TunState>` | async；移除 `tun` 覆写并校验安装 → 停止提权核心 → 原本运行时重启普通核心（回收管理员权限）→ 5 s 内等待适配器 / 路由消失（超时以 message 提示）；未启用时幂等返回当前状态 |
 
-| `get_basic_settings_state` | 无 | `AppResult<BasicSettingsState { closeBehavior: "exit"\|"minimize", autostart: AutostartStatus { supported, enabled, matchesCurrent, stale, valueName, registryKey, entryCommand, expectedCommand, currentExe, startupArg, error }, launch: LaunchInfo { launchedViaAutostart, startedMinimized, launchFlags }, startupArgs: StartupArgInfo[], trayAvailable, message, updatedAtMs }>` | 只读组合关闭行为（进程内 / SQLite）、当前用户 Run 开机启动真实状态（每次读注册表并与当前 exe 比对）、本次启动参数与支持参数说明；`trayAvailable` 恒 false（P3-006 接入前）；不含凭据 |
-| `save_basic_settings` | `settings: BasicSettings { closeBehavior }` | `AppResult<BasicSettingsState>` | 关闭行为写 SQLite `app_settings` key `basic_settings`（`deny_unknown_fields`）成功后更新进程内状态并立即影响窗口关闭事件；失败返回「基础设置错误：…」 |
+| `get_basic_settings_state` | 无 | `AppResult<BasicSettingsState { closeBehavior: "exit"\|"minimize"\|"minimize_to_tray", autostart: AutostartStatus { supported, enabled, matchesCurrent, stale, valueName, registryKey, entryCommand, expectedCommand, currentExe, startupArg, error }, launch: LaunchInfo { launchedViaAutostart, startedMinimized, launchFlags }, startupArgs: StartupArgInfo[], trayAvailable, message, updatedAtMs }>` | 只读组合关闭行为（进程内 / SQLite）、当前用户 Run 开机启动真实状态（每次读注册表并与当前 exe 比对）、本次启动参数与支持参数说明、真实托盘可用性（`trayAvailable = TrayState::is_available()`，P3-006）；`MinimizeToTray` 且托盘不可用时 `message` 提示按最小化主窗口处理；不含凭据 |
+| `save_basic_settings` | `settings: BasicSettings { closeBehavior }` | `AppResult<BasicSettingsState>` | 关闭行为写 SQLite `app_settings` key `basic_settings`（`deny_unknown_fields`，接受 `minimize_to_tray`）成功后更新进程内状态并立即影响窗口关闭事件；失败返回「基础设置错误：…」 |
 | `set_autostart_enabled` | `enabled: boolean` | `AppResult<BasicSettingsState>` | 启用 / 修复：写入 `"<当前 exe>" --autostart` 并回读校验（已一致幂等；读取失败仍尝试覆盖修复损坏类型）；关闭：删除值并回读确认；返回最新完整状态；失败保留原值并返回可读错误 |
+| `get_tray_state` | 无（`AppHandle`） | `AppResult<TraySnapshot { available, tooltip, coreStatusLabel, coreActionLabel, coreActionEnabled, proxyStatusLabel, proxyActionLabel, proxyActionEnabled, lastError: string \| null, updatedAtMs }>` | async 只读：实时调用 `get_system_proxy_status` 组合 `TrayState` 的可用性 / 最近托盘操作错误构建快照；不修改托盘、不含敏感信息；用于诊断与端到端验证，前端不轮询（P3-006） |
 
 ### 安全配置
 
 - `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
 - `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
-- 依赖：`tauri 2`、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`；P3-003 增加 `Win32_System_Diagnostics_ToolHelp`；P3-004 增加 `Win32_UI_Shell` / `Win32_NetworkManagement_IpHelper` / `Win32_NetworkManagement_Ndis` / `Win32_Networking_WinSock` / `Win32_UI_WindowsAndMessaging` 等）；未引入 `tauri-plugin-sql`。
+- 依赖：`tauri 2`（P3-006 启用 `tray-icon` / `image-png` features 以创建原生托盘与嵌入图标）、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`；P3-003 增加 `Win32_System_Diagnostics_ToolHelp`；P3-004 增加 `Win32_UI_Shell` / `Win32_NetworkManagement_IpHelper` / `Win32_NetworkManagement_Ndis` / `Win32_Networking_WinSock` / `Win32_UI_WindowsAndMessaging` 等）；未引入 `tauri-plugin-sql`。
 
 ## 4. 数据流（P0 示例：后端状态展示）
 
@@ -328,10 +333,19 @@ src-tauri/
 ### 基础设置数据流（P3-005 已接入）
 
 1. 启动：`lib.rs::run` 在 helper 分支之后解析 `LaunchOptions`（`--autostart` / `--minimized`）；`setup` 中 `BasicSettingsManager::load(&database, launch_options)` 从 `app_settings` key `basic_settings` 读取 `{ "closeBehavior": "exit" | "minimize" }`（缺失 / 非法 JSON / 未知字段回退 `exit`），托管为状态；若 `minimized_on_launch()` 为真则把 `main` 窗口最小化（未就绪每 80 ms 重试，最多 20 次）。
-2. 设置页 `BasicSettingsSection` 经 `useBasicSettings`（10 s 轮询与手动刷新）调用 `get_basic_settings_state`：Rust 实时读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LanBridge` 值并与 `"<current_exe>" --autostart` 比对（`enabled / matchesCurrent / stale / entryCommand / expectedCommand / error`），组合关闭行为、本次启动信息（`launchedViaAutostart / startedMinimized / launchFlags`）与支持的启动参数列表；`trayAvailable` 在 P3-006 前恒 false。
+2. 设置页 `BasicSettingsSection` 经 `useBasicSettings`（10 s 轮询与手动刷新）调用 `get_basic_settings_state`：Rust 实时读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LanBridge` 值并与 `"<current_exe>" --autostart` 比对（`enabled / matchesCurrent / stale / entryCommand / expectedCommand / error`），组合关闭行为、本次启动信息（`launchedViaAutostart / startedMinimized / launchFlags`）、支持的启动参数列表与真实 `trayAvailable`（`TrayState::is_available()`，P3-006）。
 3. 开机启动操作：点击启用 / 修复 / 关闭 → `set_autostart_enabled(enabled)` → `system::autostart::set_enabled`：启用时若当前值已与期望一致则幂等跳过，否则经 Win32 Registry API 写入 `REG_SZ` 并回读校验（读取失败 / 类型损坏时仍尝试覆盖写入以修复）；关闭时删除值并回读确认；写入 / 校验失败返回可读错误且不破坏原值；返回最新 `BasicSettingsState`。单元测试使用 `FakeBackend` 与临时键 `HKCU\Software\LanBridge\TestAutostart`，不触碰真实 Run 键。
-4. 关闭行为：点击选项 → `save_basic_settings` → `database/settings.rs::set_setting` 原子 UPSERT 成功后 `BasicSettingsManager::set_close_behavior`（`RwLock`）即时生效。用户点击主窗口关闭 → `Builder::on_window_event` 捕获 `CloseRequested`：`Minimize` → `api.prevent_close()` + `window.minimize()`（应用、核心、系统代理与 TUN 继续运行，可从任务栏恢复）；`Exit` → 放行，窗口关闭触发 `RunEvent::Exit` 执行既有清理（恢复系统代理 → 清理 TUN 覆写 → `shutdown()` 核心）。
-5. 开机启动只拉起应用并最小化主窗口，不自动启动核心 / 接管系统代理 / 开启 TUN；`minimize` 到托盘（隐藏窗口）留待 P3-006 扩展 `CloseBehavior` 与显式退出标志（I-024）。
+4. 关闭行为：点击选项 → `save_basic_settings` → `database/settings.rs::set_setting` 原子 UPSERT 成功后 `BasicSettingsManager::set_close_behavior`（`RwLock`）即时生效。用户点击主窗口关闭 → `Builder::on_window_event` 捕获 `CloseRequested` → `resolve_close_action(close_behavior, tray_available, explicit_exit)`：`Minimize` → `api.prevent_close()` + `window.minimize()`（最小化到任务栏，应用、核心、系统代理与 TUN 继续运行）；`HideToTray` → `api.prevent_close()` + `window.hide()`（隐藏到系统托盘，P3-006）；`MinimizeToTray` 但托盘不可用回退 `Minimize`；`Exit` 或显式退出 → 放行，窗口关闭触发 `RunEvent::Exit` 执行既有清理（恢复系统代理 → 清理 TUN 覆写 → `shutdown()` 核心）。
+5. 开机启动只拉起应用并最小化主窗口，不自动启动核心 / 接管系统代理 / 开启 TUN；`minimize_to_tray` 在 P3-006 接入（托盘不可用回退最小化，`message` 提示）。
+
+### 系统托盘与关闭行为扩展数据流（P3-006 已接入）
+
+1. 启动：`setup` 在 `TrayState` 等状态就绪后调用 `system/tray::init`（仅 Windows 创建 `TrayIconBuilder` + 原生菜单；编译期嵌入 `icons/32x32.png`）；失败仅记录日志、`available=false`，不阻断启动；成功启动 `spawn_sync_loop`。左键 `TrayIconEvent::Click { Left, Up }` 仅 `show_main_window`（`show` → `unminimize` → `set_focus`），不弹菜单；右键弹原生菜单。
+2. 状态同步：每 1.5 s 读取 `get_system_proxy_status`（真实核心运行 / 就绪与系统代理接管 / 冲突 / 平台支持状态）→ `build_snapshot`（纯函数，含核心状态文案、核心操作项、系统代理状态 / 操作项、tooltip、错误项文案）→ `updatedAtMs` 置 0 后与上次内容比较 → 仅在变化时经 `app.run_on_main_thread(apply_snapshot)` 更新 tooltip、菜单项文本 / 启用状态 / 错误项；托盘不可用或已请求显式退出时循环退出。`get_tray_state` 实时计算同一快照供只读查询。
+3. 托盘动作：菜单事件 → `parse_menu_action` → `ShowWindow` 直接显示窗口；`Exit` 置 `explicit_exit` 后 `app.exit(0)`（`on_window_event` 放行，沿用 `RunEvent::Exit` 清理；置位后忽略其它托盘动作）；`ToggleCore` / `ToggleProxy` 经 `action_in_flight` 防重入后在 `tauri::async_runtime::spawn` 中重新读取实时 `SystemProxyStatus` 决定目标：核心运行 → `stop_mihomo`（先恢复系统代理 / 清 TUN 配置），否则 `start_mihomo`（启用 TUN 时走提权后端）；代理按 `can_disable` → `disable_system_proxy`（仅注册表等于应用写入值才按原始快照恢复），否则 `can_enable` → `enable_system_proxy`，冲突 / 不支持 / 未就绪返回可读错误且不写注册表。成功清 `last_error`，失败写入 `AppError` 文案；每次动作结束调用 `refresh_and_apply` 立即刷新菜单与 tooltip。
+4. 菜单错误状态项：muda `MenuItem` 无 `set_visible`，`tray.error` 恒显示为只读禁用项：无错误「最近托盘操作：正常」，有错误「上次操作失败：<单行 + 48 字符截断>」，完整错误经 `get_tray_state.lastError` 读取；不引入系统通知弹窗。
+5. 关闭行为扩展：`CloseBehavior::MinimizeToTray`（`minimize_to_tray`）在 `on_window_event` 按 `resolve_close_action` 隐藏到托盘（窗口从任务栏与 Alt-Tab 移除，核心 / 系统代理 / TUN 继续运行），可从托盘左键或菜单「显示主窗口」恢复；托盘不可用时回退最小化到任务栏并由 `get_basic_settings_state.message` 提示；`--autostart` / `--minimized` 语义保持最小化到任务栏。
+6. 系统关机 / 注销：沿用 tao 0.38 `WM_ENDSESSION(TRUE) → std::process::exit(0)`（不经过 `CloseRequested` 与 `RunEvent::Exit`，不阻塞关机）；清理由下次启动 `SystemProxyManager::startup_recovery` / `tun::service::recover_on_startup` 与 Job Object 兜底；未额外 hook WndProc（D-036）。
 
 ## 5. 构建与打包
 

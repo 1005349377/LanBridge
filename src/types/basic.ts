@@ -1,7 +1,7 @@
 /** 基础设置类型（对应 Rust `models/basic.rs`，P3-005） */
 
-/** 关闭主窗口时的行为 */
-export type CloseBehavior = "exit" | "minimize";
+/** 关闭主窗口时的行为（minimize_to_tray：隐藏到系统托盘，托盘不可用时实际按 minimize 处理） */
+export type CloseBehavior = "exit" | "minimize" | "minimize_to_tray";
 
 /** 当前用户 Run 注册表开机启动状态 */
 export interface AutostartStatus {
@@ -51,7 +51,7 @@ export interface BasicSettingsState {
   autostart: AutostartStatus;
   launch: LaunchInfo;
   startupArgs: StartupArgInfo[];
-  /** 系统托盘是否已就绪（P3-006 接入前为 false） */
+  /** 系统托盘是否已就绪（Windows 且托盘图标创建成功） */
   trayAvailable: boolean;
   /** 状态说明或警告 */
   message: string | null;

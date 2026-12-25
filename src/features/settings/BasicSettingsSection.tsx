@@ -37,7 +37,12 @@ const BASIC_TONE_CLASS: Record<BasicTone, string> = {
   neutral: "border-border bg-muted/40 text-muted-foreground",
 };
 
-const CLOSE_OPTIONS: { value: CloseBehavior; label: string; description: string }[] = [
+const CLOSE_OPTIONS: {
+  value: CloseBehavior;
+  label: string;
+  description: string;
+  requiresTray?: boolean;
+}[] = [
   {
     value: "exit",
     label: "退出应用",
@@ -48,6 +53,13 @@ const CLOSE_OPTIONS: { value: CloseBehavior; label: string; description: string 
     label: "最小化主窗口",
     description:
       "关闭主窗口改为最小化到任务栏，保持应用、核心、系统代理与 TUN 运行；可随时从任务栏恢复。",
+  },
+  {
+    value: "minimize_to_tray",
+    label: "最小化到系统托盘",
+    description:
+      "关闭窗口时隐藏到系统托盘，保持应用、核心、系统代理与 TUN 运行；可从托盘图标恢复或退出。",
+    requiresTray: true,
   },
 ];
 
@@ -355,11 +367,15 @@ export function BasicSettingsSection() {
                 </p>
               </div>
 
-              <div className="grid gap-2.5 sm:grid-cols-2" role="group" aria-label="关闭行为">
+              <div className="grid gap-2.5 sm:grid-cols-3" role="group" aria-label="关闭行为">
                 {CLOSE_OPTIONS.map((option) => {
                   const selected = data.closeBehavior === option.value;
+                  const optionDisabled = busy || (option.requiresTray === true && !data.trayAvailable);
                   const savingThis =
                     save.isPending && save.variables?.closeBehavior === option.value;
+                  const description = option.requiresTray && !data.trayAvailable
+                    ? "当前环境系统托盘不可用，暂不可选；请选择「最小化主窗口」或「退出应用」。"
+                    : option.description;
                   return (
                     <button
                       key={option.value}
@@ -367,7 +383,12 @@ export function BasicSettingsSection() {
                       aria-label={`关闭行为：${option.label}`}
                       aria-pressed={selected}
                       data-testid={`close-option-${option.value}`}
-                      disabled={busy}
+                      disabled={optionDisabled}
+                      title={
+                        option.requiresTray && !data.trayAvailable
+                          ? "当前环境系统托盘不可用"
+                          : undefined
+                      }
                       onClick={() => handleCloseBehavior(option.value)}
                       className={cn(
                         "flex h-full flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors",
@@ -375,7 +396,7 @@ export function BasicSettingsSection() {
                         selected
                           ? "border-primary bg-primary/5"
                           : "border-border hover:bg-muted/40",
-                        busy && "cursor-not-allowed opacity-70",
+                        (busy || optionDisabled) && "cursor-not-allowed opacity-70",
                       )}
                     >
                       <span className="flex items-center justify-between gap-2">
@@ -387,7 +408,7 @@ export function BasicSettingsSection() {
                         ) : null}
                       </span>
                       <span className="text-xs leading-relaxed text-muted-foreground">
-                        {option.description}
+                        {description}
                       </span>
                     </button>
                   );
@@ -397,10 +418,9 @@ export function BasicSettingsSection() {
               <p className="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
                 <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                 <span>
-                  当前「最小化主窗口」会将窗口保留在任务栏，可从任务栏恢复；最小化到系统托盘（隐藏窗口与托盘图标）
                   {data.trayAvailable
-                    ? "已可用。"
-                    : "将在 P3-006 系统托盘接入后开放，本阶段不提供无效的托盘开关。"}
+                    ? "系统托盘已就绪：左键单击托盘图标显示主窗口，右键菜单可启停核心 / 系统代理并退出。"
+                    : "当前环境系统托盘不可用：「最小化到系统托盘」不可选；若已保存该行为，关闭主窗口时实际按「最小化主窗口」处理。"}
                 </span>
               </p>
             </section>
