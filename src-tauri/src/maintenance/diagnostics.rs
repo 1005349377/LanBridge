@@ -4,8 +4,9 @@
 //! - 报告由纯函数 [`render_diagnostics`] 按字段白名单渲染（不序列化内部模型，防止未来新增字段泄露）；
 //! - 所有自由文本字段先经 [`sanitize_log_line`] 单行化脱敏；路径再把用户目录前缀替换为
 //!   `%USERPROFILE%`（ASCII 大小写不敏感）；
-//! - 输出不包含配置 / 规则原文、DNS 服务器与策略域名明细、订阅 URL、凭据、Controller Secret、
-//!   系统代理原始注册表值、自动启动命令路径或日志文件全文；
+//! - 输出不包含配置 / 规则原文、DNS 服务器地址与策略服务器列表、订阅 URL、凭据、Controller Secret、
+//!   系统代理原始注册表值、自动启动命令路径或日志文件全文；`[DNS 诊断]` 仅输出用户主动诊断的
+//!   域名、记录类型、答案摘要、命中策略模式（不含服务器地址）与 Fake-IP 判定；
 //! - 生成过程只调用只读查询与文件读取，不修改配置、规则、备份或核心 / 系统代理状态。
 
 use std::path::PathBuf;
@@ -17,10 +18,11 @@ use crate::commands;
 use crate::core::error::{AppError, AppResult};
 use crate::core::time::now_ms;
 use crate::database::Database;
+use crate::dns::diagnose::DnsDiagnosisStore;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::models::app_info::{AppInfo, BackendHealth};
 use crate::models::basic::{BasicSettingsState, CloseBehavior};
-use crate::models::dns::DnsState;
+use crate::models::dns::{DnsDiagnosisReport, DnsDiagSource, DnsState};
 use crate::models::maintenance::DiagnosticsExport;
 use crate::models::mihomo::{
     MihomoCoreInfo, MihomoCoreStatus, MihomoLogStream, MihomoLogsReport, MihomoRuntimeStatus,
@@ -32,7 +34,7 @@ use crate::models::system::SystemProxyStatus;
 use crate::models::tray::TraySnapshot;
 use crate::models::tun::TunState;
 use crate::profiles::backup::MAX_BACKUPS;
-use crate::security::redact::sanitize_log_line;
+use crate::security::redact::{self, sanitize_log_line};
 use crate::system::tray::TrayState;
 use crate::tun::service::TunNoticeState;
 
@@ -59,6 +61,8 @@ pub struct DiagnosticsInput {
     pub system_proxy: SystemProxyStatus,
     pub tun: TunState,
     pub dns: DnsState,
+    /// 本次会话最近一次 DNS 诊断结果（未执行时为 None；不含 Secret / 完整配置）
+    pub dns_diagnosis: Option<DnsDiagnosisReport>,
     pub rules: RulesState,
     pub profiles: Vec<ProfileSummary>,
     pub basic: BasicSettingsState,
@@ -106,6 +110,7 @@ pub async fn export_diagnostics(app: &AppHandle) -> AppResult<DiagnosticsExport>
         app.state::<TrayState>(),
     )?;
     let profiles = commands::profiles::list_profiles(app.state::<Database>())?;
+    let dns_diagnosis = app.state::<DnsDiagnosisStore>().latest();
     let runtime_backup_count = commands::profiles::list_config_backups(app.clone())?.len();
     let schema_version = app.state::<Database>().schema_version()?;
     let config_version_count = super::service::list_versions(&paths.config_versions_dir()).len();
@@ -136,6 +141,7 @@ pub async fn export_diagnostics(app: &AppHandle) -> AppResult<DiagnosticsExport>
         system_proxy,
         tun,
         dns,
+        dns_diagnosis,
         rules,
         profiles,
         basic,
@@ -290,6 +296,120 @@ fn close_behavior_label(behavior: CloseBehavior) -> &'static str {
 }
 
 /// 按字段白名单渲染诊断报告（纯函数；末尾带换行）。
+/// 渲染 `[DNS 诊断]` 区块（P4-003）：仅输出用户主动诊断的摘要，不输出策略服务器 / DNS 服务器地址 / Secret。
+fn render_dns_diagnosis(lines: &mut Vec<String>, report: Option<&DnsDiagnosisReport>) {
+    lines.push(String::new());
+    lines.push("[DNS 诊断]".to_string());
+    let Some(report) = report else {
+        lines.push("最近一次诊断：未执行（本次会话尚未进行 DNS 诊断）".to_string());
+        return;
+    };
+    lines.push("最近一次诊断：已执行".to_string());
+    lines.push(format!("查询域名：{}", safe_field(&report.domain)));
+    lines.push(format!("记录类型：{}", safe_field(&report.record_type)));
+    lines.push(format!(
+        "诊断时间：{}（Unix 毫秒：{}）",
+        format_utc(report.checked_at_ms),
+        report.checked_at_ms
+    ));
+    lines.push(format!("结果：{}", if report.ok { "成功" } else { "失败" }));
+    lines.push(format!(
+        "执行方式：{}",
+        match report.context.source {
+            DnsDiagSource::RunningCore => "运行中的核心",
+            DnsDiagSource::TempCore => "独立临时诊断核心",
+        }
+    ));
+    lines.push(format!(
+        "配置来源：DNS 覆写已启用={}；生效模式={}；核心运行中={}；需重启核心={}",
+        yes_no(report.context.override_enabled),
+        safe_or_dash(&report.context.enhanced_mode),
+        yes_no(report.context.core_running),
+        yes_no(report.context.restart_required)
+    ));
+    lines.push(format!(
+        "DNS 状态：{}（{}）",
+        safe_or_dash(&report.dns_status_text),
+        report
+            .dns_status
+            .map(|status| status.to_string())
+            .unwrap_or_else(|| "无响应".to_string())
+    ));
+    lines.push(format!(
+        "耗时：解析 {}；总计 {} ms",
+        report
+            .query_latency_ms
+            .map(|value| format!("{value} ms"))
+            .unwrap_or_else(|| "无".to_string()),
+        report.duration_ms
+    ));
+    lines.push(format!("答案条数：{}", report.answers.len()));
+    for answer in report.answers.iter().take(10) {
+        lines.push(format!(
+            "- [{}] {}（TTL {}）",
+            safe_field(&answer.record_type),
+            redact::truncate_chars(&safe_field(&answer.data), 160),
+            answer
+                .ttl
+                .map(|ttl| format!("{ttl} 秒"))
+                .unwrap_or_else(|| "—".to_string())
+        ));
+    }
+    if report.answers.len() > 10 {
+        lines.push(format!(
+            "- …其余 {} 条答案省略",
+            report.answers.len() - 10
+        ));
+    }
+    match &report.matched_policy {
+        Some(hit) => lines.push(format!(
+            "命中策略：{}（服务器列表不导出）",
+            safe_field(&hit.pattern)
+        )),
+        None => lines.push(format!(
+            "命中策略：无（{}）",
+            redact::truncate_chars(&safe_field(&report.policy_note), 160)
+        )),
+    }
+    lines.push(format!(
+        "Fake-IP：Fake-IP 模式={}；本次查询接管={}；命中过滤={}；实测执行={}；实测地址={}；实测落在 Fake-IP 网段={}",
+        yes_no(report.fake_ip.mode_enabled),
+        yes_no(report.fake_ip.applies_to_query),
+        report
+            .fake_ip
+            .filter_pattern
+            .as_deref()
+            .map(safe_field)
+            .unwrap_or_else(|| "无".to_string()),
+        yes_no(report.fake_ip.probe_checked),
+        report
+            .fake_ip
+            .observed_ip
+            .as_deref()
+            .map(safe_field)
+            .unwrap_or_else(|| "无".to_string()),
+        yes_no(report.fake_ip.observed_in_range)
+    ));
+    lines.push(format!(
+        "Fake-IP 说明：{}",
+        redact::truncate_chars(&safe_field(&report.fake_ip.note), 200)
+    ));
+    if let Some(err) = &report.error {
+        lines.push(format!(
+            "失败原因：{}",
+            redact::truncate_chars(&safe_field(err), 200)
+        ));
+    }
+    lines.push(format!(
+        "结论：{}",
+        redact::truncate_chars(&safe_field(&report.summary), 240)
+    ));
+    lines.push(format!(
+        "配置说明：{}",
+        redact::truncate_chars(&safe_field(&report.context.note), 200)
+    ));
+}
+
 pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) -> String {
     let mut lines: Vec<String> = Vec::new();
     let generated_at = input.generated_at_ms;
@@ -639,6 +759,9 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
         }
     ));
 
+    // 6b. DNS 诊断（P4-003）：仅输出用户主动诊断的摘要；不输出策略服务器 / DNS 服务器地址
+    render_dns_diagnosis(&mut lines, input.dns_diagnosis.as_ref());
+
     // 7. 规则摘要（不输出规则内容、域名、IP、策略原文或策略建议名称）
     lines.push(String::new());
     lines.push("[规则摘要]".to_string());
@@ -796,7 +919,10 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
 mod tests {
     use super::*;
     use crate::models::basic::{AutostartStatus, LaunchInfo};
-    use crate::models::dns::{DnsPolicyEntry, DnsSettings};
+    use crate::models::dns::{
+        DnsAnswerRecord, DnsDiagSource, DnsDiagnosisContext, DnsDiagnosisReport, DnsFakeIpInfo,
+        DnsPolicyEntry, DnsPolicyHit, DnsSettings,
+    };
     use crate::models::mihomo::{
         MihomoExitInfo, MihomoLogEntry, MihomoRuntimeConfig, PortCheckItem,
     };
@@ -806,6 +932,54 @@ mod tests {
     use crate::models::tun::WintunStatus;
 
     const USER_PROFILE: &str = "C:\\Users\\Alice";
+
+    fn sample_dns_diagnosis() -> DnsDiagnosisReport {
+        DnsDiagnosisReport {
+            domain: "diag.example.test".to_string(),
+            record_type: "A".to_string(),
+            ok: true,
+            checked_at_ms: 1_700_000_000_000,
+            duration_ms: 321,
+            query_latency_ms: Some(18),
+            dns_status: Some(0),
+            dns_status_text: "NOERROR".to_string(),
+            answers: vec![DnsAnswerRecord {
+                name: "diag.example.test.".to_string(),
+                record_type: "A".to_string(),
+                ttl: Some(30),
+                data: "10.0.0.1".to_string(),
+            }],
+            matched_policy: Some(DnsPolicyHit {
+                pattern: "+.diag-policy.test".to_string(),
+                servers: vec!["10.9.8.99".to_string()],
+            }),
+            policy_note: "命中 nameserver-policy：+.diag-policy.test".to_string(),
+            fake_ip: DnsFakeIpInfo {
+                mode_enabled: true,
+                applies_to_query: true,
+                range: "198.18.0.1/16".to_string(),
+                filter_pattern: None,
+                observed_ip: Some("198.18.0.4".to_string()),
+                observed_in_range: true,
+                probe_checked: true,
+                probe_error: None,
+                note: "Fake-IP 模式：该域名的 A 查询将被 Fake-IP 接管（实测 198.18.0.4）".to_string(),
+            },
+            context: DnsDiagnosisContext {
+                source: DnsDiagSource::RunningCore,
+                override_enabled: true,
+                enhanced_mode: "fake-ip".to_string(),
+                listen: Some("127.0.0.1:10539".to_string()),
+                fake_ip_range: "198.18.0.1/16".to_string(),
+                core_running: true,
+                restart_required: false,
+                note: "经运行中的核心诊断：使用当前运行配置（已与最新保存的 DNS 设置一致）。".to_string(),
+            },
+            error: None,
+            summary: "解析成功：diag.example.test A → 10.0.0.1（NOERROR，18 ms，运行中的核心）"
+                .to_string(),
+        }
+    }
 
     fn sample_input() -> DiagnosticsInput {
         let log_entries = vec![MihomoLogEntry {
@@ -995,6 +1169,7 @@ mod tests {
                 restart_required: false,
                 updated_at_ms: 1_700_000_000_000,
             },
+            dns_diagnosis: Some(sample_dns_diagnosis()),
             rules: RulesState {
                 rules: vec![RoutingRule {
                     id: "RULE_ID_SENTINEL".to_string(),
@@ -1151,6 +1326,23 @@ mod tests {
             "nameserver-policy 条数：1",
             "订阅自带 DNS：是",
             "说明：已启用 DNS 覆写",
+            "[DNS 诊断]",
+            "最近一次诊断：已执行",
+            "查询域名：diag.example.test",
+            "记录类型：A",
+            "诊断时间：2023-11-14 22:13:20 UTC（Unix 毫秒：1700000000000）",
+            "结果：成功",
+            "执行方式：运行中的核心",
+            "配置来源：DNS 覆写已启用=是；生效模式=fake-ip；核心运行中=是；需重启核心=否",
+            "DNS 状态：NOERROR（0）",
+            "耗时：解析 18 ms；总计 321 ms",
+            "答案条数：1",
+            "- [A] 10.0.0.1（TTL 30 秒）",
+            "命中策略：+.diag-policy.test（服务器列表不导出）",
+            "Fake-IP：Fake-IP 模式=是；本次查询接管=是；命中过滤=无；实测执行=是；实测地址=198.18.0.4；实测落在 Fake-IP 网段=是",
+            "Fake-IP 说明：Fake-IP 模式：该域名的 A 查询将被 Fake-IP 接管（实测 198.18.0.4）",
+            "结论：解析成功：diag.example.test A → 10.0.0.1（NOERROR，18 ms，运行中的核心）",
+            "配置说明：经运行中的核心诊断：使用当前运行配置（已与最新保存的 DNS 设置一致）。",
             "[规则摘要]",
             "用户普通规则：1 条（启用 1 条）",
             "进程规则：1 条（启用 1 条；上限 200 条）",
@@ -1206,6 +1398,7 @@ mod tests {
             "10.9.8.10",
             "policy-sentinel.test",
             "dns-filter-sentinel.test",
+            "10.9.8.99",
             "corp-proxy:8080",
             "old\\lanbridge.exe",
             "new\\lanbridge.exe",
@@ -1275,6 +1468,7 @@ mod tests {
         input.logs.log_file_error = Some("打开核心日志文件失败：token=logfileerr".to_string());
         input.dns.override_enabled = false;
         input.dns.settings = DnsSettings::default();
+        input.dns_diagnosis = None;
         input.rules.rules.clear();
         input.rules.process_rules.clear();
         input.rules.subscription_rules.clear();
@@ -1298,6 +1492,7 @@ mod tests {
             "日志文件：路径=—；大小=— 字节；内存缓冲=0 条；写入错误=打开核心日志文件失败：token=***",
             "（暂无核心日志）",
             "说明：未启用 DNS 覆写",
+            "最近一次诊断：未执行（本次会话尚未进行 DNS 诊断）",
             "用户普通规则：0 条（启用 0 条）",
             "进程规则：0 条（启用 0 条；上限 200 条）",
             "配置总数：0（本地 0 / 远程 0 / 合并 0）",

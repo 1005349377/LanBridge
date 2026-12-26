@@ -371,3 +371,21 @@ pub struct DnsQueryOutcome {
     /// `Answer[].data` 白名单文本（如 A 记录的 IP 文本）
     pub answers: Vec<String>,
 }
+
+/// `ControllerClient::query_dns_records` 的单条答案（`Answer[]` 白名单字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsQueryRecord {
+    pub name: String,
+    /// DNS 记录类型数值（1 = A、28 = AAAA、5 = CNAME、16 = TXT、15 = MX、2 = NS…）
+    pub record_type: u32,
+    pub ttl: Option<u32>,
+    pub data: String,
+}
+
+/// `ControllerClient::query_dns_records` 的解析结果：DNS 状态码与答案记录（不含原始响应体）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsQueryReply {
+    /// DNS 响应状态码（0 表示成功；3 为 NXDOMAIN 等；-1 表示响应缺少 Status）
+    pub status: i64,
+    pub answers: Vec<DnsQueryRecord>,
+}

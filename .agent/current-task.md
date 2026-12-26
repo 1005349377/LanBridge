@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P1、P2 全部完成并通过验收；P3 专业功能全部完成并通过整体验收（P3-001 ~ P3-007 ✅，2026-12-26 端到端 42/42、0 控制台错误）；P4 特色功能进行中（P4-001 链式代理与多级链路 ✅ 2026-12-26，端到端 34/34、单测 290 passed；P4-002 链路诊断与出口 IP 检测 ✅ 2026-12-26，端到端 21/21、0 控制台错误、单测 296 passed、68 命令；下一步 P4-003 DNS 诊断）
+## 状态：P1、P2 全部完成并通过验收；P3 专业功能全部完成并通过整体验收（P3-001 ~ P3-007 ✅，2026-12-26 端到端 42/42、0 控制台错误）；P4 特色功能进行中（P4-001 链式代理与多级链路 ✅ 2026-12-26，端到端 34/34、单测 290 passed；P4-002 链路诊断与出口 IP 检测 ✅ 2026-12-26，端到端 21/21、单测 296 passed；P4-003 DNS 诊断 ✅ 2026-12-27，端到端 25/25、0 控制台错误、单测 313 passed、69 命令；下一步 P4-004 连接监控）
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 ✅ 任务全部完成并通过整体验收（P3-001 ~ P3-003，2026-12-24；P3-004 ~ P3-007-A，2026-12-25；P3-007-B，2026-12-26；P3 整体验收 2026-12-26，端到端 42/42）；P4 🟡 进行中（P4-001 链式代理与多级链路 ✅ 2026-12-26，端到端 34/34、单测 290 passed；P4-002 链路诊断与出口 IP 检测 ✅ 2026-12-26，端到端 21/21、单测 296 passed；下一步 P4-003）
-- **更新日期**：2026-12-26
-- **版本管理**：P3 整体验收（P3-ACCEPT）文档与记录已提交并推送至 `origin/main`；P4-001 与专项验证（订阅导入 / 代理切换）文档与记录已提交并推送至 `origin/main`（2026-12-26）；P4-002 文档与记录已提交并推送至 `origin/main`（2026-12-26）。
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 ✅ 任务全部完成并通过整体验收（P3-001 ~ P3-003，2026-12-24；P3-004 ~ P3-007-A，2026-12-25；P3-007-B，2026-12-26；P3 整体验收 2026-12-26，端到端 42/42）；P4 🟡 进行中（P4-001 链式代理与多级链路 ✅ 2026-12-26，端到端 34/34、单测 290 passed；P4-002 链路诊断与出口 IP 检测 ✅ 2026-12-26，端到端 21/21、单测 296 passed；P4-003 DNS 诊断 ✅ 2026-12-27，端到端 25/25、单测 313 passed、69 命令；下一步 P4-004）
+- **更新日期**：2026-12-27
+- **版本管理**：P3 整体验收（P3-ACCEPT）文档与记录已提交并推送至 `origin/main`；P4-001 与专项验证（订阅导入 / 代理切换）文档与记录已提交并推送至 `origin/main`（2026-12-26）；P4-002 文档与记录已提交并推送至 `origin/main`（2026-12-26）；P4-003 文档与记录已提交并推送至 `origin/main`（2026-12-27）。
 
 ## 已完成阶段
 
@@ -19,12 +19,12 @@
 |---|---|---|---|---|
 | P4-001 | 链式代理与多级链路 | P2-002、P3-001 ~ P3-003、P3-004、P3-007-B | 真实 Mihomo `dialer-proxy` 多级链路实验；`chain_configs` 表 + 0004 迁移；链路 CRUD / 启停；派生节点 + 链代理组物化进运行配置（三层合并后再应用、订阅更新不覆盖）；真实 `mihomo -t` 校验与失败回滚；链组可被规则 / 进程规则 / MATCH 策略选用；链式代理页 | ✅ 完成（2026-12-26；端到端 34/34、0 控制台错误；单测 290 passed；schema 4、5 命令） |
 | P4-002 | 链路诊断与出口 IP 检测 | P4-001 | 链路连通性 / 逐跳 TCP·TLS·DNS 检测、延迟、失败原因与诊断日志；出口 IP 真实检测（经链 vs 直连）；仪表盘出口 IP 卡片 | ✅ 完成（2026-12-26；端到端 21/21、0 控制台错误；单测 296 passed、68 命令） |
-| P4-003 | DNS 诊断 | P3-002 | 经核心 DNS 的域名解析诊断（记录类型、耗时、结果 / 命中策略 / fake-ip）、与当前 DNS 覆写联动展示、诊断导出纳入 | 待开始 |
+| P4-003 | DNS 诊断 | P3-002 | 经核心 DNS 的域名解析诊断（记录类型、耗时、结果 / 命中策略 / fake-ip）、与当前 DNS 覆写联动展示、诊断导出纳入 | ✅ 完成（2026-12-27；端到端 25/25、0 控制台错误；单测 313 passed、69 命令） |
 | P4-004 | 连接监控 | P1-004 / P2-003 | Mihomo `/connections` 白名单模型、当前连接列表（来源 / 目标 / 进程 / 规则 / 策略 / 流量 / 时间）、搜索筛选、关闭指定连接、实时刷新；不写 SQLite | 待开始 |
 | P4-005 | 流量统计 | P4-004 相关能力 | 真实上行 / 下行速率与累计流量（Mihomo API 数据源）、`traffic_stats` 周期汇总、仪表盘 / 顶栏展示 | 待开始 |
 | P4 验收 | 整体验收 | P4-001 ~ P4-005 | 链式代理真实生效并能验证出口 IP；连接列表来自 Mihomo API；流量数据有真实来源；DNS 诊断真实结果 | 待开始 |
 
-任务卡：`.agent/tasks/P4-001-chain-proxy.md`、`.agent/tasks/P4-002-chain-diagnosis-exit-ip.md`（P4-003 ~ P4-005 开工前细化）。
+任务卡：`.agent/tasks/P4-001-chain-proxy.md`、`.agent/tasks/P4-002-chain-diagnosis-exit-ip.md`、`.agent/tasks/P4-003-dns-diagnosis.md`（P4-004 ~ P4-005 开工前细化）。
 
 ## P4-001 实际结果（2026-12-26）
 
@@ -40,6 +40,14 @@
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **296 passed / 0 failed**（诊断新增 6 项；首次全量 294 + 2 既有回环桩偶发 I-019，复跑通过）；`pnpm typecheck` / `pnpm build` 通过；桌面端 CDP + 真实 Mihomo + 本地订阅 / 4 个支持 CONNECT 的代理节点桩端到端 **21 / 21 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/p4-002-e2e/`，截图 01–05）：真实逐跳 / 前缀 / DNS / TLS 与经链出口 IP `203.0.113.13` vs 直连真实公网 IP `differs=true`、主核心 PID 与配置零影响、停出口桩结构化失败与 UI、仪表盘出口 IP 随节点切换 `.11` / `.12` / `.13` 并停止核心后切直连标注、链路跳过时结构化失败且零副作用。
 - **边界**：UDP / 协议矩阵未自动验证；出口 IP 依赖公网回显端点，失败自动回退；DNS 诊断页属 P4-003。
 - **清理与恢复**：真实用户 AppData 已从回收站完整恢复并核对 6 项与基线一致（清理时 `Remove-Item` 同前缀误删备份，详见任务卡 / completed）；系统代理 / Run / 端口 / 进程无残留；`src-tauri/examples`、调试缓存已清理。下一步：P4-003 DNS 诊断（开工前细化任务卡）。
+
+## P4-003 实际结果（2026-12-27）
+
+- **后端**：`models/dns.rs` 诊断模型（`DnsDiagSource`、`DnsAnswerRecord`、`DnsPolicyHit`、`DnsFakeIpInfo`、`DnsDiagnosisContext`、`DnsDiagnosisReport`，camelCase）；`models/mihomo.rs` `DnsQueryRecord` / `DnsQueryReply`；`mihomo/controller.rs` 抽出 `fetch_dns_json`、新增 `query_dns_records` / `parse_dns_reply`（`query_dns` 行为保持兼容）；`dns/validate.rs::normalize_diagnosis_input`；新增 `dns/diagnose.rs`：`DnsDiagnosisStore`、`parse_effective_dns`、`pattern_matches` / `match_policy`（精确 > `*.` > `+.` / 前导 `.` 后缀，同类最长后缀；`geosite:` / `rule-set:` 不可静态匹配仅标注）、Fake-IP 静态判定与 UDP A 实测（DNS 报文编解码含压缩指针 / 环检测 / 截断安全，2 s 超时）、临时诊断核心（`<app_data>/mihomo/diag/dns-<uuid>/`、随机回环 TCP / UDP 端口与随机 Secret、复制并改写 `dns` 段、`geodata::ensure_installed`、隐藏窗口真实 `mihomo.exe`、`/version` 6 s、`Drop` 停进程并删目录）、`diagnose_dns` 入口；核心运行中 `config.yaml` 启动后被改写时从启动后最早一份 `mihomo/backups/config-<ms>.yaml` 恢复运行中核心实际加载的配置做静态判定（`restartRequired=true`，`note` 说明基于当前运行配置），无法恢复时回退当前文件；`commands/dns.rs` async `diagnose_dns` + `lib.rs` 注册 `DnsDiagnosisStore`（命令 68 → **69**）；`maintenance/diagnostics.rs` 导出新增 `[DNS 诊断]` 区块（最近一次 / 未执行；不导出策略服务器列表、DNS 服务器地址与 Secret）。
+- **前端**：`types/dns.ts` 诊断类型；`services/tauri.ts::diagnoseDns`；`hooks/use-dns.ts::useDiagnoseDns`；新增 `features/settings/DnsDiagnosisSection.tsx`（概览来源 / 模式 / 监听 / Fake-IP 网段 / 策略条数 / 核心状态 / 需重启警示；域名 + 记录类型表单；结果徽标、摘要、状态码、核心查询耗时、执行方式、配置快照、答案列表、命中策略与说明、Fake-IP 判定与实测、失败原因；DNS 状态签名变化时清空旧结果 + `dns-diag-stale`；全部 `dns-diag-*` testid）；`SettingsPage.tsx` 在 `DnsSettingsSection` 后接入并更新描述 / 徽标。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **313 passed / 0 failed**（新增 17 项：`models::dns` 1、`mihomo::controller` 2、`dns::validate` 2、`dns::diagnose` 12）；`pnpm typecheck` / `pnpm build` 通过；桌面端端到端 **25 / 25 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/p4-003-e2e/`，截图 01–10）：临时诊断核心（A 10.0.0.1、Fake-IP 实测 198.18.*、无残留）、运行中核心（策略 `+.policy.test → 127.0.0.1:15354` 由 stubB 应答 10.0.0.2、精确策略优先、`filtered.test` 命中 `fake-ip-filter` 实测 10.0.0.9、AAAA、NODATA / NXDOMAIN / 非法输入）、保存 / 关闭覆写后旧结果清空与 stale、运行中未重启诊断基于核心实际加载的旧配置且重启后新策略生效、核心停止后清空并走临时核心、无 DNS 订阅结构化失败且不启临时核心、诊断导出 `[DNS 诊断]` 不含策略服务器 / Secret。
+- **边界**：`geosite:` / `rule-set:` 仅标注不可静态匹配；Fake-IP 实测仅回环 UDP A；运行中核心被外部改写且无备份时静态判定回退当前 `config.yaml`（仍提示需重启）；强杀应用可能残留临时诊断目录；诊断历史不持久化（I-031）。
+- **清理与恢复**：真实用户 AppData 备份后测试、结束后原样恢复并逐文件 SHA-256 比对一致（16 文件，diff=0），备份副本已删除；系统代理 5 键与 `original-proxy.json` 一致、Run 基线一致（无 `LanBridge`）、无 `system_proxy_state.json`；无 `lanbridge` / `mihomo*` 进程、测试端口空闲、`diag` 目录为空；`src-tauri/examples/`、`target/debug/examples` 已清理。下一步：P4-004 连接监控（开工前细化任务卡）。
 
 ## 专项验证（2026-12-26）：导入订阅 / 选择代理 / 切换节点真实生效
 
@@ -239,6 +247,6 @@
 6. P3-006 系统托盘 ✅ 完成并记录（2026-12-25，提交 `163626e`）。
 7. P3-007 备份恢复与数据维护 ✅ 完成（2026-12-26，阶段 A + B）：配置备份包 v1 / 本地版本、诊断导出、配置恢复（替换 / 合并）、分级重置、设置页数据与维护区块（单测 276 passed、端到端阶段 A 32/32 + 阶段 B 27/27），已写入 `.agent/completed.md`。
 8. **P3 整体验收 ✅ 完成（2026-12-26）**：复核 P3-001 ~ P3-007 任务卡与文档一致；`pnpm typecheck` / `pnpm build`、`cargo check --lib` 0 warning、`cargo test --lib` 276 passed；桌面端整体端到端 **42 / 42 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/p3-accept-e2e/`，截图 01–08），覆盖规则 / 进程分流 / DNS / 系统代理 / TUN / 托盘 / 开机启动 / 备份恢复 / 重置 / 退出后网络恢复；真实用户 AppData / 注册表 / 路由基线已核对恢复，产物与缓存已清理。
-9. **P4 特色功能进行中**：P4-001 链式代理与多级链路 ✅ 完成（2026-12-26）；P4-002 链路诊断与出口 IP 检测 ✅ 完成（2026-12-26，端到端 21/21、单测 296 passed、68 命令）；下一步 P4-003 DNS 诊断（开工前细化任务卡），随后 P4-004 连接监控、P4-005 流量统计、P4 验收。
+9. **P4 特色功能进行中**：P4-001 链式代理与多级链路 ✅ 完成（2026-12-26）；P4-002 链路诊断与出口 IP 检测 ✅ 完成（2026-12-26，端到端 21/21、单测 296 passed）；P4-003 DNS 诊断 ✅ 完成（2026-12-27，端到端 25/25、单测 313 passed、69 命令）；下一步 P4-004 连接监控（开工前细化任务卡），随后 P4-005 流量统计、P4 验收。
 10. 可选遗留：I-009 核心优雅关闭；I-019 既有回环桩测试偶发失败（本轮未复现）；I-021 失焦轮询暂停评估；I-022 权限 / UAC 分支与幽灵设备清理；I-023 开机启动未检测 StartupApproved；I-025 诊断日志条目内嵌换行续行；I-027 侧边栏阶段标签；I-028 自动启动初期托盘恢复延迟（均为低优先）。
 11. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p3-accept-e2e/`、`p3-001-e2e/` ~ `p3-007-e2e/`、`p2-accept-e2e/`）。

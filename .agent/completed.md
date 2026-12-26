@@ -4,6 +4,20 @@
 
 ---
 
+## P4-003 · 2026-12-27 · DNS 诊断
+
+- **任务卡**：`.agent/tasks/P4-003-dns-diagnosis.md`
+- **前置实验**：真实 Mihomo v1.19.35 + 本地 UDP DNS 桩（`E:/WorkBuddy/2026-12-22-16-51-19/p4-003-experiment/`）验证 `/dns/query` 返回 `Status` 与 `Answer[]{name,type,TTL,data}`、不走 Fake-IP、遵循 `nameserver-policy`（精确 / `+.` / `*.` 语义）；核心 DNS 监听（`dns.listen` UDP）在 fake-ip 模式返回 `198.18.x.x`，命中 `fake-ip-filter` 返回真实地址，AAAA 返回空答案。
+- **后端**：`models/dns.rs` 诊断模型（`DnsDiagSource` / `DnsAnswerRecord` / `DnsPolicyHit` / `DnsFakeIpInfo` / `DnsDiagnosisContext` / `DnsDiagnosisReport`，camelCase）；`models/mihomo.rs` `DnsQueryRecord` / `DnsQueryReply`；`mihomo/controller.rs` 抽出 `fetch_dns_json`，新增 `query_dns_records` / `parse_dns_reply`（`query_dns` 兼容）；`dns/validate.rs::normalize_diagnosis_input`（纯域名规范化与 A / AAAA / CNAME / TXT / MX / NS 白名单）；`dns/diagnose.rs`：`DnsDiagnosisStore`、`parse_effective_dns`、域名模式匹配 / 具体度选择（`pattern_matches` / `match_policy`）、Fake-IP 静态判定与说明、DNS UDP 查询 / 响应解析（压缩指针、环检测、截断安全）与回环监听实测（2 s）、临时诊断核心（独立 `<app_data>/mihomo/diag/dns-<uuid>/`、随机回环 TCP / UDP 端口与 Secret、复制并改写 `dns` 段（`enable: true`、`listen` 替换）、`geodata::ensure_installed`、隐藏窗口真实 `mihomo.exe`、`/version` 6 s 就绪、`Drop` 停进程并删目录）、`diagnose_dns` 入口；核心运行中 `config.yaml` 在启动后被改写时，从启动后最早一份 `mihomo/backups/config-<ms>.yaml` 恢复运行中核心实际加载的配置做命中策略 / Fake-IP 静态判定（`restartRequired=true` + `note` 说明），避免与 `/dns/query` 真实应答不一致；`commands/dns.rs` async `diagnose_dns` + `DnsDiagnosisStore` 注册（命令 68 → **69**）；`maintenance/diagnostics.rs` 诊断导出在 `[DNS 摘要]` 后新增 `[DNS 诊断]` 区块（最近一次诊断或未执行；不输出策略服务器列表 / DNS 服务器地址 / Secret）。
+- **前端**：`types/dns.ts` 诊断类型；`services/tauri.ts::diagnoseDns`；`hooks/use-dns.ts::useDiagnoseDns`；新增 `features/settings/DnsDiagnosisSection.tsx`（概览：来源 / 模式 / 监听 / Fake-IP 网段 / 策略条数 / 核心状态 / 需重启警示；域名 + 记录类型表单；结果：徽标、摘要、状态码、核心查询耗时、执行方式、配置快照、答案列表、命中策略与说明、Fake-IP 判定与实测、失败原因；DNS 状态签名变化时清空旧结果并提示 `dns-diag-stale`；全部约定 `dns-diag-*` testid）；`SettingsPage.tsx` 接入并更新描述 / 徽标。
+- **测试**：`cargo check --lib` 0 warning；`cargo test --lib` **313 passed / 0 failed**（新增 17 项：`models::dns` 1、`mihomo::controller` 2、`dns::validate` 2、`dns::diagnose` 12）；`pnpm typecheck` / `pnpm build` 通过。
+- **桌面端端到端**（桌面会话 + 临时调试启动器 + CDP + 真实 Mihomo v1.19.35 + 本地订阅桩 + 两个本地 UDP DNS 上游 stubA 15353 / stubB 15354；`E:/WorkBuddy/2026-12-22-16-51-19/p4-003-e2e/`：`stubs.mjs`、`e2e.mjs`、`results.json`、`e2e.out`、`diagnostics-export.txt`、`stubs.log`、截图 `01-ui-temp-core-success.png` ~ `10-ui-dns-disabled.png`）：**25 / 25 通过、0 控制台错误**。覆盖：主核心未运行 → 独立临时诊断核心（答案 A 10.0.0.1 TTL 30、`NOERROR（0）`、耗时、Fake-IP 实测 `198.18.*` 落在网段、无残留进程 / 端口 / 目录、`config.yaml` / `override.yaml` 逐字节未变）；主核心运行 → 经运行中核心诊断（命中 `+.policy.test → 127.0.0.1:15354`，stubB 应答 10.0.0.2 且 stubA 未收到该查询；精确 `exact.policy.test` 优先；`filtered.test` 命中 `fake-ip-filter` 实测返回真实 10.0.0.9；AAAA 2001:db8::1；NODATA、NXDOMAIN、非法输入可读失败且无副作用）；核心运行中保存覆写 → 返回 `restartRequired=true`、UI 旧结果清空 + `dns-diag-stale` + 需重启警示，重启前诊断基于运行中核心实际加载的旧配置（不误报新策略），重启后命中新策略 `+.override.test → 10.0.0.2`；核心运行中关闭覆写 → 旧结果清空，未重启时仍按旧覆写命中、磁盘候选已恢复订阅 DNS；核心停止 → UI 旧结果清空，临时核心按候选配置诊断；无 DNS 订阅 → 结构化失败「未启用核心 DNS」且不启动临时核心、零上游查询；`export_diagnostics` 的 `[DNS 诊断]` 含完整摘要、`命中策略：+.policy.test（服务器列表不导出）`、不含 `127.0.0.1:15354` 与订阅 token。
+- **已知边界**：`geosite:` / `rule-set:` 等模式仅标注不可静态匹配；Fake-IP 实测仅回环 UDP A 查询；运行中核心被外部修改 `config.yaml` 且无启动后备份时静态判定回退当前 `config.yaml`（仍提示 `restartRequired=true`）；强杀应用可能残留临时诊断目录；诊断历史不持久化（见 I-031）。
+- **清理与恢复**：真实用户 AppData 备份后测试、结束后原样恢复并逐文件 SHA-256 比对一致（16 文件，diff=0），备份副本已删除；系统代理 5 键与 `original-proxy.json` 一致、无 `system_proxy_state.json`；Run 基线一致（无 `LanBridge`）；应用已关闭，无 `lanbridge` / `mihomo*` 进程，测试端口空闲，`diag` 目录为空；临时启动器 `src-tauri/examples/`、`target/debug/examples` 与临时数据已清理。
+- **下一步**：P4-004 连接监控（开工前细化任务卡）。
+
+---
+
 ## P4-002 · 2026-12-26 · 链路诊断与出口 IP 检测
 
 - **任务卡**：`.agent/tasks/P4-002-chain-diagnosis-exit-ip.md`

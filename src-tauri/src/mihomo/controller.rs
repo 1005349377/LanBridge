@@ -18,7 +18,9 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
-use crate::models::mihomo::{ControllerVersion, DnsQueryOutcome, MihomoRuntimeConfig};
+use crate::models::mihomo::{
+    ControllerVersion, DnsQueryOutcome, DnsQueryRecord, DnsQueryReply, MihomoRuntimeConfig,
+};
 
 /// Controller 连接超时（回环地址；核心未就绪时应尽快失败）。
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
@@ -258,6 +260,35 @@ impl ControllerClient {
         name: &str,
         record_type: &str,
     ) -> Result<DnsQueryOutcome, ControllerError> {
+        let raw = self.fetch_dns_json(name, record_type).await?;
+        let reply = parse_dns_reply(&raw);
+        Ok(DnsQueryOutcome {
+            status: reply.status,
+            answers: reply
+                .answers
+                .into_iter()
+                .map(|record| crate::security::redact::truncate_chars(&record.data, 120))
+                .filter(|text| !text.is_empty())
+                .collect(),
+        })
+    }
+
+    /// 与 [`Self::query_dns`] 相同的请求与错误分类，返回逐条答案（名称 / 类型 / TTL / 数据）。
+    pub async fn query_dns_records(
+        &self,
+        name: &str,
+        record_type: &str,
+    ) -> Result<DnsQueryReply, ControllerError> {
+        let raw = self.fetch_dns_json(name, record_type).await?;
+        Ok(parse_dns_reply(&raw))
+    }
+
+    /// 发起 `/dns/query` 请求并做状态码分类 / 错误脱敏，返回 200 响应的 JSON。
+    async fn fetch_dns_json(
+        &self,
+        name: &str,
+        record_type: &str,
+    ) -> Result<serde_json::Value, ControllerError> {
         let mut url = reqwest::Url::parse(&self.base_url).map_err(|err| {
             ControllerError::ClientBuild(format!("Controller 地址无效：{err}"))
         })?;
@@ -309,30 +340,8 @@ impl ControllerClient {
         }
 
         let body = read_limited_body(response).await?;
-        let raw: serde_json::Value = serde_json::from_slice(&body).map_err(|_| {
+        serde_json::from_slice(&body).map_err(|_| {
             ControllerError::InvalidResponse("DNS 查询响应无法解析".to_string())
-        })?;
-        let dns_status = raw
-            .get("Status")
-            .and_then(|value| value.as_i64())
-            .unwrap_or(-1);
-        let answers = raw
-            .get("Answer")
-            .and_then(|value| value.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.get("data").and_then(|data| data.as_str()))
-                    .map(|text| {
-                        crate::security::redact::truncate_chars(text.trim(), 120)
-                    })
-                    .filter(|text| !text.is_empty())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        Ok(DnsQueryOutcome {
-            status: dns_status,
-            answers,
         })
     }
 
@@ -375,6 +384,61 @@ impl ControllerClient {
         serde_json::from_slice(&body)
             .map_err(|err| ControllerError::InvalidResponse(err.to_string()))
     }
+}
+
+/// 解析 `/dns/query` 的 DNS JSON（仅白名单字段）：`Status` 与 `Answer[]` 的
+/// `name` / `type` / `TTL` / `data`。答案文本经单行化脱敏并截断（上限 512 字符）。
+fn parse_dns_reply(raw: &serde_json::Value) -> DnsQueryReply {
+    let status = raw
+        .get("Status")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(-1);
+    let answers = raw
+        .get("Answer")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let data_raw = item
+                        .get("data")
+                        .and_then(serde_json::Value::as_str)?
+                        .trim();
+                    if data_raw.is_empty() {
+                        return None;
+                    }
+                    let name_raw = item
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    let record_type = item
+                        .get("type")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0)
+                        .min(u32::MAX as u64) as u32;
+                    let ttl = item
+                        .get("TTL")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|value| value.min(u32::MAX as u64) as u32);
+                    let name = crate::security::redact::truncate_chars(
+                        &crate::security::redact::sanitize_log_line(name_raw.trim(), &[]),
+                        255,
+                    );
+                    let data = crate::security::redact::truncate_chars(
+                        &crate::security::redact::sanitize_log_line(data_raw, &[]),
+                        512,
+                    );
+                    Some(DnsQueryRecord {
+                        name,
+                        record_type,
+                        ttl,
+                        data,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    DnsQueryReply { status, answers }
 }
 
 /// `/configs` 的原始响应结构（Mihomo 使用 kebab-case 字段名）。
@@ -969,5 +1033,80 @@ mod tests {
         assert!(lower.contains("content-type: application/json"));
         let parsed: serde_json::Value = serde_json::from_str(body).expect("请求体应为 JSON");
         assert_eq!(parsed, serde_json::json!({ "name": "节点 / 甲" }), "请求体：{body}");
+    }
+
+    #[test]
+    fn parse_dns_reply_extracts_status_and_answer_records() {
+        let raw = serde_json::json!({
+            "Status": 0,
+            "Answer": [
+                { "name": "www.example.test.", "type": 1, "TTL": 30, "data": "10.0.0.1" },
+                { "name": "www.example.test.", "type": 5, "TTL": 60, "data": "alias.example.test." },
+                { "name": "bad", "type": 16, "data": "  " },
+                { "name": "txt.example.test.", "type": 16, "data": "v=spf1\n-all" }
+            ]
+        });
+        let reply = parse_dns_reply(&raw);
+        assert_eq!(reply.status, 0);
+        assert_eq!(reply.answers.len(), 3, "空白 data 应被忽略");
+        assert_eq!(reply.answers[0].record_type, 1);
+        assert_eq!(reply.answers[0].ttl, Some(30));
+        assert_eq!(reply.answers[0].data, "10.0.0.1");
+        assert_eq!(reply.answers[1].record_type, 5);
+        assert_eq!(reply.answers[1].data, "alias.example.test.");
+        assert!(!reply.answers[2].data.contains('\n'), "答案文本应单行化");
+
+        let empty = parse_dns_reply(&serde_json::json!({ "Status": 3 }));
+        assert_eq!(empty.status, 3);
+        assert!(empty.answers.is_empty());
+        let missing = parse_dns_reply(&serde_json::json!({}));
+        assert_eq!(missing.status, -1);
+    }
+
+    #[tokio::test]
+    async fn query_dns_records_returns_answers_and_redacts_error_messages() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let stub = spawn_stub(vec![
+            (
+                200,
+                r#"{"Status":0,"Answer":[{"name":"a.example.test.","type":1,"TTL":30,"data":"10.0.0.9"}]}"#,
+            ),
+            (
+                500,
+                r#"{"message":"all DNS requests failed: token 0123456789abcdef0123456789abcdef rejected"}"#,
+            ),
+        ]);
+        let client =
+            ControllerClient::new(stub.port, secret.to_string()).expect("创建客户端失败");
+
+        let reply = client
+            .query_dns_records("a.example.test", "A")
+            .await
+            .expect("应解析 DNS 答案");
+        assert_eq!(reply.status, 0);
+        assert_eq!(reply.answers.len(), 1);
+        assert_eq!(reply.answers[0].name, "a.example.test.");
+        assert_eq!(reply.answers[0].record_type, 1);
+        assert_eq!(reply.answers[0].ttl, Some(30));
+        assert_eq!(reply.answers[0].data, "10.0.0.9");
+
+        let err = client
+            .query_dns_records("down.example.test", "AAAA")
+            .await
+            .expect_err("HTTP 500 应归类为 DnsQueryFailed");
+        assert!(matches!(err, ControllerError::DnsQueryFailed(_)), "{err:?}");
+        let text = err.to_string();
+        assert!(text.contains("all DNS requests failed"), "{text}");
+        assert!(text.contains("HTTP 500"), "{text}");
+        assert!(!text.contains(secret), "错误信息不得包含 Secret：{text}");
+
+        // 原有 query_dns 行为保持：纯文本答案列表
+        let captured = stub.handle.join().expect("桩服务线程异常");
+        assert_eq!(captured.len(), 2);
+        assert!(captured[0].starts_with("GET /dns/query?name=a.example.test&type=A HTTP/1.1"));
+        assert!(captured[1].starts_with("GET /dns/query?name=down.example.test&type=AAAA HTTP/1.1"));
+        assert!(captured
+            .iter()
+            .all(|request| request.to_ascii_lowercase().contains(&format!("authorization: bearer {secret}"))));
     }
 }

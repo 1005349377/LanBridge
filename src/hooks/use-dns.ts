@@ -1,10 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   clearDnsOverride,
+  diagnoseDns,
   getDnsState,
   saveDnsSettings,
 } from "@/services/tauri";
-import type { DnsSaveResult, DnsSettings } from "@/types/dns";
+import type {
+  DnsDiagRecordType,
+  DnsDiagnosisReport,
+  DnsSaveResult,
+  DnsSettings,
+} from "@/types/dns";
 
 const DNS_STATE_KEY = ["dns", "state"] as const;
 
@@ -37,6 +43,19 @@ export function useSaveDnsSettings() {
 
 export function useClearDnsOverride() {
   return useDnsMutation<void>(() => clearDnsOverride());
+}
+
+export interface DiagnoseDnsVariables {
+  domain: string;
+  recordType: DnsDiagRecordType;
+}
+
+/** 执行一次真实 DNS 诊断（经核心 / 独立临时诊断核心；不缓存、不重试） */
+export function useDiagnoseDns() {
+  return useMutation<DnsDiagnosisReport, Error, DiagnoseDnsVariables>({
+    mutationFn: ({ domain, recordType }) => diagnoseDns(domain, recordType),
+    retry: false,
+  });
 }
 
 export const DNS_STATE_QUERY_KEY = DNS_STATE_KEY;

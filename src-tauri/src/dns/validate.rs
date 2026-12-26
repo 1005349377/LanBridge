@@ -19,6 +19,10 @@ pub const MAX_SERVER_CHARS: usize = 256;
 pub const MAX_ENTRY_CHARS: usize = 256;
 pub const MAX_LISTEN_CHARS: usize = 64;
 pub const MAX_RANGE_CHARS: usize = 64;
+/// DNS 诊断支持的记录类型（顺序即界面选项顺序）
+pub const DNS_DIAG_RECORD_TYPES: [&str; 6] = ["A", "AAAA", "CNAME", "TXT", "MX", "NS"];
+/// DNS 诊断域名最大长度（RFC 1035）
+pub const MAX_DIAG_DOMAIN_CHARS: usize = 253;
 
 const ALLOWED_SCHEMES: [&str; 8] = [
     "udp", "tcp", "tls", "https", "quic", "system", "dhcp", "rcode",
@@ -432,9 +436,160 @@ fn normalize_policy_domain(raw: &str) -> Result<String, String> {
     Ok(raw.to_ascii_lowercase())
 }
 
+/// 规范化并校验 DNS 诊断输入：返回 `(规范化域名, 大写记录类型)`。
+///
+/// - 域名：去首尾空白、转小写、去除单个末尾 `.`；仅支持 ASCII 字母 / 数字 / `-` / `_` / `.`，
+///   标签 1–63 字符且不以 `-` 开头结尾，总长 ≤ 253；拒绝协议 / 端口 / 路径 / 通配符 / 空白 / 控制字符 /
+///   非 ASCII（提示使用 Punycode）；不接受 IP 字面量以外的特殊输入（IP 字面量按普通标签形式校验）。
+/// - 记录类型：缺省 `A`，仅允许 [`DNS_DIAG_RECORD_TYPES`]。
+pub fn normalize_diagnosis_input(
+    domain_raw: &str,
+    record_type_raw: Option<&str>,
+) -> Result<(String, String), String> {
+    let record_type = match record_type_raw.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(raw) => raw.to_ascii_uppercase(),
+        None => "A".to_string(),
+    };
+    if !DNS_DIAG_RECORD_TYPES.contains(&record_type.as_str()) {
+        return Err(format!(
+            "不支持的记录类型：{}（支持 {}）",
+            preview(record_type_raw.unwrap_or("").trim()),
+            DNS_DIAG_RECORD_TYPES.join(" / ")
+        ));
+    }
+    let domain = normalize_diag_domain(domain_raw)?;
+    Ok((domain, record_type))
+}
+
+fn normalize_diag_domain(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("请输入要诊断的域名（例如 www.example.com）".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!("域名包含空白或控制字符：{}", preview(trimmed)));
+    }
+    if trimmed.chars().count() > MAX_DIAG_DOMAIN_CHARS + 1 {
+        return Err(format!("域名过长（上限 {MAX_DIAG_DOMAIN_CHARS} 字符）"));
+    }
+    if trimmed.contains("://")
+        || trimmed.contains('/')
+        || trimmed.contains(':')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+    {
+        return Err(format!(
+            "域名格式无效：{}（仅输入纯域名，不要包含协议、端口或路径）",
+            preview(trimmed)
+        ));
+    }
+    if trimmed.contains('*') {
+        return Err(format!(
+            "域名格式无效：{}（不支持通配符，请输入具体域名）",
+            preview(trimmed)
+        ));
+    }
+    if !trimmed.is_ascii() {
+        return Err(format!(
+            "仅支持 ASCII 域名：{}（中文等国际化域名请使用 Punycode / xn-- 形式）",
+            preview(trimmed)
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let domain = lower.strip_suffix('.').unwrap_or(&lower);
+    if domain.is_empty() {
+        return Err("域名格式无效：不能为空".to_string());
+    }
+    if domain.len() > MAX_DIAG_DOMAIN_CHARS {
+        return Err(format!("域名过长（上限 {MAX_DIAG_DOMAIN_CHARS} 字符）"));
+    }
+    for label in domain.split('.') {
+        if label.is_empty() {
+            return Err(format!(
+                "域名格式无效：{}（存在空的标签）",
+                preview(&lower)
+            ));
+        }
+        if label.len() > 63 {
+            return Err(format!(
+                "域名格式无效：{}（单个标签不能超过 63 字符）",
+                preview(&lower)
+            ));
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            return Err(format!(
+                "域名格式无效：{}（标签不能以 - 开头或结尾）",
+                preview(&lower)
+            ));
+        }
+        if label
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        {
+            return Err(format!(
+                "域名包含不支持的字符：{}（仅支持字母、数字、-、_ 与 .）",
+                preview(&lower)
+            ));
+        }
+    }
+    Ok(domain.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnosis_input_normalizes_domain_and_record_type() {
+        assert_eq!(
+            normalize_diagnosis_input("  WWW.Example.COM. ", None).unwrap(),
+            ("www.example.com".to_string(), "A".to_string())
+        );
+        assert_eq!(
+            normalize_diagnosis_input("a.policy.test", Some("aaaa")).unwrap(),
+            ("a.policy.test".to_string(), "AAAA".to_string())
+        );
+        assert_eq!(
+            normalize_diagnosis_input("_dmarc.example.test", Some(" txt ")).unwrap(),
+            ("_dmarc.example.test".to_string(), "TXT".to_string())
+        );
+        assert_eq!(
+            normalize_diagnosis_input("example.test", Some("")).unwrap().1,
+            "A"
+        );
+    }
+
+    #[test]
+    fn diagnosis_input_rejects_invalid_domains_and_record_types() {
+        let cases: Vec<(&str, Option<&str>, &str)> = vec![
+            ("", None, "请输入要诊断的域名"),
+            ("   ", None, "请输入要诊断的域名"),
+            ("https://example.com/path", None, "仅输入纯域名"),
+            ("example.com:8080", None, "仅输入纯域名"),
+            ("*.example.com", None, "不支持通配符"),
+            ("exa mple.com", None, "空白或控制字符"),
+            ("例え.test", None, "仅支持 ASCII 域名"),
+            ("a..b.test", None, "空的标签"),
+            ("-bad.test", None, "不能以 - 开头或结尾"),
+            ("bad-.test", None, "不能以 - 开头或结尾"),
+            ("bad$name.test", None, "不支持的字符"),
+            ("example.test", Some("SOA2"), "不支持的记录类型"),
+        ];
+        for (domain, record_type, expected) in cases {
+            let err = normalize_diagnosis_input(domain, record_type).expect_err(domain);
+            assert!(
+                err.contains(expected),
+                "domain {domain:?}: expected {expected:?}, got {err:?}"
+            );
+        }
+
+        let long_label = format!("{}.test", "a".repeat(64));
+        let err = normalize_diagnosis_input(&long_label, None).expect_err("label too long");
+        assert!(err.contains("63"), "{err}");
+        let long_domain = format!("{}.test", vec!["abcdefgh"; 32].join("."));
+        let err = normalize_diagnosis_input(&long_domain, None).expect_err("domain too long");
+        assert!(err.contains("过长"), "{err}");
+    }
 
     fn sample() -> DnsSettings {
         DnsSettings {

@@ -4,7 +4,7 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P4 特色功能进行中（P4-001 链式代理与多级链路、P4-002 链路诊断与出口 IP 检测已完成；P1 ~ P3 全部完成并验收）。
+//! 当前阶段：P4 特色功能进行中（P4-001 链式代理与多级链路、P4-002 链路诊断与出口 IP 检测、P4-003 DNS 诊断已完成；P1 ~ P3 全部完成并验收）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
 //! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
@@ -45,6 +45,7 @@ use crate::basic::launch::LaunchOptions;
 use crate::basic::service::{resolve_close_action, BasicSettingsManager, CloseAction};
 use crate::core::error::AppError;
 use crate::database::Database;
+use crate::dns::diagnose::DnsDiagnosisStore;
 use crate::mihomo::elevated;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::profiles::service as profile_service;
@@ -88,6 +89,7 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(MihomoProcessManager::new())
+        .manage(DnsDiagnosisStore::new())
         .setup(move |app| {
             // 数据目录解析或数据库初始化失败时直接中止启动并给出可读错误，
             // 不静默回退到临时目录（避免用户数据与配置“消失”）。
@@ -220,6 +222,7 @@ pub fn run() {
             commands::dns::get_dns_state,
             commands::dns::save_dns_settings,
             commands::dns::clear_dns_override,
+            commands::dns::diagnose_dns,
             commands::process::list_local_processes,
             commands::process::create_process_rule,
             commands::process::update_process_rule,

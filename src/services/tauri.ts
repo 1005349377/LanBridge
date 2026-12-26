@@ -26,7 +26,13 @@ import type {
   RulesState,
   RuleValidationResult,
 } from "@/types/rule";
-import type { DnsSaveResult, DnsSettings, DnsState } from "@/types/dns";
+import type {
+  DnsDiagRecordType,
+  DnsDiagnosisReport,
+  DnsSaveResult,
+  DnsSettings,
+  DnsState,
+} from "@/types/dns";
 import type {
   LocalProcessList,
   ProcessRuleInput,
@@ -308,6 +314,14 @@ export function saveDnsSettings(settings: DnsSettings): Promise<DnsSaveResult> {
 /** 关闭 DNS 覆写（仅移除 override.yaml 的 dns 段，保留规则等其它键） */
 export function clearDnsOverride(): Promise<DnsSaveResult> {
   return call<DnsSaveResult>("clear_dns_override");
+}
+
+/** 对指定域名与记录类型执行真实 DNS 诊断（经核心 DNS；只读配置，不写运行配置 / 数据库） */
+export function diagnoseDns(
+  domain: string,
+  recordType: DnsDiagRecordType,
+): Promise<DnsDiagnosisReport> {
+  return call<DnsDiagnosisReport>("diagnose_dns", { domain, recordType });
 }
 
 /* ------------------------------ 进程分流（process） ------------------------------ */

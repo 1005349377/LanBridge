@@ -74,7 +74,7 @@ fn write_optional_file(path: &Path, content: Option<&str>) -> io::Result<()> {
     }
 }
 
-fn config_modified_after_start(working_dir: &Path, started_at_ms: Option<u64>) -> bool {
+pub(crate) fn config_modified_after_start(working_dir: &Path, started_at_ms: Option<u64>) -> bool {
     let modified_ms = fs::metadata(working_dir.join(config::RUNTIME_CONFIG_FILE))
         .ok()
         .and_then(|meta| meta.modified().ok())
@@ -365,6 +365,44 @@ fn load_active_profile(paths: &ProfilePaths, db: &Database) -> AppResult<ActiveP
         name: Some(record.name),
         source: Some(source),
         subscription_dns_present,
+    })
+}
+
+/// DNS 诊断读取的配置快照（只读；不写 `override.yaml` / `config.yaml` / 数据库）。
+#[derive(Debug, Clone)]
+pub(crate) struct DnsConfigSnapshot {
+    /// `override.yaml` 是否启用了 `dns` 覆写段
+    pub override_enabled: bool,
+    /// 按当前启用配置 + 覆写 + 链式代理合成的候选运行配置文本（最新保存的设置）
+    pub candidate_config: String,
+    /// 当前磁盘上的运行配置文本（`mihomo/config.yaml`；不存在时为 None）
+    pub runtime_config: Option<String>,
+}
+
+/// 在 `override_lock()` 内读取 DNS 诊断所需的配置快照，读取完成即释放锁。
+pub(crate) fn snapshot_config(
+    paths: &ProfilePaths,
+    db: &Database,
+) -> AppResult<DnsConfigSnapshot> {
+    let _guard = profile_service::override_lock();
+    let working_dir = paths.working_dir();
+    let active = load_active_profile(paths, db)?;
+    let override_raw = read_override_raw(paths)?;
+    let (override_enabled, _settings) = parse_dns_from_override(override_raw.as_deref())?;
+    let secret = profile_service::current_or_new_secret(&working_dir);
+    let candidate_config = crate::chain::service::compose_candidate_with_chains(
+        db,
+        active.source.as_deref(),
+        override_raw.as_deref(),
+        &secret,
+    )
+    .map_err(map_profile_err)?;
+    let runtime_config =
+        profile_service::read_current_config(&working_dir).map_err(map_profile_err)?;
+    Ok(DnsConfigSnapshot {
+        override_enabled,
+        candidate_config,
+        runtime_config,
     })
 }
 

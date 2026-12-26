@@ -45,3 +45,65 @@ export interface DnsSaveResult {
   runtimeConfigChanged: boolean;
   restartRequired: boolean;
 }
+
+/* ------------------------------ DNS 诊断（P4-003） ------------------------------ */
+
+/** 诊断执行方式：经运行中的主核心 / 主核心未运行时以当前保存配置启动的独立临时诊断核心 */
+export type DnsDiagSource = "runningCore" | "tempCore";
+
+export type DnsDiagRecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS";
+
+export interface DnsAnswerRecord {
+  name: string;
+  recordType: string;
+  ttl: number | null;
+  data: string;
+}
+
+export interface DnsPolicyHit {
+  pattern: string;
+  servers: string[];
+}
+
+export interface DnsFakeIpInfo {
+  /** 生效增强模式是否为 fake-ip */
+  modeEnabled: boolean;
+  /** 本次查询（A 记录且未命中 fake-ip-filter）是否会被 Fake-IP 接管 */
+  appliesToQuery: boolean;
+  range: string;
+  filterPattern: string | null;
+  observedIp: string | null;
+  observedInRange: boolean;
+  probeChecked: boolean;
+  probeError: string | null;
+  note: string;
+}
+
+export interface DnsDiagnosisContext {
+  source: DnsDiagSource;
+  overrideEnabled: boolean;
+  enhancedMode: string;
+  listen: string | null;
+  fakeIpRange: string;
+  coreRunning: boolean;
+  restartRequired: boolean;
+  note: string;
+}
+
+export interface DnsDiagnosisReport {
+  domain: string;
+  recordType: string;
+  ok: boolean;
+  checkedAtMs: number;
+  durationMs: number;
+  queryLatencyMs: number | null;
+  dnsStatus: number | null;
+  dnsStatusText: string;
+  answers: DnsAnswerRecord[];
+  matchedPolicy: DnsPolicyHit | null;
+  policyNote: string;
+  fakeIp: DnsFakeIpInfo;
+  context: DnsDiagnosisContext;
+  error: string | null;
+  summary: string;
+}
