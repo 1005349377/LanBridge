@@ -1,6 +1,6 @@
 # P3-007 备份恢复与数据维护
 
-- 阶段：P3 专业功能（🟡 进行中：**阶段 A 已完成（2026-12-25）**；阶段 B 恢复 / 重置待开始）
+- 阶段：P3 专业功能（✅ 完成：阶段 A 2026-12-25；阶段 B 2026-12-26）
 - 依赖：P2-001（SQLite 数据层 / `app_settings`）、P2-002（配置 `source.yaml` / `override.yaml` / 运行配置自动备份与校验）、P3-001 / P3-003（规则与进程规则数据）、P3-002 / P3-004 / P3-006（DNS / TUN / 托盘状态可只读查询）、P3-005（基础设置）
 - 目标：配置备份增强与版本管理（本轮：本地版本 + 导出文件）、应用数据目录展示与诊断信息导出（本轮）；配置 / 数据恢复与重置流程（后续阶段 B，另行确认）
 - 实施与验收标准：开工前细化为下方范围决策与待确认点；完成后补充「实际结果」并同步 `.agent` 文档。
@@ -110,6 +110,85 @@
 - **字段白名单渲染**：`render_diagnostics(&DiagnosticsInput, user_profile)` 是纯函数，只按上述字段显式取值输出（不 `Debug` / 整结构序列化现有模型，防止模型未来新增字段导致泄露）；所有自由文本字段先经 `sanitize_log_line(raw, &[])` 单行化脱敏；路径再经 `redact_user_path`（ASCII 大小写不敏感替换 `USERPROFILE` 前缀为 `%USERPROFILE%`）；数据库 / 规则 / 配置原文永不进入 `DiagnosticsInput`。
 - 生成全程只读：只调用现有只读状态查询与内存 / 文件读取，不写文件、不改配置、不启动 / 停止核心、不触碰注册表写操作。
 - 复用现有命令收集状态：`get_app_info`、`get_backend_health`、`get_mihomo_core_info`、`check_mihomo_ports`、`get_mihomo_status`、`get_mihomo_runtime_status`、`get_mihomo_logs(Some(100))`、`get_system_proxy_status`、`get_tun_state`、`get_dns_state`、`get_rules_state`、`get_basic_settings_state`、`get_tray_state`、`list_profiles`、`service::list_config_backups`、版本目录计数；不复制业务逻辑。
+
+## 阶段 B 细化（2026-12-26）：配置恢复与数据重置
+
+### 范围与边界
+
+- **恢复（`restore_config_from_backup`）**：从本地版本（`config-version-<ms>.json`）或导出的备份文件文本恢复；两种方式（`replace` 整体替换 / `merge` 合并）；恢复前自动创建当前快照（`pre_restore`，写入同一版本目录并计入 10 份保留）；恢复后重建 `custom/override.yaml` 与 `mihomo/config.yaml` 并经真实 `mihomo -t` 校验；凭据不恢复并在结果中以警告列出；核心运行中不自动重启，返回 `restartRequired` 由 UI 提示并可一键重启核心。
+- **重置（`reset_app_data`，`scope = config | all`）**：
+  - `config`（清空配置数据）：**先停止核心（顺序：清理 TUN 覆写段 → 按原始快照恢复系统代理 → 停止核心 / 提权 helper）**，再创建重置前快照（`pre_reset`），清空配置（profiles / 原文 / 凭据 / 路由规则 / 进程规则 / 白名单设置 / `override.yaml`），应用已校验的最小运行配置；**保留**本地配置版本（含快照与历史版本）、运行配置备份（5 份）、核心日志与缓存、内置 GeoData。
+  - `all`（清空全部应用数据）：同样先按顺序停止核心并恢复系统代理；**不创建快照**（快照本身也会被清除，UI 明确提示不可恢复；需要可回退请先使用「清空配置数据」或导出备份）；清空同一组配置数据，并删除本地配置版本目录 `backups/`、运行配置备份 `mihomo/backups/`、核心日志 `mihomo/logs/`（磁盘 + 内存缓冲）、`mihomo/cache.db`、`mihomo/config.yaml`、TUN helper 残留文件、`system_proxy_state.json`；数据库仅清空数据表（保留 `schema_migrations`，schema 仍为 3）；保留内置 `geoip.metadb` / `geosite.dat` 副本（内置资源，下次启动会重新释放）；之后生成全新 Controller Secret 的最小运行配置。
+- **不实现 / 不做**：不替换 SQLite 数据库文件本身、不删除 `profiles/` 之外的用户文件；不恢复系统代理 / TUN 运行态（仍由用户显式操作）；不自动重启核心；不导出 / 恢复订阅凭据。
+
+### 恢复语义
+
+- **来源与大小**：`sourceKind = "version"` 严格校验 `config-version-<数字>.json` 文件名（复用阶段 A 校验与错误文案），读取前先检查文件大小；`sourceKind = "file"` 使用前端 `<input type="file">` 读取的 UTF-8 文本，`fileName` 仅作展示（脱敏并截断 80 字符）。统一上限 32 MiB，超限 / 空内容 / 非 UTF-8 返回可读错误且不改动任何数据。
+- **结构校验（先全部校验，后做任何写入 / 快照）**：
+  - JSON 解析失败仅报告行列（不回显内容）；`format` 必须为 `lanbridge-config-backup`；`formatVersion` 必须为 `1`（其它版本明确提示不支持）；`appVersion` ≤ 64 字符且无控制字符；`source` 仅允许字母数字 / `-` / `_` 且 ≤ 40 字符。
+  - `settings`：仅允许 `EXPORTED_SETTING_KEYS`（当前 `basic_settings`）；键不重复；`valueJson` ≤ 64 KiB 且为合法 JSON；`basic_settings` 必须能反序列化为 `BasicSettings`（`deny_unknown_fields`）。
+  - `profiles`：数量 ≤ 200；`id` 安全标识（字母数字 / `-`，UUID 形式）且不重复；`name` 去空白非空 ≤ 120 字符且无控制字符；`sourceType ∈ {local, remote, merge}`；`sourceUrl` ≤ 2048 字符且无控制字符；`filePath` 必须等于 `profiles/<id>/source.yaml`；`autoUpdateInterval` 为 0 或 60–2592000；`lastError` ≤ 2000 字符；`sourceYaml` 非空时经 `validate_import_content`（≤ 5 MiB、YAML 结构合法）；**启用的配置必须带原文**；最多 1 个启用配置。
+  - `routingRules`：`ruleType` 可解析且不得为 `PROCESS-NAME` / `PROCESS-PATH`；`id` 为非空 ≤ 64 的字母数字 / `-` / `_` 且不重复；字段经 `rules::validate::normalize_rule` 规范化；`processRules` 同理经 `process::validate::normalize_process_rule` 规范化；合计经 `rules::service::validate_rule_tables`（单 `MATCH`、无重复规则、上限 2000 / 进程 200、MATCH 置末尾）。
+  - `overrideYaml`：≤ 2 MiB；非空时顶层须为映射并通过结构校验（`tun` 段允许存在，随后移除）。
+- **整体替换（replace）**：
+  - 目标 profiles = 备份 profiles（`credentialRef` 置空、`filePath` 由 id 生成）；当前多余 profile 的 `profiles/<id>` 目录与对应 `secrets/<ref>.bin` 在成功后清理；
+  - 目标规则表 = 备份规则表；目标白名单设置 = 备份设置（备份中不存在的白名单键从 `app_settings` 删除，非白名单键不动）；
+  - `override.yaml` 以备份 `overrideYaml` 为基底，移除 `tun` 段，再按目标规则表重新物化 `rules` 段并保留其它键。
+- **合并（merge）**：
+  - profiles 按 `id` 合并：同 id 用备份元数据 / 原文覆盖（保留本机 `credentialRef`（仅远程类型），从而保留已有订阅凭据）；新 id 追加（无凭据）；未在备份中的当前 profile 保留；若备份含启用配置，则仅该配置启用、其余全部停用；备份无启用配置时保留当前启用状态（同 id 被备份覆盖为停用则随之停用）；
+  - 规则按 `id` 合并：同 id 被备份覆盖、新 id 追加；当前规则若与备份规则语义重复（规范化后类型 / 内容 / 策略 / no-resolve 相同）则移除当前项（备份优先）；备份含 `MATCH` 时移除当前 `MATCH`（备份 `MATCH` 生效），合并后统一规范化排序并做全部校验；
+  - 白名单设置仅覆盖备份中存在的键；`overrideYaml` 顶层键合并（备份出现的顶层键覆盖当前同名键（大小写不敏感），当前其它键保留；备份无 `overrideYaml` 时保留当前覆写），再移除 `tun` 段并按合并后的规则表重新物化 `rules` 段；
+  - 备份中某 profile 的 `sourceYaml = null` 时保留当前同 id 的原文文件（不写入、不删除；若当前也没有则记为原文缺失）。
+- **候选运行配置校验**：目标启用配置原文（合并时若来自当前磁盘原文则读取当前文件）+ 目标覆写文本 → `compose_candidate` → 写入 `mihomo/config.yaml.candidate` 并真实 `mihomo -t`；失败返回「运行配置校验未通过，未执行恢复：…」，不改动数据库 / 原文 / 覆写 / 运行配置，也不创建快照。
+- **快照、应用与回滚**：
+  - 校验通过后创建 `pre_restore` 快照（`create_version_with_source`，计入当前版本列表并触发保留策略；失败则删除候选文件、不做任何改动）；
+  - 应用顺序：单事务 `Database::apply_config_state`（整表替换 profiles / routing_rules / process_rules + 白名单设置 UPSERT / DELETE）→ 原子写需要更新的 `source.yaml` → 删除应移除的旧目录 → 写 / 删 `override.yaml` → `install_validated_candidate`（备份旧 `config.yaml` 并替换）；
+  - 数据库写入前先保存当前 profile 原文（有 / 无文件）、`override.yaml` 原始字节、旧三表与旧白名单设置；任一文件步骤或运行配置安装失败时回滚数据库与文件（原文写回或删除新目录、覆写写回或删除）并返回错误（快照保留，可用于再次恢复或导出）；
+  - 替换模式成功后再清理旧 profile 的凭据密文（`credentials::remove`，尽力而为；失败不影响结果）。
+- **结果（`ConfigRestoreOutcome`）**：`sourceLabel`、`mode`、`snapshot`、`summary`、`warnings`（凭据不可恢复 / 原文缺失 / TUN 段移除）、`runtimeConfigChanged`、`restartRequired`（核心运行中且运行配置变化）、`state`、`restoredAtMs`。恢复 / 重置成功后命令层同步 `BasicSettingsManager` 的关闭行为（按恢复后的 `basic_settings` 或默认值）。
+
+### 重置语义与顺序约束
+
+- 进入恢复 / 重置时设置进程内 `MaintenanceGuard`（RAII），并拒止并发的后台订阅自动更新（`refresh_profile` 返回「正在执行配置恢复或重置操作，请稍后重试」，`auto_update_tick` 跳过）；写路径同时持有 `profiles::service::override_lock()`。
+- 停止核心顺序与 `stop_mihomo` 一致：核心运行中时先 `clear_tun_config_on_core_stop`（尽力）→ `proxy.restore_before_core_stop()`（仅当注册表仍等于本应用写入值时恢复；冲突 / 损坏 / 失败不改注册表并作为 `warnings` 返回）→ `manager.stop()`（失败返回错误并中止重置，数据未改动）；随后清理 `TunNoticeState`。核心未运行时仍执行系统代理条件恢复（幂等）。
+- 最小运行配置：`compose_candidate(None, None, secret)`（`config` 复用当前 Secret，`all` 生成新 Secret）→ `prepare_validated_candidate` 真实 `mihomo -t`（失败则不改动任何数据）；清空数据库（`Database::clear_config_data` 单事务删除 profiles / routing_rules / process_rules / app_settings）与文件后安装：`config` 走 `install_validated_candidate`（旧运行配置进入 `mihomo/backups`，5 份上限）；`all` 先移除日志句柄并清空内存日志（新增 `MihomoProcessManager::clear_logs()`），删除旧 `config.yaml` 后直接 rename 候选文件（不产生旧配置备份）。
+- 文件清理：两种范围均删除 `profiles/`、`secrets/`、`custom/` 目录；`all` 额外删除 `backups/`、`mihomo/backups/`、`mihomo/logs/`、`mihomo/cache.db`、`mihomo/config.yaml`、`mihomo/tun-helper-spec.json`、`mihomo/tun-helper-status.json`、`system_proxy_state.json`、`mihomo/config.yaml.tmp`（保留 `mihomo/config.yaml.candidate` 至 rename 完成及 `geoip.metadb` / `geosite.dat`）。
+- **重置结果（`AppResetResult`）**：`scope`、`snapshot`（`all` 为 null）、`coreStopped`、`state`、`warnings`、`completedAtMs`。
+
+### 后端接口与模块
+
+- `models/maintenance.rs`：新增 `RestoreConfigRequest`（`sourceKind` / `fileName` / `content` / `mode`）、`ConfigRestoreOutcome`、`AppResetResult`。
+- `maintenance/mod.rs`：新增常量 `SNAPSHOT_SOURCE_PRE_RESTORE = "pre_restore"`、`SNAPSHOT_SOURCE_PRE_RESET = "pre_reset"`、`MAX_RESTORE_OVERRIDE_BYTES = 2 MiB`、`MAX_RESTORE_PROFILES = 200`；`MaintenanceGuard` / `is_maintenance_active()`；`message_of(&AppError)`（提取内部可读消息，避免嵌套前缀）；`pub mod restore; pub mod reset;`。
+- `maintenance/service.rs`：`collect_bundle_with_source`、`create_version_with_source`（`source` 参数，旧函数委托 `manual`）；`current_summary`、`invalid_name_error` 提升为 `pub(crate)`；`maintenance_err` 统一来自 `mod.rs`。
+- `database/restore.rs`（新建）：`ConfigDbState`、`Database::apply_config_state`（单事务整表替换 profiles / routing_rules / process_rules + 白名单设置 UPSERT / DELETE）、`Database::clear_config_data`（单事务清空四表）；`database/process_rules.rs::insert_process_rules` 提升为 `pub(super)`；`database/mod.rs` 注册模块。
+- `rules/service.rs`：拆分 `render_override_from_existing(existing: Option<&str>, tables)`（纯函数，供恢复流程使用）；新增 `validate_rule_tables(routing, process)`（规范排序 + 全部校验）。
+- `maintenance/restore.rs`（新建）：`RestoreMode`、`RestoreConfigOutcome` 构建、`restore_config`、`validate_bundle_content`、`merge_rule_tables`、`merge_override_text`、`rollback_restore`、`load_source` 等；全部读写限定在 `MaintenancePaths` 与 `ProfilePaths` 内。
+- `maintenance/reset.rs`（新建）：`ResetScope`、`reset_app_data`（顺序控制、快照、最小配置校验、数据库与文件清空、结果汇总）。
+- `mihomo/process.rs`：新增 `MihomoProcessManager::clear_logs()`；`mihomo/logs.rs`：`LogStore::clear()`（清空缓冲与序号并释放日志文件句柄，删除文件前调用避免 Windows 占用）。
+- `profiles/service.rs`：`refresh_profile` 开头与 `auto_update_tick` 检查 `maintenance::is_maintenance_active()`。
+- `commands/maintenance.rs`：新增 `restore_config_from_backup(app, db, basic, request)`（名称避免与既有运行配置恢复命令 `restore_config_backup` 冲突）、`reset_app_data(app, db, basic, scope)`；成功后更新 `BasicSettingsManager`；`lib.rs` 注册 2 个命令并更新注释。
+- 不新增 crate / npm 依赖、capabilities 或迁移（schema 仍为 3）。
+
+### 前端（React / TypeScript）
+
+- `types/maintenance.ts`：`RestoreMode`、`RestoreConfigRequest`、`ConfigRestoreOutcome`、`ResetScope`、`AppResetResult`。
+- `services/tauri.ts`：`restoreConfigFromBackup(request)`、`resetAppData(scope)`。
+- `hooks/use-maintenance.ts`：`useRestoreConfigFromBackup`、`useResetAppData`（`onSuccess` 以返回 `state` 写回维护状态并刷新受影响查询：`["profiles"]`、`["rules"]`、`["dns"]`、`["basic"]`、`["tun"]`、`["system-proxy"]`、`["mihomo","status"]`、`["mihomo","runtime-status"]`）；维护页不轮询。
+- `features/settings/DataMaintenanceSection.tsx`：
+  - 版本项新增「恢复」按钮（`aria-label="恢复配置备份 <fileName>"`、`data-testid="restore-config-backup-<fileName>"`）与「导出」「删除」并列；
+  - **备份恢复区块**（`data-testid="restore-block"`）：恢复方式二选一（整体替换 / 合并，说明各自语义与风险）；从本地版本恢复（点版本项「恢复」）与从备份文件恢复（`<input type="file">` 读取文本，`data-testid="restore-file-input"`，展示文件名 / 大小 / 移除）；确认面板（`restore-confirm-panel`）展示来源、方式、警告（自动创建快照、凭据不可恢复、核心运行中需重启、整体替换会删除备份中不存在的项目），「确认恢复」（`confirm-restore-config`）/「取消」（`cancel-restore-config`）；失败 `restore-config-error`；结果面板（`restore-result-panel`）展示来源、方式、快照版本、警告列表、`restartRequired` 时显示「重启核心」按钮（`restart-core-after-restore`，复用于停止 + 启动核心并刷新查询）与提示；成功后清空已选文件与确认态。
+  - **重置区块**（`data-testid="reset-block"`，危险区样式）：两项分级重置：
+    - 清空配置数据（保留本地备份 / 日志 / 缓存）：说明会自动停止核心并恢复系统代理、先创建重置前快照；二次确认面板（`reset-config-confirm-panel`）「确认清空配置数据」（`confirm-reset-config`）/ 取消；
+    - 清空全部应用数据（含本地配置版本 / 日志 / 缓存，不可恢复）：说明不创建快照；二次确认面板（`reset-all-confirm-panel`）需勾选确认复选框（`reset-all-ack`）后才能点击「确认清空全部数据」（`confirm-reset-all-data`）/ 取消；
+    - 错误 `reset-error`；结果面板（`reset-result-panel`）展示范围、是否停止核心、快照（`config`）、警告与「已清空」说明；成功后刷新状态并清空确认态。
+  - 原「恢复功能将在后续阶段提供」文案更新为支持从版本 / 文件恢复。
+- `features/settings/SettingsPage.tsx`：页头描述与徽标补充「恢复 / 重置」。
+
+### 阶段 B 验收标准
+
+- 恢复：版本 / 文件两种来源、整体替换与合并语义正确；校验失败（格式 / 版本 / 结构 / 非法字段 / 多启用 / 缺原文启用 / 非法规则 / 非法 override / 超限 / 路径穿越 / 缺少版本）返回可读错误且不改动数据库、文件、运行配置与版本列表；真实 `mihomo -t` 失败不改动数据且不创建快照；成功后快照 + 结果 + 警告正确；`restartRequired` 在核心运行且配置变化时为 true；核心运行中恢复不自动停止核心。
+- 重置：`config` 与 `all` 的清理范围、快照策略、最小运行配置、数据库 schema 保留、内存 / 磁盘日志清理、核心停止与系统代理恢复顺序正确；全部操作后 `get_maintenance_state` 摘要为 0；不残留候选文件。
+- 质量：`cargo check --lib` 0 warning；`cargo test --lib` 全量通过；`pnpm typecheck` / `pnpm build`；桌面会话 + CDP + 真实核心端到端通过、0 控制台错误，截图与 `results.json` 保存 `E:/WorkBuddy/2026-12-22-16-51-19/p3-007-e2e/`（含阶段 B 脚本与结果）；文档同步、提交推送 `origin/main`；P3-007 整卡完成后写入 `.agent/completed.md`。
 
 ## 实施方案
 
@@ -237,7 +316,39 @@
 
 ## 实际结果
 
-### 阶段 A（2026-12-25 完成；阶段 B 未实现，P3-007 保持进行中）
+### 阶段 B（2026-12-26 完成）
+
+- **后端（Rust）**：
+  - `models/maintenance.rs`：新增 `RestoreConfigRequest`（`sourceKind` / `fileName` / `content` / `mode`）、`ConfigRestoreOutcome`（`sourceLabel` / `mode` / `snapshot` / `summary` / `warnings` / `runtimeConfigChanged` / `restartRequired` / `state` / `restoredAtMs`）、`AppResetResult`（`scope` / `snapshot` / `coreStopped` / `state` / `warnings` / `completedAtMs`）。
+  - `maintenance/mod.rs`：常量 `SNAPSHOT_SOURCE_PRE_RESTORE = "pre_restore"`、`SNAPSHOT_SOURCE_PRE_RESET = "pre_reset"`、`MAX_RESTORE_OVERRIDE_BYTES = 2 MiB`、`MAX_RESTORE_PROFILES = 200`；`MaintenanceGuard`（RAII 进程内维护标记，`Drop` 复位）与 `is_maintenance_active()`；`message_of` 提取内部错误文案；`pub mod restore; pub mod reset;`。
+  - `maintenance/service.rs`：`collect_bundle_with_source`、`create_version_with_source`（`source` 参数；既有 `create_backup` 委托 `manual`）；`current_summary`、`invalid_name_error` 提升 `pub(crate)`。
+  - `database/restore.rs`（新建）：`ConfigDbState`、`Database::apply_config_state`（单事务整表替换 profiles / routing_rules / process_rules + 白名单设置 UPSERT / DELETE）、`Database::clear_config_data`（单事务清空 profiles / routing_rules / process_rules / app_settings，保留 `schema_migrations`）；`database/process_rules.rs::insert_process_rules` 提升 `pub(super)`；`database/mod.rs` 注册。
+  - `rules/service.rs`：`render_override_from_existing(existing, tables)`（纯函数，供恢复流程在既有覆写文本上重写 `rules` 段）与 `validate_rule_tables(routing, process)`（合并后统一规范排序 + 全部业务校验）。
+  - `maintenance/restore.rs`（新建）：`RestoreMode::{Replace, Merge}`、`restore_config`、`validate_bundle_content`（先于任何写入 / 快照：JSON 解析只报行列；`format` / `formatVersion == 1` / `appVersion` / `source` / 安全 profile id / `filePath` 匹配 / `sourceUrl` 无控制字符长度 / 启用配置必须带原文且最多 1 个 / `routingRules` 禁进程类型并规范化 / `processRules` 规范化 / 目标规则表联合校验 / `overrideYaml` ≤ 2 MiB 且顶层映射）；`compose_candidate` + `prepare_validated_candidate`（真实 `mihomo -t`，失败「运行配置校验未通过，未执行恢复：…」，不改任何数据、不建快照）；`create_version_with_source(..., pre_restore)` 创建恢复前快照；`db.apply_config_state` → 原子写原文 / 删除多余目录 / 写或删 `override.yaml` → `install_validated_candidate`；`rollback_restore` 在数据库写入后的任一文件 / 安装失败时回滚 DB、原文文件与覆写并返回附带「；已回滚本次恢复」的错误（快照保留）；replace 成功后 `credentials::remove` 尽力清理旧凭据密文；警告（TUN 段已移除 / 原始原文缺失 / 远程订阅缺少凭据 / 合并模式保留当前额外配置与覆写键等）；`restart_required = core_running && runtime_config_changed`（不自动停止或重启核心）。
+  - `maintenance/reset.rs`（新建）：`ResetScope::{Config, All}`、`reset_app_data`：进入 `MaintenanceGuard` → 核心运行中先 `clear_tun_config_on_core_stop`（失败仅 warning）→ `proxy.restore_before_core_stop()`（仅 `ConflictPreserved` / `CorruptState` / `Failed` 计入 warnings）→ `manager.stop()`（失败返回「停止核心失败，未执行重置：…」，数据未改动）→ 核心未运行时同样条件恢复系统代理 → `notice.clear()` → 最小配置 `compose_candidate(None, None, secret)`（`config` 复用当前 Secret，`all` 生成新 Secret）+ 真实 `mihomo -t` → 仅 `config` 创建 `pre_reset` 快照 → `db.clear_config_data()` + 删除 `profiles/`、`secrets/`、`custom/` → `all` 额外 `manager.clear_logs()` 并删除 `backups/`、`mihomo/backups/`、`mihomo/logs/`、`mihomo/{cache.db,config.yaml,config.yaml.tmp,tun-helper-spec.json,tun-helper-status.json}` 与 `<data_dir>/system_proxy_state.json`（保留 `geoip.metadb` / `geosite.dat`）→ `config` 走 `install_validated_candidate`（旧配置入 `mihomo/backups`），`all` 直接 rename 候选文件（不产生旧配置备份）；结果含 `snapshot`（`all` 为 null）、`coreStopped`、`warnings`。
+  - `mihomo/process.rs`：新增 `MihomoProcessManager::clear_logs()`；`mihomo/logs.rs`：`LogStore::clear()` 清空内存缓冲并释放日志文件句柄（删除前避免 Windows 占用）。
+  - `profiles/service.rs`：`refresh_profile` 开头与 `auto_update_tick` 检查 `maintenance::is_maintenance_active()`（维护期间拒绝 / 跳过后台订阅更新）。
+  - `commands/maintenance.rs`：新增 `restore_config_from_backup(app, db, basic, request)` 与 `reset_app_data(app, db, basic, scope)`（成功 / 失败后同步 `BasicSettingsManager` 关闭行为；无效 scope 返回 `AppError::Maintenance("重置范围无效（仅支持 config / all）")`）；`lib.rs` 注册 2 个命令并更新命令清单注释（IPC 共 61 个命令）。无新 crate / npm 依赖、无新 capabilities、无新迁移（schema 仍为 3）。
+- **前端**：
+  - `types/maintenance.ts`：`RestoreMode`、`RestoreConfigRequest`、`ConfigRestoreOutcome`、`ResetScope`、`AppResetResult`。
+  - `services/tauri.ts`：`restoreConfigFromBackup(request)`、`resetAppData(scope)`。
+  - `hooks/use-maintenance.ts`：`syncAfterConfigMutation`（写回 `MAINTENANCE_STATE_KEY` 并 invalidate `["profiles"]` / `["rules"]` / `["dns"]` / `["basic"]` / `["tun"]` / `["system"]` / `["proxies"]` / `["mihomo","status"|"runtime-status"|"logs"]`）；`useRestoreConfigFromBackup()`、`useResetAppData()`。
+  - `features/settings/DataMaintenanceSection.tsx`（扩展，约 1100 行）：版本项新增「恢复」按钮（`restore-config-backup-<fileName>`，选中后高亮并在恢复区显示来源）；新增「配置恢复」区块（`restore-block`）：恢复方式二选一（`restore-mode-replace` / `restore-mode-merge` + 语义说明）、从本地版本或备份文件恢复（`restore-file-input` 隐藏 `<input type="file" accept=".json,application/json">` + `choose-restore-file`，读取前校验 32 MiB 上限 / 空内容 / `file.text()` 失败，选中后显示文件名与大小 + `remove-restore-file`）、确认面板（`restore-confirm-panel`：来源 / 方式 / 四条风险说明（自动快照、凭据不可恢复、核心运行中不自动重启、整体替换会删除备份中不存在的项目）、`confirm-restore-config` / `cancel-restore-config`）、失败面板、结果面板（`restore-result-panel`：来源 / 摘要 / 快照 / 运行配置是否更新 / 警告列表 / `restartRequired` 时 `restore-restart-hint` + `restart-core-after-restore`（执行 `stop` + `start` 核心并刷新查询）/ 运行配置未变时的 `restore-runtime-hint` / 重启后的 `restore-restarted-hint`）；新增危险区样式「重置」区块（`reset-block`）：`open-reset-config` → `reset-config-confirm-panel`（`confirm-reset-config` / `cancel-reset-config`）、`open-reset-all` → `reset-all-confirm-panel`（需勾选 `reset-all-ack` 才启用 `confirm-reset-all-data`，说明不创建快照且不可恢复 / `cancel-reset-all-data`）、`reset-result-panel`（范围 / 核心与系统代理说明 / 快照或未创建 / 警告 / `close-reset-result`）；操作中 `fieldset[disabled]` 与 `actionBusy` 禁用全部危险操作。
+  - `features/settings/SettingsPage.tsx`：页头描述与徽标补充「配置恢复 / 分级重置」。
+- **验证**：
+  - `cargo check --lib` 0 warning；全量 `cargo test --lib` **276 passed / 0 failed**（新增 16 项：恢复请求 / 结果序列化、备份包校验各分支、整体替换 / 合并规则与覆写合并、数据库 `apply_config_state` / `clear_config_data`、重置范围解析、恢复与重置前置校验等；全量偶发项未再出现）。
+  - `pnpm typecheck`、`pnpm build` 通过。
+  - 桌面会话 + CDP + 真实 Mihomo v1.19.35 `-t` + 真实注册表系统代理 + 本地订阅 / 代理桩端到端 **27 / 27 通过**、0 控制台错误：脚本 `E:/WorkBuddy/2026-12-22-16-51-19/p3-007-e2e/e2e-phase-b.mjs`、结果 `results-phase-b.json`、输出 `run-phase-b.out`、基线 `baseline-phase-b.json`、截图 `b01-merge-confirm.png` ~ `b12-reset-all-result.png`、夹具 `phase-b-fixtures/`。覆盖：B0 UI 基线；B1 造数据并创建备份 v1；B2 构造 S1（第二扩展配置、路由规则、进程规则、关闭行为 `minimize`、override 追加 `hosts` 顶层键）；B3 合并恢复确认 / 取消 / 确认 → 备份项覆盖、当前额外规则 / 配置与 `hosts` 保留、`pre_restore` 快照、`override.yaml` 重写（B3a–B3c）；B4 整体替换（警告含缺少订阅凭据、清理旧凭据密文与多余目录、DNS / 设置 / 覆写回到备份、快照记录 S2，B4a–B4c）；B5 上传含 `tun:` 段的备份文件（选中 / 移除 / 重新选择 / 恢复、警告 TUN 已移除、运行配置未变化时无重启提示）；B6a UI 坏文件 `formatVersion=2` 错误「不支持的配置备份格式版本：2」且指纹不变；B6b UI 33 MiB 超限文件在读取前被拒；B6c IPC 20 例非法请求（非 JSON / 空内容 / format / formatVersion / 未知设置项 / 基础设置内容无效 / 两个启用配置 / 启用缺原文 / 路径穿越 id / 原文路径不匹配 / 非法 YAML / 普通规则混入进程类型 / 重复规则 id / 覆写非法 YAML / `GhostPolicy` 真实 `-t` 拒绝 / 不存在版本 / 非法版本名 / 非法方式 / 非法来源类型 / 缺少文件内容）全部返回可读错误且无数据 / 快照变化；B7 核心运行中恢复（真实 DNS 保存使 `config.yaml` 含 9.9.9.9 且 `restartRequired`）→ 核心 PID 不变、显示重启提示、点击「重启核心」后新 PID 就绪；B8 启用真实系统代理后清空配置数据（取消无副作用；确认后核心停止、注册表按原始快照恢复、状态文件删除、配置 / 规则 / DNS / 基础设置清空、`pre_reset` 快照存在且记录原关闭行为、版本目录 / 运行配置备份 / 日志 / `cache.db` / GeoData 保留、最小配置复用原 Secret，B8a–B8c）；B9 清空全部应用数据（未勾选复选框禁用；确认后版本目录 / 运行配置备份 / 日志 / `cache.db` / 临时文件 / `profiles` / `secrets` / `custom` / `system_proxy_state.json` 全部不存在、新 Secret ≠ 旧、GeoData 哈希不变、可再次启动 / 停止核心，B9a–B9d）；B10 无残留进程、系统代理与 Run 注册表与基线一致。
+  - 测试后隔离测试 AppData 删除；真实用户 `%APPDATA%\com.lanbridge.desktop` 先整体备份为 `com.lanbridge.desktop.p3-007b-userbak`，结束后移回并核对 20 项逐项一致；清理临时启动器 `src-tauri/examples`、`target/debug/{examples,incremental,build/lanbridge}`、Vite 与桩进程；系统代理注册表为 `ProxyEnable=1`、`ProxyServer=127.0.0.1:7897`、`ProxyOverride` 原值、无 `AutoConfigURL` / `AutoDetect`，Run 无 `LanBridge`。
+- **已知边界（阶段 B 如实记录）**：
+  - 凭据不可恢复：备份不含 DPAPI 密文与完整订阅 URL，恢复后远程订阅需重新导入 URL（结果警告列出）。
+  - 备份中的 `tun:` 段在恢复 / 合并时一律移除（TUN 仍需用户在设置页显式启用并确认 UAC）。
+  - 合并恢复保留当前配置中未被备份覆盖的非规则 / 非 DNS / 非 TUN 顶层覆写键（实测保留 `hosts`）；`override.yaml` 由 `render_override_from_existing` 序列化重建，原始注释行不保留；合并时 `dns` 段来自备份覆写文本。
+  - 核心运行中恢复 / 重置不自动重启核心：恢复返回 `restartRequired` 由 UI 提供一键重启；`all` 范围清空后核心保持停止状态。
+  - 清空全部应用数据不创建快照（不可恢复，需勾选确认）；`config` 范围创建的 `pre_reset` 快照可再次用于恢复。
+  - 维护期间后台订阅刷新 / 自动更新被拒绝或跳过（进程内 `MaintenanceGuard`，非跨进程锁）；合并 / 替换在数据库写入后才保存旧文件并支持失败回滚，若进程在写入与安装之间被强杀，快照仍可用于再次恢复。
+
+### 阶段 A（2026-12-25 完成）
 
 - **后端（Rust）**：
   - `core/error.rs`：新增 `AppError::Maintenance(String)` → `#[error("维护错误：{0}")]`。
@@ -261,6 +372,6 @@
   - 桌面会话 + CDP + 真实 Mihomo v1.19.35 + 本地订阅 / 代理桩端到端 **32 / 32 通过**、0 控制台错误：标准输出 `E:/WorkBuddy/2026-12-22-16-51-19/p3-007-e2e/run4.out`、结果 `results.json`、截图 `01-maintenance-initial.png` ~ `06-after-restart.png`（同目录）。覆盖：隔离数据目录基线（目录路径、摘要 0、空版本、占位移除）；导入本地（含节点密码 sentinel）与远程订阅（URL 带 token、生成 DPAPI 密文）并启用、新增路由规则与进程规则、保存 DNS 覆写（`override.yaml` 含 `dns` + `rules`）、注入覆写 sentinel；UI 创建备份 → 包 / meta 一致、内容含白名单设置与原文 / 规则 / `override.yaml`，不含 `credentialRef` / token / 密文 / Controller Secret / 运行配置 / `dns` 设置；导出返回内容与磁盘一致且只读、下载按钮被拦住验证 `download` 文件名与 `blob:` href；连续创建至 12 份 → 仅保留最新 10 份、最旧包与 meta 删除、目录内 canary 保留；二次确认取消不删 / 确认同时删除包与 meta；`../lanbridge.db` / `.meta.json` / 不存在版本返回可读错误且文件哈希不变；核心未运行时诊断含各分节 / `进程状态：已停止` / `（暂无核心日志）`、不含全部 sentinel 与 `C:\Users\`、用户目录显示 `%USERPROFILE%`、复制经 `Get-Clipboard` 读回一致；启动真实核心后诊断含运行态 / 运行时配置 / 真实最近核心日志且仍无敏感值；生成诊断前后配置 / 覆写 / 运行配置 / 密文 / 备份文件哈希与核心 PID 不变；强杀后核心随 Job Object 终止、重启应用版本与导出内容一致；结束无残留进程，系统代理注册表与 Run 键与原始快照一致，真实用户 `%APPDATA%\com.lanbridge.desktop` 已原样恢复并 `diff -rq` 一致。
 - **已知边界（阶段 A 范围内如实记录）**：
   - `sanitize_log_line` 保留 `\t` 且不折叠 `\n`：核心日志消息若本身内嵌换行，诊断 `[最近核心日志]` 中该条会输出额外续行（每行均经二次脱敏、无伪造前缀）；登记为 I-025（低），后续可在诊断输出时折叠换行。
-  - 备份创建时不与后台自动更新 / 规则写入共用全局锁（极端并发下包内元数据与原文版本可能轻微不一致；文件均原子替换，阶段 B 恢复必须经真实 `mihomo -t` 校验兜底）。
-  - 阶段 B（从版本 / 文件恢复、重置流程）未实现；UI 明确标注「恢复功能将在后续阶段提供」，不提供半成品入口。P3-007 整卡未完成，未写入 `.agent/completed.md`。
+  - 备份创建时不与后台自动更新 / 规则写入共用全局锁（极端并发下包内元数据与原文版本可能轻微不一致；文件均原子替换；阶段 B 恢复已通过真实 `mihomo -t` 校验兜底，并新增维护标记拒止恢复 / 重置期间的后台订阅更新）。
+  - 阶段 A 交付时恢复 / 重置未实现；阶段 B 已补齐（见上方「阶段 B（2026-12-26 完成）」），UI 不再显示「恢复功能将在后续阶段提供」。
   - 端到端下载通过拦截 `HTMLAnchorElement.prototype.click` 验证 `download` 属性与 `blob:` href（不实际写入用户 `Downloads`）；真实保存对话框 / 默认下载目录行为由浏览器 Blob 下载机制决定，不在本轮验证范围。

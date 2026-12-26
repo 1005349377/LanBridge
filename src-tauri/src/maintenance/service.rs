@@ -28,16 +28,13 @@ use super::bundle::{
     ConfigBackupBundle, ConfigBackupProfile, ConfigBackupSetting,
 };
 use super::{
-    format_utc_compact, MaintenancePaths, EXPORTED_SETTING_KEYS, MAX_CONFIG_BACKUP_BYTES,
-    MAX_CONFIG_VERSIONS, VERSION_FILE_PREFIX, VERSION_FILE_SUFFIX, VERSION_META_FILE_SUFFIX,
+    format_utc_compact, maintenance_err, MaintenancePaths, EXPORTED_SETTING_KEYS,
+    MAX_CONFIG_BACKUP_BYTES, MAX_CONFIG_VERSIONS, VERSION_FILE_PREFIX, VERSION_FILE_SUFFIX,
+    VERSION_META_FILE_SUFFIX,
 };
 
 /// 文件名中时间戳最大位数（防止超长文件名）。
 const MAX_TIMESTAMP_DIGITS: usize = 20;
-
-fn maintenance_err(message: impl Into<String>) -> AppError {
-    AppError::Maintenance(message.into())
-}
 
 /// 校验备份包文件名：仅接受 `config-version-<数字>.json`。
 pub fn is_valid_bundle_file_name(file_name: &str) -> bool {
@@ -98,7 +95,7 @@ pub fn meta_file_name(timestamp_ms: u64) -> String {
     format!("{VERSION_FILE_PREFIX}{timestamp_ms}{VERSION_META_FILE_SUFFIX}")
 }
 
-fn invalid_name_error(file_name: &str) -> AppError {
+pub(crate) fn invalid_name_error(file_name: &str) -> AppError {
     let flattened: String = file_name
         .chars()
         .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
@@ -117,12 +114,14 @@ fn read_text_optional(path: &Path) -> Option<String> {
     }
 }
 
-/// 读取配置版本的源文件原文与覆写原文，组装当前配置备份包（不写盘）。
-pub fn collect_bundle(
+/// 组装当前配置备份包并指定来源标记（`manual` / `pre_restore` / `pre_reset`）；
+/// 测试与历史调用默认使用 `manual`。
+pub(crate) fn collect_bundle_with_source(
     paths: &MaintenancePaths,
     db: &Database,
     created_at_ms: u64,
     app_version: &str,
+    source: &str,
 ) -> AppResult<ConfigBackupBundle> {
     let profile_paths = ProfilePaths::new(paths.data_dir().to_path_buf());
 
@@ -164,7 +163,7 @@ pub fn collect_bundle(
     Ok(build_bundle(
         app_version,
         created_at_ms,
-        "manual",
+        source,
         settings,
         profiles,
         routing_rules,
@@ -174,7 +173,10 @@ pub fn collect_bundle(
 }
 
 /// 当前配置摘要（只做计数与文件存在性检查，不读取原文内容）。
-fn current_summary(paths: &MaintenancePaths, db: &Database) -> AppResult<ConfigSummary> {
+pub(crate) fn current_summary(
+    paths: &MaintenancePaths,
+    db: &Database,
+) -> AppResult<ConfigSummary> {
     let profile_paths = ProfilePaths::new(paths.data_dir().to_path_buf());
     let profiles = db.list_profiles()?;
     let missing_source_count = profiles
@@ -218,7 +220,7 @@ pub fn create_backup(paths: &MaintenancePaths, db: &Database) -> AppResult<Confi
     )
 }
 
-/// 创建配置备份版本（可注入应用版本、当前时间、大小上限与保留数量，便于测试）。
+/// 创建配置备份版本（可注入应用版本、当前时间、大小上限与保留数量，便于测试；来源 `manual`）。
 pub fn create_version_with_limit(
     paths: &MaintenancePaths,
     db: &Database,
@@ -227,9 +229,30 @@ pub fn create_version_with_limit(
     max_bytes: usize,
     keep: usize,
 ) -> AppResult<ConfigVersionEntry> {
+    create_version_with_source(
+        paths,
+        db,
+        app_version,
+        requested_at_ms,
+        max_bytes,
+        keep,
+        "manual",
+    )
+}
+
+/// 创建配置备份版本并指定来源标记（`manual` / `pre_restore` / `pre_reset`）。
+pub(crate) fn create_version_with_source(
+    paths: &MaintenancePaths,
+    db: &Database,
+    app_version: &str,
+    requested_at_ms: u64,
+    max_bytes: usize,
+    keep: usize,
+    source: &str,
+) -> AppResult<ConfigVersionEntry> {
     let dir = paths.config_versions_dir();
     let initial_ts = next_free_timestamp(&dir, requested_at_ms);
-    let bundle = collect_bundle(paths, db, initial_ts, app_version)?;
+    let bundle = collect_bundle_with_source(paths, db, initial_ts, app_version, source)?;
     let content = serialize_bundle(&bundle)?;
     if content.len() > max_bytes {
         return Err(maintenance_err(format!(
@@ -607,16 +630,6 @@ mod tests {
         .expect("write override");
 
         Seed { dir, db, paths }
-    }
-
-    fn version_files(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir)
-            .expect("read versions dir")
-            .flatten()
-            .map(|item| item.file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
     }
 
     #[test]
@@ -1054,7 +1067,8 @@ mod tests {
         )
         .expect("write invalid override");
 
-        let bundle = collect_bundle(&seed.paths, &seed.db, 42, "0.1.0").expect("collect");
+        let bundle = collect_bundle_with_source(&seed.paths, &seed.db, 42, "0.1.0", "manual")
+            .expect("collect");
         assert!(bundle.profiles.iter().all(|p| p.source_yaml.is_none()));
         assert!(bundle.override_yaml.is_none());
         let summary = summarize(&bundle);

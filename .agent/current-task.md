@@ -1,10 +1,10 @@
 # 当前任务
 
-## 状态：P1、P2 全部完成并通过验收；P3 专业功能进行中（P3-001 ~ P3-006 ✅ 完成；P3-007-A 数据与维护 ✅ 完成，P3-007-B 恢复 / 重置待开始；2026-12-25）
+## 状态：P1、P2 全部完成并通过验收；P3 专业功能任务全部完成（P3-001 ~ P3-007 ✅；P3-007-B 恢复 / 重置 2026-12-26 完成）；下一步 P3 整体验收
 
-- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 进行中（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅、P3-005 ✅、P3-006 ✅、P3-007-A ✅，2026-12-25；P3-007-B 与 P3 整体验收待开始）
-- **更新日期**：2026-12-25
-- **版本管理**：P3-007-A 完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
+- **阶段**：P1 ✅ 完成并验收（P1-001 ~ P1-005，补充 P1-006 修复 I-017）；P2 ✅ 任务全部完成并通过整体验收（P2-001 ~ P2-004，2026-12-24）；P3 ✅ 任务全部完成（P3-001 ✅、P3-002 ✅、P3-003 ✅，2026-12-24；P3-004 ✅、P3-005 ✅、P3-006 ✅、P3-007-A ✅，2026-12-25；P3-007-B ✅ 2026-12-26；P3 整体验收待开始）
+- **更新日期**：2026-12-26
+- **版本管理**：P3-007（阶段 A + B）完成后提交并推送至 `origin/main`（提交哈希见 `git log`）。
 
 ## 已完成阶段
 
@@ -23,10 +23,10 @@
 | P3-004 | TUN 模式 | 前置 P3 | Wintun 与权限检查、明确授权的最小权限提权启动、TUN 配置生成与启停、异常退出 / 网络恢复与故障诊断提示 | ✅ 完成（2026-12-25） |
 | P3-005 | 开机启动与关闭行为 | 前置 P3 | 当前用户 Run 注册表开机启动（stale 修复 / 损坏修复）、启动参数 `--autostart` / `--minimized`、关闭行为 `exit` / `minimize`（SQLite 持久化 + 窗口关闭事件）、设置页基础设置区块；最小化到托盘留给 P3-006 | ✅ 完成（2026-12-25） |
 | P3-006 | 系统托盘 | 前置 P3 | 托盘图标与菜单（显示隐藏主窗口、启停核心 / 代理、核心状态、退出清理流程）、关闭到托盘 | ✅ 完成（2026-12-25） |
-| P3-007 | 备份恢复与数据维护 | 前置 P3 | **A（✅ 2026-12-25）**：配置备份包 v1 与本地版本目录（保留 10 份 / 32 MiB / 严格文件名 / 只读导出）、诊断信息只读文本导出（白名单 + 二次脱敏 + `%USERPROFILE%`）、设置页「数据与维护」区块（数据目录 / 备份版本 / 诊断预览复制下载）；**B（待开始）**：从版本 / 文件恢复、数据重置流程 | 🟡 进行中：阶段 A 完成（2026-12-25，端到端 32/32、单测 260 passed）；阶段 B 待开始 |
+| P3-007 | 备份恢复与数据维护 | 前置 P3 | **A（✅ 2026-12-25）**：配置备份包 v1 与本地版本目录（保留 10 份 / 32 MiB / 严格文件名 / 只读导出）、诊断信息只读文本导出（白名单 + 二次脱敏 + `%USERPROFILE%`）、设置页「数据与维护」区块（数据目录 / 备份版本 / 诊断预览复制下载）；**B（✅ 2026-12-26）**：从版本 / 文件恢复（整体替换 / 合并、先校验、`pre_restore` 快照、真实 `mihomo -t`、失败回滚、凭据 / TUN 警告、核心运行中重启提示）、分级重置（`config` 快照 + 保留 / `all` 不建快照清空全部，停核心前恢复 TUN / 系统代理，`MaintenanceGuard` 并发拒止） | ✅ 完成（2026-12-26；端到端阶段 A 32/32 + 阶段 B 27/27、单测 276 passed） |
 | P3 验收 | 整体验收 | P3-001 ~ P3-007 | 域名与进程规则真实生效、TUN / 系统代理状态验证、退出后系统网络恢复 | 待开始 |
 
-任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`、`.agent/tasks/P3-005-autostart-close.md`、`.agent/tasks/P3-006-system-tray.md`（✅ 实际结果已记录）与 P3-007、P3-acceptance 计划卡（开工时细化）。
+任务卡：`.agent/tasks/P3-001-rules-management.md`、`.agent/tasks/P3-002-dns-network.md`、`.agent/tasks/P3-003-process-routing.md`、`.agent/tasks/P3-004-tun-mode.md`、`.agent/tasks/P3-005-autostart-close.md`、`.agent/tasks/P3-006-system-tray.md`、`.agent/tasks/P3-007-backup-maintenance.md`（✅ 实际结果均已记录）与 P3-acceptance 计划卡（开工时细化）。
 
 ## 订阅导入可用性修复（2026-12-25，修复 I-015）
 
@@ -34,12 +34,19 @@
 - **修复**：内置官方 `geoip.metadb` / `geosite.dat`（`src-tauri/resources/geodata/`，`geodata.rs` 编译进二进制并在 `mihomo -t` 与启动核心前幂等写入 / 修复工作目录）；`validate.rs` 专用 `GeodataUnavailable` 可读错误；`remote.rs` UA 兼容 `clash.meta; mihomo`、gzip / deflate 手动解压与大小限制、HTTP 状态原因映射、系统代理连接失败时直连回退一次、URL 校验与错误不回显凭据；`service.rs` 去 BOM / 空白并识别 HTML / 节点链接列表 / Base64 节点列表 / JSON 错误（提取脱敏服务端说明）。
 - **验证**：`cargo test --lib` **203 passed**；`pnpm typecheck` / `pnpm build` 通过；桌面端 + CDP + 真实核心 + 真实订阅端到端 **49 / 49**、0 控制台错误（`E:/WorkBuddy/2026-12-22-16-51-19/sub-import-e2e/results.json`）：真实订阅导入 6.5 s / 启用 5.6 s / 立即更新 6.5 s、127 节点 / 12 组 / 5384 规则、状态展示与全部错误分支、备份与切换、系统代理原值未变；测试后用户原有 AppData 已原样恢复。详见 D-034 与 `.agent/completed.md`。
 
+## P3-007-B 实际结果（2026-12-26）
+
+- **后端**：`maintenance/restore.rs`（`RestoreMode::{Replace, Merge}`、`restore_config`：先 `validate_bundle_content` 全量校验后写入，不看数据 / 不建快照；`compose_candidate` + 真实 `mihomo -t`（`prepare_validated_candidate`），失败「运行配置校验未通过，未执行恢复：…」；通过后 `create_version_with_source(..., pre_restore)` 快照 → 单事务 `Database::apply_config_state` → 原子写原文 / 删目录 / 写删 `override.yaml` → `install_validated_candidate`，失败 `rollback_restore` 回滚 DB 与文件；replace 成功清理旧凭据密文；`warnings` 含凭据不可恢复 / 原文缺失 / TUN 段移除 / 合并保留项；`restartRequired = core_running && runtime_config_changed`）；`maintenance/reset.rs`（`ResetScope::{Config, All}`、`reset_app_data`：`MaintenanceGuard` → 核心运行中 `clear_tun_config_on_core_stop` → 条件 `proxy.restore_before_core_stop()`（冲突 / 损坏 / 失败记 warning）→ `manager.stop()`（失败中止不改数据）→ 核心未运行也条件恢复代理 → `notice.clear()` → 最小配置真实 `-t`（`config` 复用 Secret / `all` 新 Secret）→ 仅 `config` 建 `pre_reset` 快照 → `clear_config_data` + 删 `profiles` / `secrets` / `custom`；`all` 额外 `clear_logs` 并删 `backups/`、`mihomo/{backups,logs,cache.db,config.yaml,config.yaml.tmp,tun-helper-*}`、`system_proxy_state.json`，保留 GeoData；`config` 走 `install_validated_candidate`，`all` 直接 rename 候选）；`database/restore.rs`（`ConfigDbState`、`apply_config_state`、`clear_config_data`）；`rules/service.rs`（`render_override_from_existing`、`validate_rule_tables`）；`mihomo/process.rs::clear_logs` / `mihomo/logs.rs::LogStore::clear`；`profiles/service.rs` 维护期间拒止刷新 / 自动更新；`maintenance/mod.rs`（`MaintenanceGuard` / `is_maintenance_active`、`SNAPSHOT_SOURCE_*`、上限常量、`message_of`）；`models/maintenance.rs`（`RestoreConfigRequest`、`ConfigRestoreOutcome`、`AppResetResult`）；`commands/maintenance.rs` 新增 `restore_config_from_backup`、`reset_app_data`（成功后同步 `BasicSettingsManager`）并注册 `lib.rs`（共 61 命令）；无新依赖 / capabilities / 迁移。
+- **前端**：`types/maintenance.ts`、`services/tauri.ts` 2 函数、`hooks/use-maintenance.ts`（`syncAfterConfigMutation` / `useRestoreConfigFromBackup` / `useResetAppData`）、`features/settings/DataMaintenanceSection.tsx`（版本项「恢复」选择；`restore-block`：方式单选、版本 / 文件来源（`<input type="file">` 读取前 32 MiB / 空内容预检）、确认面板四条警告、失败与结果面板、`restartRequired` 时一键重启核心；`reset-block` 危险区：`config` 二次确认、`all` 勾选复选框后确认、结果面板区分快照 / 未创建）、`SettingsPage.tsx` 页头描述与徽标。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **276 passed / 0 failed**（阶段 B 新增 16 项）；`pnpm typecheck` / `pnpm build` 通过；桌面端 CDP + 真实 Mihomo `-t` + 真实注册表 + 本地订阅 / 代理桩端到端 **27 / 27 通过**、0 控制台错误（`E:/WorkBuddy/2026-12-22-16-51-19/p3-007-e2e/e2e-phase-b.mjs`、`results-phase-b.json`、`run-phase-b.out`、截图 `b01`–`b12`）：合并 / 整体替换 / 含 `tun:` 文件恢复、坏文件与 33 MiB 超限拦截、IPC 20 例非法请求零副作用、核心运行中恢复与一键重启、`config` 重置（真实系统代理恢复、快照、保留项）、`all` 重置（不可恢复确认、全部删除、新 Secret、GeoData 保留、可再次启停核心）；真实用户 AppData 已原样恢复并逐项核对、系统代理与 Run 注册表与基线一致、无残留。
+- **遗留 / 边界**：凭据不可恢复（远程订阅需重新导入 URL）；合并 / 替换后 `override.yaml` 重写不保留注释且移除 `tun` 段；核心运行中恢复不自动重启；`all` 不可恢复；`MaintenanceGuard` 仅进程内。详见任务卡与 D-038。
+
 ## P3-007-A 实际结果（2026-12-25）
 
 - **后端**：`AppError::Maintenance`（「维护错误：…」）；`database/settings.rs` 新增 `SettingRow` / `list_settings_by_keys`（白名单参数化查询）、`Database::schema_version()`；`models/maintenance.rs`（`ConfigSummary`、`ConfigVersionEntry`、`ConfigBackupCreateResult`、`ConfigBackupExport`、`MaintenanceState`、`DiagnosticsExport`）；`maintenance/{mod,bundle,service,diagnostics}.rs`：备份包 v1（`format=lanbridge-config-backup`、`formatVersion=1`，含白名单设置 `basic_settings`、profiles 元数据 + `hasCredential` + `sourceUrl` 脱敏 + `sourceYaml` 原文 / null、路由规则、进程规则、`overrideYaml`；不含 `credentialRef` / DPAPI 密文 / 完整订阅 URL / Controller Secret / 运行配置 / 缓存 / 日志 / 系统代理状态 / 非白名单设置）；版本目录 `<app_data>/backups/config-versions/`（`config-version-<ms>.json` + `.meta.json`，保留最近 10 份、单包 32 MiB、严格文件名、原子写 + meta 失败回滚、列表容错取实际大小倒序、只读导出返回稳定 `downloadName`、二次确认删除包与 meta）；诊断只读纯文本（固定分节：头部 / 应用数据 / 核心 / 系统代理 / TUN / DNS 摘要 / 规则摘要 / 配置统计 / 基础设置与托盘 / 最近 100 条核心日志 / 说明，`render_diagnostics` 白名单 + `redact_user_path` → `%USERPROFILE%` + 自由文本与日志行二次 `sanitize_log_line`，不落盘）；`commands/maintenance.rs` 5 命令（`get_maintenance_state`、`create_config_backup`、`export_config_backup`、`delete_config_backup`、`export_diagnostics`）注册于 `lib.rs`；`security/redact.rs` 补齐中文全角标点边界（修复「密码：xxx」类漏脱敏）。未改动运行配置备份（5 份），无新依赖 / capabilities / 迁移（schema 仍为 3）。
 - **前端**：`types/maintenance.ts`、`services/tauri.ts` 5 函数、`hooks/use-maintenance.ts`（不轮询，mutation 写回状态）、`features/settings/DataMaintenanceSection.tsx`（数据目录只读 + 复制路径；配置备份摘要 / 明文警示 / 创建 / 导出面板 + `Blob` 下载 / 版本列表 + 二次确认删除；诊断生成 / `<pre>` 预览 / 下载 / 复制文本）；`SettingsPage.tsx` 移除「数据与维护」占位并在 TUN 后接入。
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **260 passed / 0 failed**（新增 27）；`pnpm typecheck` / `pnpm build` 通过；桌面端 CDP + 真实核心 + 本地订阅 / 代理桩端到端 **32 / 32 通过**、0 控制台错误（`E:/WorkBuddy/2026-12-22-16-51-19/p3-007-e2e/results.json`、`run4.out`，截图 01–06）：备份包内容 / 排除项、导出只读与下载触发、保留 10 份与 canary 保留、删除二次确认与路径穿越拒绝、诊断未运行 / 运行态内容与 sentinel 排除、生成前后文件哈希与核心 PID 不变、强杀重启后版本与导出内容一致；测试后系统代理 / Run 注册表与原始快照一致、真实用户 AppData 已恢复并 `diff -rq` 校验、临时文件已清理。已知低优先边界：日志消息内嵌换行导致诊断日志条目续行（I-025）。
-- **下一步**：P3-007-B（从备份版本 / 文件恢复与重置流程：校验、恢复前快照、整体替换 vs 合并、凭据不可恢复提示、真实 `mihomo -t` 校验与回滚、核心运行中重启提示；需先细化任务卡待确认）；之后 P3 整体验收。
+- **后续（阶段 B 已完成，见上方 P3-007-B 实际结果）**：P3-007 整卡于 2026-12-26 完成；下一步 P3 整体验收。
 
 ## P3-006 实际结果（2026-12-25）
 
@@ -175,7 +182,7 @@
 
 ## 下一步
 
-**P3 专业功能进行中（用户已确认开始）：**
+**P3 专业功能任务全部完成：**
 
 1. P3-001 规则管理 ✅ 完成并记录（2026-12-24）。
 2. P3-002 DNS 与 Fake-IP 设置 ✅ 完成并记录（2026-12-24）。
@@ -183,7 +190,7 @@
 4. P3-004 TUN 模式 ✅ 完成并记录（2026-12-25）。
 5. P3-005 开机启动与关闭行为 ✅ 完成并记录（2026-12-25）。
 6. P3-006 系统托盘 ✅ 完成并记录（2026-12-25，提交 `163626e`）。
-7. P3-007 备份恢复与数据维护 🟡 进行中：**阶段 A 完成（2026-12-25）**——配置备份包 v1 与本地版本目录、诊断信息只读导出、设置页数据与维护区块（单测 260 passed、端到端 32/32）。
-8. 下一步 **P3-007-B**（配置与数据恢复、重置流程）：先细化并在任务卡补充阶段 B 设计（校验备份包 / 版本、恢复前自动创建当前快照、整体替换 vs 合并策略、凭据不可恢复提示、真实 `mihomo -t` 校验与失败回滚、核心运行中重启提示、重置分级与系统代理 / TUN 清理顺序）待确认；完成后 P3-007 整卡收尾写入 `completed.md`，随后 P3 整体验收。
+7. P3-007 备份恢复与数据维护 ✅ 完成（2026-12-26，阶段 A + B）：配置备份包 v1 / 本地版本、诊断导出、配置恢复（替换 / 合并）、分级重置、设置页数据与维护区块（单测 276 passed、端到端阶段 A 32/32 + 阶段 B 27/27），已写入 `.agent/completed.md`。
+8. 下一步 **P3 整体验收**（参考 `.agent/tasks/` 计划卡细化）：域名 / 进程规则真实生效、DNS / TUN / 系统代理状态验证、托盘与关闭行为、备份恢复与重置、退出后系统网络恢复等整体联调与验收证据。
 9. 可选遗留：I-019 既有回环桩测试偶发失败；I-009 核心优雅关闭；I-021 失焦轮询暂停评估；I-022 权限 / UAC 分支与幽灵设备清理；I-023 开机启动未检测 StartupApproved；I-025 诊断日志条目内嵌换行续行（低）。
 10. 回归方式：`pnpm typecheck`、`pnpm build`、`cargo check --lib`、`cargo test --lib`，桌面会话 + CDP 端到端（参考 `E:/WorkBuddy/2026-12-22-16-51-19/p3-001-e2e/` ~ `p3-007-e2e/`、`p2-accept-e2e/`）。

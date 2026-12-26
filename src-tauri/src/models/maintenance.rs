@@ -87,6 +87,62 @@ pub struct MaintenanceState {
     pub updated_at_ms: u64,
 }
 
+/// 配置恢复请求（`restore_config_from_backup`，P3-007-B）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreConfigRequest {
+    /// 恢复来源类型：`version`（本地版本）或 `file`（上传 / 粘贴的备份文本）
+    pub source_kind: String,
+    /// `version` 来源的版本文件名；`file` 来源的展示文件名（可选，仅用于结果展示）
+    pub file_name: Option<String>,
+    /// `file` 来源的备份 JSON 文本（`version` 来源忽略）
+    pub content: Option<String>,
+    /// 恢复方式：`replace`（整体替换）或 `merge`（合并）
+    pub mode: String,
+}
+
+/// 配置恢复结果（`restore_config_from_backup` 返回值）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigRestoreOutcome {
+    /// 恢复来源展示名（版本文件名或上传文件名，已脱敏截断）
+    pub source_label: String,
+    /// 恢复方式：`replace` / `merge`
+    pub mode: String,
+    /// 恢复前自动创建的当前配置快照（本地版本，计入版本列表）
+    pub snapshot: ConfigVersionEntry,
+    /// 恢复后的当前配置摘要
+    pub summary: ConfigSummary,
+    /// 恢复提示（凭据不可恢复 / 原文缺失 / TUN 段移除等）
+    pub warnings: Vec<String>,
+    /// 运行配置（`mihomo/config.yaml`）是否发生变化
+    pub runtime_config_changed: bool,
+    /// 核心运行中且运行配置发生变化：需要重启核心后生效（不自动重启）
+    pub restart_required: bool,
+    /// 恢复后的最新维护状态
+    pub state: MaintenanceState,
+    /// 恢复完成时间（Unix 毫秒）
+    pub restored_at_ms: u64,
+}
+
+/// 应用数据重置结果（`reset_app_data` 返回值，P3-007-B）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppResetResult {
+    /// 重置范围：`config`（清空配置数据）或 `all`（清空全部应用数据）
+    pub scope: String,
+    /// 重置前自动创建的配置快照（仅 `config`；`all` 会同时删除快照故不创建）
+    pub snapshot: Option<ConfigVersionEntry>,
+    /// 重置前核心是否在运行并被停止
+    pub core_stopped: bool,
+    /// 重置后的最新维护状态
+    pub state: MaintenanceState,
+    /// 提示 / 警告（如系统代理冲突未覆盖）
+    pub warnings: Vec<String>,
+    /// 完成时间（Unix 毫秒）
+    pub completed_at_ms: u64,
+}
+
 /// 诊断信息导出结果（纯文本，只读生成、不落盘）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,5 +260,87 @@ mod tests {
         for key in ["fileName", "content", "byteSize", "lineCount", "generatedAtMs"] {
             assert!(value.as_object().unwrap().contains_key(key), "缺少字段 {key}");
         }
+    }
+
+    #[test]
+    fn restore_request_and_results_serialize_expected_fields() {
+        let request: RestoreConfigRequest = serde_json::from_value(serde_json::json!({
+            "sourceKind": "version",
+            "fileName": "config-version-1700000000000.json",
+            "mode": "replace"
+        }))
+        .expect("deserialize version request");
+        assert_eq!(request.source_kind, "version");
+        assert_eq!(
+            request.file_name.as_deref(),
+            Some("config-version-1700000000000.json")
+        );
+        assert!(request.content.is_none());
+        assert_eq!(request.mode, "replace");
+
+        let file_request: RestoreConfigRequest = serde_json::from_value(serde_json::json!({
+            "sourceKind": "file",
+            "fileName": "backup.json",
+            "content": "{}",
+            "mode": "merge"
+        }))
+        .expect("deserialize file request");
+        assert_eq!(file_request.source_kind, "file");
+        assert_eq!(file_request.content.as_deref(), Some("{}"));
+
+        let entry = ConfigVersionEntry {
+            file_name: "config-version-1700000000000.json".to_string(),
+            created_at_ms: 1_700_000_000_000,
+            size_bytes: 10,
+            app_version: "0.1.0".to_string(),
+            summary: sample_summary(),
+        };
+        let outcome = ConfigRestoreOutcome {
+            source_label: "config-version-1700000000000.json".to_string(),
+            mode: "replace".to_string(),
+            snapshot: entry.clone(),
+            summary: sample_summary(),
+            warnings: vec!["警告".to_string()],
+            runtime_config_changed: true,
+            restart_required: false,
+            state: MaintenanceState {
+                app_data_dir: "C:\\data".to_string(),
+                config_version_dir: "C:\\data\\backups\\config-versions".to_string(),
+                max_config_versions: 10,
+                max_config_backup_bytes: 1024,
+                current_summary: sample_summary(),
+                versions: vec![entry.clone()],
+                updated_at_ms: 5,
+            },
+            restored_at_ms: 5,
+        };
+        let value = serde_json::to_value(&outcome).unwrap();
+        for key in [
+            "sourceLabel",
+            "mode",
+            "snapshot",
+            "summary",
+            "warnings",
+            "runtimeConfigChanged",
+            "restartRequired",
+            "state",
+            "restoredAtMs",
+        ] {
+            assert!(value.as_object().unwrap().contains_key(key), "缺少字段 {key}");
+        }
+
+        let reset = AppResetResult {
+            scope: "all".to_string(),
+            snapshot: None,
+            core_stopped: true,
+            state: outcome.state.clone(),
+            warnings: vec![],
+            completed_at_ms: 9,
+        };
+        let value = serde_json::to_value(&reset).unwrap();
+        for key in ["scope", "snapshot", "coreStopped", "state", "warnings", "completedAtMs"] {
+            assert!(value.as_object().unwrap().contains_key(key), "缺少字段 {key}");
+        }
+        assert!(value["snapshot"].is_null());
     }
 }

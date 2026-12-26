@@ -639,6 +639,9 @@ pub async fn refresh_profile(
     id: &str,
     core_running: bool,
 ) -> AppResult<ProfileMutationResult> {
+    if crate::maintenance::is_maintenance_active() {
+        return Err(profile_err("正在执行配置恢复或重置操作，请稍后重试"));
+    }
     let record = require_profile(db, id)?;
     if record.source_type != ProfileSourceType::Remote {
         return Err(profile_err("仅远程订阅配置支持更新"));
@@ -765,6 +768,9 @@ pub async fn auto_update_tick(
     db: &Database,
     core_running: bool,
 ) -> Vec<String> {
+    if crate::maintenance::is_maintenance_active() {
+        return Vec::new();
+    }
     let records = match db.list_profiles() {
         Ok(rows) => rows,
         Err(_) => return Vec::new(),

@@ -4,6 +4,19 @@
 
 ---
 
+## P3-007 · 2026-12-26 · 备份恢复与数据维护（阶段 A + B）
+
+- **任务卡**：`.agent/tasks/P3-007-backup-maintenance.md`
+- **阶段 A（2026-12-25）**：逻辑配置备份包 v1（`format=lanbridge-config-backup`、`formatVersion=1`，含白名单设置 `basic_settings`、profiles 元数据与 `source.yaml` 原文、路由 / 进程规则、`override.yaml` 原文；排除 `credentialRef` / DPAPI 密文 / 完整订阅 URL / Controller Secret / 运行配置 / 缓存 / 日志 / 系统代理状态）；本地版本目录 `<app_data>/backups/config-versions/`（`config-version-<ms>.json` + `.meta.json`，保留最近 10 份、单包 32 MiB、严格文件名、原子写 + meta 失败回滚、列表容错倒序、只读导出返回稳定下载名、二次确认删除）；诊断信息只读文本导出（固定分节、字段白名单、`%USERPROFILE%` 替换、自由文本与日志行二次脱敏、不落盘）；设置页「数据与维护」区块（数据目录只读 + 复制路径、备份摘要与明文警示、创建 / 导出 / 删除 / 版本列表、诊断生成 / 预览 / 下载 / 复制）；`security/redact.rs` 补齐中文全角标点键值边界。验证：单测 260 passed（+27）、端到端 32/32。
+- **阶段 B（2026-12-26）**：配置恢复 `restore_config_from_backup`（本地版本 / 备份文件两种来源；`replace` 整体替换 / `merge` 合并；先全量结构校验与真实 `mihomo -t` 候选校验，失败零副作用；通过后创建 `pre_restore` 快照 → `Database::apply_config_state` 单事务替换 → 原子写原文 / 覆写 → `install_validated_candidate`，失败 `rollback_restore` 回滚数据库与文件；凭据不可恢复 / TUN 段移除 / 合并保留项以 `warnings` 返回；核心运行中不自动重启，返回 `restartRequired` 由 UI 一键重启核心）；分级重置 `reset_app_data`（`config` 清空配置数据并在清理前创建 `pre_reset` 快照、保留本地版本 / 运行配置备份 / 日志 / 缓存 / GeoData；`all` 不建快照、额外清空本地版本 / 运行配置备份 / 日志 / `cache.db` / `config.yaml` / TUN helper 残留 / `system_proxy_state.json`、生成新 Secret 最小配置并保留 GeoData；两者均按「清 TUN 段 → 条件恢复系统代理 → 停止核心」顺序执行并真实 `mihomo -t` 校验最小配置）；进程内 `MaintenanceGuard` 拒绝维护期间的后台订阅刷新 / 自动更新；前端「配置恢复」区块（方式单选、版本 / 文件来源、确认面板、结果与重启核心）与危险区「重置」区块（`config` 二次确认、`all` 复选框强确认、结果面板）。
+- **Rust**：`models/maintenance.rs` 新增 `RestoreConfigRequest`、`ConfigRestoreOutcome`、`AppResetResult`；`maintenance/{mod,service,restore,reset}.rs`（`MaintenanceGuard` / `is_maintenance_active` / `message_of`、`create_version_with_source`、`RestoreMode`、`validate_bundle_content`、`restore_config`、`merge_*`、`rollback_restore`、`ResetScope`、`reset_app_data`）；`database/restore.rs`（`ConfigDbState`、`apply_config_state`、`clear_config_data`）；`rules/service.rs`（`render_override_from_existing`、`validate_rule_tables`）；`mihomo/process.rs::clear_logs` 与 `mihomo/logs.rs::LogStore::clear`；`profiles/service.rs` 维护标记检查；`commands/maintenance.rs` 新增 2 命令并注册于 `lib.rs`（共 61 个命令）。无新依赖 / capabilities / 迁移（schema 仍为 3）。
+- **前端**：`types/maintenance.ts`、`services/tauri.ts` 2 函数、`hooks/use-maintenance.ts`（`syncAfterConfigMutation`、`useRestoreConfigFromBackup`、`useResetAppData`）、`features/settings/DataMaintenanceSection.tsx`（配置恢复区块 + 重置区块）、`SettingsPage.tsx` 页头描述与徽标。
+- **测试**：`cargo check --lib` 0 warning；`cargo test --lib` **276 passed / 0 failed**（阶段 B 新增 16 项）；`pnpm typecheck`、`pnpm build` 通过。
+- **桌面端整体验证**（桌面会话 + CDP + 真实 Mihomo v1.19.35 `-t` + 真实注册表 + 本地订阅 / 代理桩，`E:/WorkBuddy/2026-12-22-16-51-19/p3-007-e2e/`）：**阶段 A 32 / 32、阶段 B 27 / 27 通过**、0 控制台错误（`results.json` / `results-phase-b.json`、`run-phase-b.out`、截图 `b01-merge-confirm.png` ~ `b12-reset-all-result.png`）。阶段 B 覆盖：合并恢复（保留当前额外配置 / 规则 / `hosts` 覆写键、备份优先、`pre_restore` 快照）、整体替换（清除备份外配置与旧凭据密文、DNS / 设置 / 覆写回备份）、含 `tun:` 备份文件恢复（警告移除、运行配置未变时无重启提示）、`formatVersion=2` 与 33 MiB 超限前端拦截、IPC 20 例非法请求零副作用（含 `GhostPolicy` 真实 `-t` 拒绝）、核心运行中恢复（PID 不变、重启提示、点击重启核心新 PID 就绪）、真实系统代理启用后 `config` 重置（核心停止、注册表恢复基线、`pre_reset` 快照、保留版本 / 运行配置备份 / 日志 / 缓存 / GeoData、复用原 Secret）、`all` 重置（复选框门控、全部删除、新 Secret、GeoData 哈希不变、可再次启动 / 停止核心）、无残留进程且注册表与基线一致。
+- **遗留 / 边界**：凭据不可恢复（远程订阅恢复后需重新导入 URL）；合并 / 替换后 `override.yaml` 经序列化重写不保留原始注释且一律移除 `tun` 段；核心运行中恢复需用户点击「重启核心」；`all` 重置不可恢复；`MaintenanceGuard` 仅进程内有效、无跨进程文件锁；下载仍为 `Blob` 机制（端到端以拦截 anchor 验证）。I-019（既有回环桩偶发）、I-023、I-025 保留 OPEN（低）。
+
+---
+
 ## P3-006 · 2026-12-25 · 系统托盘
 
 - **任务卡**：`.agent/tasks/P3-006-system-tray.md`

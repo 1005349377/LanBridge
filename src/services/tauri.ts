@@ -35,10 +35,14 @@ import type { SystemProxyStatus } from "@/types/system";
 import type { TunState } from "@/types/tun";
 import type { BasicSettings, BasicSettingsState } from "@/types/basic";
 import type {
+  AppResetResult,
   ConfigBackupCreateResult,
   ConfigBackupExport,
+  ConfigRestoreOutcome,
   DiagnosticsExport,
   MaintenanceState,
+  ResetScope,
+  RestoreConfigRequest,
 } from "@/types/maintenance";
 
 /**
@@ -409,4 +413,16 @@ export function deleteConfigBackup(fileName: string): Promise<MaintenanceState> 
 /** 生成脱敏诊断信息文本（只读、不落盘） */
 export function exportDiagnostics(): Promise<DiagnosticsExport> {
   return call<DiagnosticsExport>("export_diagnostics");
+}
+
+/** 从本地版本或备份文件恢复配置（整体替换 / 合并；恢复前自动创建快照并经真实 mihomo -t 校验） */
+export function restoreConfigFromBackup(
+  request: RestoreConfigRequest,
+): Promise<ConfigRestoreOutcome> {
+  return call<ConfigRestoreOutcome>("restore_config_from_backup", { request });
+}
+
+/** 分级重置应用数据：`config` 清空配置数据 / `all` 清空全部应用数据（先停止核心并恢复系统代理） */
+export function resetAppData(scope: ResetScope): Promise<AppResetResult> {
+  return call<AppResetResult>("reset_app_data", { scope });
 }

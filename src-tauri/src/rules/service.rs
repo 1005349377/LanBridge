@@ -191,7 +191,18 @@ fn build_desired(paths: &ProfilePaths, db: &Database) -> AppResult<ComposedSelec
 fn render_override_text(paths: &ProfilePaths, tables: &RuleTables) -> AppResult<Option<String>> {
     let existing = profiles::read_optional_text(&paths.override_path())
         .map_err(|err| rule_err(format!("读取用户覆写配置失败：{err}")))?;
-    let mut map = match existing.as_deref().filter(|text| !text.trim().is_empty()) {
+    render_override_from_existing(existing.as_deref(), tables)
+}
+
+/// 根据给定的现有覆写文本与规则表生成新的 `override.yaml` 文本（纯函数，不读写文件）。
+///
+/// 保留现有覆写中的其它顶层键，仅替换 `rules` 段并校验剩余键结构；
+/// 供规则提交路径与 P3-007-B 配置恢复流程共用。
+pub(crate) fn render_override_from_existing(
+    existing: Option<&str>,
+    tables: &RuleTables,
+) -> AppResult<Option<String>> {
+    let mut map = match existing.filter(|text| !text.trim().is_empty()) {
         Some(text) => parse_top_mapping(text, "用户覆写配置").map_err(|err| rule_err(err.to_string()))?,
         None => Mapping::new(),
     };
@@ -358,6 +369,20 @@ fn validate_tables(tables: &RuleTables) -> AppResult<()> {
     }
     validate_collection(&tables.routing)?;
     validate_process_collection(&tables.process)
+}
+
+/// 规范化并校验外部来源（如 P3-007-B 备份恢复 / 合并）的规则表：
+/// 普通规则按「非 MATCH 在前、MATCH 置末尾」重排 `sort_order`，进程规则按切片顺序重排，
+/// 再执行与规则提交相同的业务校验（类型 / 字段 / 单 MATCH / 去重 / 数量上限）。
+pub(crate) fn validate_rule_tables(
+    mut routing: Vec<RoutingRule>,
+    mut process: Vec<ProcessRule>,
+) -> AppResult<RuleTables> {
+    normalize_order(&mut routing);
+    normalize_process_order(&mut process);
+    let tables = RuleTables { routing, process };
+    validate_tables(&tables)?;
+    Ok(tables)
 }
 
 fn is_duplicate(rules: &[RoutingRule], normalized: &rule_validate::NormalizedRule, exclude_id: Option<&str>) -> bool {

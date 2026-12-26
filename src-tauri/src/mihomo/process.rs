@@ -488,6 +488,17 @@ impl MihomoProcessManager {
         report
     }
 
+    /// 清空本次会话的核心日志内存缓冲并释放日志文件句柄（不删除磁盘日志文件）。
+    ///
+    /// 供 P3-007-B 重置全部应用数据时调用：删除磁盘日志目录前需释放文件句柄，同时清除内存日志与
+    /// 提权会话日志路径，使后续日志查询不再返回旧会话日志。
+    pub fn clear_logs(&self) {
+        let mut inner = lock_inner(&self.inner);
+        inner.elevated_log_path = None;
+        let logs = Arc::clone(&inner.logs);
+        lock_logs(&logs).clear();
+    }
+
     /// 供 Rust 内部 Controller 客户端使用：返回监听地址与运行期 Secret。
     ///
     /// 仅限本 crate 使用，**不得**放入任何 IPC 返回值；未运行或已退出时 Secret 为 `None`。

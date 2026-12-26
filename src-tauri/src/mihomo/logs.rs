@@ -87,6 +87,17 @@ impl LogStore {
         }
     }
 
+    /// 清空内存缓冲与序号，并释放日志文件句柄（不删除磁盘日志文件）。
+    ///
+    /// 供 P3-007-B 重置全部应用数据时在删除 `logs/` 目录前调用（Windows 下打开中的文件无法删除）。
+    pub fn clear(&mut self) {
+        self.buffer.clear();
+        self.next_seq = 0;
+        self.file = None;
+        self.file_path = None;
+        self.file_error = None;
+    }
+
     /// 记录一条已脱敏日志：先尝试落盘，再写入内存缓冲（缓冲满时淘汰最旧条目）。
     pub fn record(&mut self, stream: MihomoLogStream, message: String) {
         if message.is_empty() {

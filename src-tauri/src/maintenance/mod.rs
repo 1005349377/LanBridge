@@ -1,17 +1,24 @@
-//! 数据与维护（P3-007-A）：配置备份 / 本地版本存储与诊断信息导出。
+//! 数据与维护（P3-007-A / P3-007-B）：配置备份、本地版本存储、恢复与重置、诊断信息导出。
 //!
 //! 模块划分：
 //! - `bundle`：配置备份包（单文件 JSON，`format = lanbridge-config-backup`，`formatVersion = 1`）结构、
 //!   映射与摘要；
 //! - `service`：本地版本目录 `<app_data>/backups/config-versions/` 的创建、列表、导出、删除与保留策略；
-//! - `diagnostics`：只读收集现有状态并生成脱敏纯文本诊断报告（不落盘）。
+//! - `diagnostics`：只读收集现有状态并生成脱敏纯文本诊断报告（不落盘）；
+//! - `restore`：从本地版本 / 备份文件恢复逻辑配置（整体替换 / 合并、自动快照、真实校验与失败回滚）；
+//! - `reset`：分级重置配置数据 / 全部应用数据（先停止核心并恢复系统代理，再清空数据与重建最小运行配置）。
 //!
 //! 与现有运行配置备份（`<working_dir>/backups/config-*.yaml`，最多 5 份）互相独立、互不修改。
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::core::error::{AppError, AppResult};
 
 pub mod bundle;
 pub mod diagnostics;
+pub mod reset;
+pub mod restore;
 pub mod service;
 
 /// 备份根目录名（位于应用数据目录下）
@@ -38,6 +45,77 @@ pub const EXPORTED_SETTING_KEYS: &[&str] = &["basic_settings"];
 pub const DIAGNOSTIC_FORMAT_VERSION: u32 = 1;
 /// 诊断信息中最多输出的最近核心日志条数
 pub const DIAGNOSTIC_LOG_LIMIT: u32 = 100;
+/// 恢复前自动创建的当前配置快照来源标记
+pub const SNAPSHOT_SOURCE_PRE_RESTORE: &str = "pre_restore";
+/// 重置（清空配置数据）前自动创建的当前配置快照来源标记
+pub const SNAPSHOT_SOURCE_PRE_RESET: &str = "pre_reset";
+/// 恢复时允许的 `override.yaml` 原文上限（2 MiB）
+pub const MAX_RESTORE_OVERRIDE_BYTES: usize = 2 * 1024 * 1024;
+/// 备份包中允许的配置（profile）数量上限
+pub const MAX_RESTORE_PROFILES: usize = 200;
+
+/// 构造维护错误（统一前缀「维护错误：」，消息不得包含凭据或 Secret）。
+pub(crate) fn maintenance_err(message: impl Into<String>) -> AppError {
+    AppError::Maintenance(message.into())
+}
+
+/// 提取可读错误消息（不含「XX 错误：」外层前缀，便于嵌套说明）。
+pub(crate) fn error_message(err: &AppError) -> String {
+    match err {
+        AppError::NotImplemented(message) => (*message).to_string(),
+        AppError::Internal(message)
+        | AppError::Controller(message)
+        | AppError::Profile(message)
+        | AppError::Rule(message)
+        | AppError::Dns(message)
+        | AppError::Process(message)
+        | AppError::Tun(message)
+        | AppError::Basic(message)
+        | AppError::Maintenance(message)
+        | AppError::Proxy(message)
+        | AppError::System(message)
+        | AppError::Database(message) => message.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// 恢复 / 重置操作进行中标记（阻止后台订阅自动更新并发写入）。
+static MAINTENANCE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 恢复 / 重置操作互斥守卫：同一时刻仅允许一个恢复或重置流程执行，离开作用域自动释放。
+pub struct MaintenanceGuard;
+
+impl MaintenanceGuard {
+    /// 进入恢复 / 重置流程；已有流程进行中时返回可读错误。
+    pub fn enter() -> AppResult<Self> {
+        if MAINTENANCE_ACTIVE
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(maintenance_err("正在执行恢复或重置操作，请稍后重试"));
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for MaintenanceGuard {
+    fn drop(&mut self) {
+        MAINTENANCE_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
+
+/// 当前是否有恢复 / 重置操作进行中（供后台自动更新与刷新入口检查）。
+pub fn is_maintenance_active() -> bool {
+    MAINTENANCE_ACTIVE.load(Ordering::SeqCst)
+}
+
+/// 单元测试中需要独占维护标记 / 覆写锁的用例串行执行（避免并行测试互相拒绝）。
+#[cfg(test)]
+pub(crate) fn test_serial_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// 应用数据目录下的数据与维护路径解析。
 #[derive(Debug, Clone, PartialEq, Eq)]

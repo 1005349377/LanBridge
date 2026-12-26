@@ -53,9 +53,11 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="设置"
-        description="已接入基础设置（当前用户开机启动、关闭行为与启动参数）、Windows 当前用户系统代理管理、DNS / Fake-IP 覆写、TUN 模式（含权限检查、明确授权提权与故障诊断）以及数据与维护（数据目录、配置备份版本与诊断导出）；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
+        description="已接入基础设置（当前用户开机启动、关闭行为与启动参数）、Windows 当前用户系统代理管理、DNS / Fake-IP 覆写、TUN 模式（含权限检查、明确授权提权与故障诊断）以及数据与维护（数据目录、配置备份版本、配置恢复、分级重置与诊断导出）；其余设置项随对应阶段接入真实能力后逐步开放，不提前展示不可用的开关。"
         badge={
-          <Badge variant="secondary">P2 · 系统代理 / P3 · 基础设置 / DNS / TUN / 数据维护</Badge>
+          <Badge variant="secondary">
+            P2 · 系统代理 / P3 · 基础设置 / DNS / TUN / 数据维护与恢复重置
+          </Badge>
         }
       />
 

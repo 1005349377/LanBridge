@@ -5,12 +5,18 @@ import {
   exportConfigBackup,
   exportDiagnostics,
   getMaintenanceState,
+  resetAppData,
+  restoreConfigFromBackup,
 } from "@/services/tauri";
 import type {
+  AppResetResult,
   ConfigBackupCreateResult,
   ConfigBackupExport,
+  ConfigRestoreOutcome,
   DiagnosticsExport,
   MaintenanceState,
+  ResetScope,
+  RestoreConfigRequest,
 } from "@/types/maintenance";
 
 export const MAINTENANCE_STATE_KEY = ["maintenance", "state"] as const;
@@ -59,5 +65,47 @@ export function useExportConfigBackup() {
 export function useExportDiagnostics() {
   return useMutation<DiagnosticsExport, Error, void>({
     mutationFn: () => exportDiagnostics(),
+  });
+}
+
+/** 恢复 / 重置成功后：写回最新维护状态，并刷新所有受影响的查询 */
+async function syncAfterConfigMutation(
+  queryClient: ReturnType<typeof useQueryClient>,
+  state: MaintenanceState,
+) {
+  queryClient.setQueryData(MAINTENANCE_STATE_KEY, state);
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["profiles"] }),
+    queryClient.invalidateQueries({ queryKey: ["rules"] }),
+    queryClient.invalidateQueries({ queryKey: ["dns"] }),
+    queryClient.invalidateQueries({ queryKey: ["basic"] }),
+    queryClient.invalidateQueries({ queryKey: ["tun"] }),
+    queryClient.invalidateQueries({ queryKey: ["system"] }),
+    queryClient.invalidateQueries({ queryKey: ["proxies"] }),
+    queryClient.invalidateQueries({ queryKey: ["mihomo", "status"] }),
+    queryClient.invalidateQueries({ queryKey: ["mihomo", "runtime-status"] }),
+    queryClient.invalidateQueries({ queryKey: ["mihomo", "logs"] }),
+  ]);
+}
+
+/** 从本地版本或备份文件恢复配置（成功后写回状态并刷新受影响查询） */
+export function useRestoreConfigFromBackup() {
+  const queryClient = useQueryClient();
+  return useMutation<ConfigRestoreOutcome, Error, RestoreConfigRequest>({
+    mutationFn: (request) => restoreConfigFromBackup(request),
+    onSuccess: async (result) => {
+      await syncAfterConfigMutation(queryClient, result.state);
+    },
+  });
+}
+
+/** 分级重置应用数据（成功后写回状态并刷新受影响查询） */
+export function useResetAppData() {
+  const queryClient = useQueryClient();
+  return useMutation<AppResetResult, Error, ResetScope>({
+    mutationFn: (scope) => resetAppData(scope),
+    onSuccess: async (result) => {
+      await syncAfterConfigMutation(queryClient, result.state);
+    },
   });
 }

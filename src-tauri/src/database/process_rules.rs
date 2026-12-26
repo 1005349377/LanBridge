@@ -50,7 +50,7 @@ fn row_to_process_rule(row: &Row<'_>) -> rusqlite::Result<ProcessRule> {
     })
 }
 
-fn insert_process_rules(
+pub(super) fn insert_process_rules(
     tx: &rusqlite::Transaction<'_>,
     rules: &[ProcessRule],
 ) -> rusqlite::Result<()> {

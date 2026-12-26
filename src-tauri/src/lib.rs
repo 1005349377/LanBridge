@@ -4,7 +4,7 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P3 专业功能进行中（P3-001 规则管理、P3-002 DNS 与 Fake-IP 设置、P3-003 进程分流、P3-004 TUN 模式、P3-005 开机启动与关闭行为、P3-006 系统托盘已完成；P3-007 数据与维护阶段 A：配置备份 / 本地版本与诊断导出）。
+//! 当前阶段：P3 专业功能进行中（P3-001 规则管理、P3-002 DNS 与 Fake-IP 设置、P3-003 进程分流、P3-004 TUN 模式、P3-005 开机启动与关闭行为、P3-006 系统托盘已完成；P3-007 数据与维护阶段 A 配置备份 / 本地版本 / 诊断导出与阶段 B 配置恢复 / 数据重置已完成）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
 //! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
@@ -14,7 +14,8 @@
 //! 本机进程枚举、进程规则增删改 / 启停 / 排序命令（P3-003），
 //! TUN 状态查询 / 明确授权提权启用 / 关闭命令（P3-004），
 //! 基础设置状态查询 / 关闭行为保存 / 当前用户 Run 开机启动启停命令（P3-005）与
-//! 托盘状态查询命令（P3-006）与数据维护状态 / 配置备份版本 / 诊断导出命令（P3-007-A）；Windows 托盘图标 / 右键菜单（显示主窗口、核心与系统代理启停、退出）在
+//! 托盘状态查询命令（P3-006）与数据维护状态 / 配置备份版本 / 诊断导出命令（P3-007-A）、配置恢复与
+//! 应用数据重置命令（P3-007-B）；Windows 托盘图标 / 右键菜单（显示主窗口、核心与系统代理启停、退出）在
 //! `setup` 中创建，失败不阻断启动（`trayAvailable=false`）。
 //! `--lanbridge-tun-helper` 参数进入提权 helper 模式（在创建 Tauri 应用前处理）；
 //! `--autostart` / `--minimized` 启动参数在创建应用前解析，启动后最小化主窗口（P3-005）。
@@ -230,7 +231,9 @@ pub fn run() {
             commands::maintenance::create_config_backup,
             commands::maintenance::export_config_backup,
             commands::maintenance::delete_config_backup,
-            commands::maintenance::export_diagnostics
+            commands::maintenance::export_diagnostics,
+            commands::maintenance::restore_config_from_backup,
+            commands::maintenance::reset_app_data
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");

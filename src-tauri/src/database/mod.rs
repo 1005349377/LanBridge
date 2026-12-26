@@ -21,6 +21,7 @@ use rusqlite::Connection;
 pub mod migrations;
 pub mod process_rules;
 pub mod profiles;
+pub mod restore;
 pub mod rules;
 pub mod settings;
 
