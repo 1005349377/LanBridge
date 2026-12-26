@@ -4,6 +4,23 @@
 
 ---
 
+## VERIFY · 2026-12-26 · 专项验证：导入订阅、选择代理、切换代理节点真实生效
+
+- **任务卡**：`.agent/tasks/VERIFY-subscription-proxy-switch.md`（用户指定重点验证；未修改产品代码）。
+- **环境**：真实桌面应用（debug + 临时调试启动器 + CDP 9222）+ 真实 Mihomo v1.19.35 + 本地桩（订阅 `18776` 提供 4 个 HTTP 节点 / `PROXY(select)` + `DIRECT` / `MATCH,PROXY`；源站 `18100`；代理节点桩 `19111–19114` = HK-01 / JP-02 / SG-03 / US-04）；隔离 `%APPDATA%\com.lanbridge.desktop` 并备份恢复真实用户数据（`E:/WorkBuddy/2026-12-22-16-51-19/verify-proxy-switch/`：`e2e.mjs`、`stubs.mjs`、`results.json`、`e2e.out`、`stubs.log`、截图 01–10）。
+- **结果**：**22 / 22 通过、0 控制台错误**。
+  - 界面导入远程订阅成功（真实 `GET /sub`，列表显示远程订阅 / 已保存凭据 / 未启用；`sourceUrl` 脱敏为 `token=***`，完整 token 不入配置）。
+  - 界面启用成功（真实 `mihomo -t` 通过；`config.yaml` 含 4 个 HTTP 节点、`PROXY(select)` 成员顺序、`DOMAIN-SUFFIX,direct.test,DIRECT` + `MATCH,PROXY`、`profile.store-selected: true`、`mode: rule`；`override.yaml` 为空）。
+  - 核心未运行时提示不展示任何条目；`select_proxy` 返回「代理错误：Mihomo 核心未运行，请先启动核心」。启动后代理页来自真实 Controller：`PROXY(Selector, now=HK-01)`、4 个 `Http` 节点含真实 `127.0.0.1:19111–19114`。
+  - 真实流量：初始 `/initial-hk` 仅经 `HK-01`；UI 切换 `JP-02` → `/after-jp` 仅经 `JP-02(19112)`；切换 `SG-03` → `/after-sg` 仅经 `SG-03(19113)`；切换 `DIRECT` → 直连源站、代理桩零命中；切回 `HK-01` 恢复。界面提示、API `now`、页面按下态与桩日志四者一致。
+  - 持久化：选中 `JP-02` 后停止 / 启动核心 → `now` 仍 `JP-02`、流量仍经 `JP-02(19112)`；优雅关闭并重启应用后再次启动核心 → 配置仍启用、`now` 仍 `JP-02`、流量仍经 `JP-02(19112)`。
+  - 负向：切换到组外节点 / 不存在组返回可读错误（`不在代理组「PROXY」的可选列表中` / `未找到代理组「NO-SUCH-GROUP」`），`now` 与流量均不受影响。
+  - 收尾：应用与核心退出、无核心端口监听；全程未启用系统代理（注册表与基线一致、无接管状态文件）；控制台 0 错误。
+- **缺陷 / 遗留**：未发现产品缺陷，无新增问题项。
+- **清理与恢复**：测试 AppData 已删除，真实用户数据原样恢复并核对 6 项（`lanbridge.db` / `-shm` / `-wal`、`mihomo/`、`profiles/`、`secrets/`）；系统代理基线 `127.0.0.1:7897`、Run 无 `LanBridge`、无残留进程 / 端口；临时启动器 `src-tauri/examples`、`target/debug/{examples,incremental,build/lanbridge}` 已清理；Vite 与桩后台任务已停止。
+
+---
+
 ## P4-001 · 2026-12-26 · 链式代理与多级链路
 
 - **任务卡**：`.agent/tasks/P4-001-chain-proxy.md`
