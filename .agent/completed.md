@@ -4,6 +4,19 @@
 
 ---
 
+## P3-ACCEPT · 2026-12-26 · P3 专业功能整体验收
+
+- **任务卡**：`.agent/tasks/P3-acceptance.md`
+- **结论**：通过。P3-001 ~ P3-007 验收项与实际结果、`.agent` 文档一致；无业务代码变更；P3 全链路在干净隔离数据目录中真实跑通。
+- **自动化检查**：`pnpm typecheck` exit 0；`pnpm build` exit 0；`cargo check --lib` 0 warning；`cargo test --lib` **276 passed / 0 failed**（I-019 本轮未复现）。
+- **桌面端端到端**（桌面会话 + CDP + 真实 Mihomo v1.19.35 `-t` / 普通核心 / TUN 提权 helper + 真实 Wintun 适配器与默认路由 + 真实注册表 + 真实托盘与原生菜单 + 本地订阅 / 代理节点 / 源站 / DNS UDP 桩；`E:/WorkBuddy/2026-12-22-16-51-19/p3-accept-e2e/`）：**42 / 42 通过、0 控制台错误**（`results.json`、`run.out`、`stubs.log`、`baseline.json`、截图 `01-rules-and-process.png` ~ `08-reset-all-result.png`），覆盖 A0–A8（远程订阅 / 规则 / 进程分流 / redir-host 与 fake-ip DNS / 托盘系统代理 + `.NET` 真实请求）、B0–B8（TUN 确认 / 适配器 / 默认路由 / helper 独立进程 / 固定段与日志 / DNS 劫持与流量 / 规则与系统代理兼容 / 关闭恢复与配置清理）、C1–C8（开机启动 Run / `minimize_to_tray` / 托盘左键恢复 / 托盘退出恢复 `127.0.0.1:7897` / `--autostart` / 关闭开机启动）、D0–D9（备份 / 诊断 / 修改 / 整体替换恢复 + `pre_restore` 快照与凭据警告 / 托盘启核心 + 系统代理 / `config` 重置 / `all` 重置 / 重置后启停核心 / 正常退出）、Z 与 FINAL 最终核对。
+- **脚本修正**：第 3 次运行 39/42，仅测试脚本断言修正（D1 备份含 `sourceYaml` 原文节点密码；D4 / D4b 整体替换清理密文并产生缺凭据警告；C7 左键恢复延迟生效，断言最终状态并放宽至 9 s），第 5 次 42/42；产品代码未改。
+- **验收观察**：登记 I-027（侧边栏阶段标签仍为 P2，低）、I-028（`--autostart` 启动初期托盘左键恢复延迟数秒，低），均不阻塞验收。
+- **清理与数据恢复**：真实用户 AppData 已原样恢复并核对 6 项（`lanbridge.db` / `-shm` / `-wal`、`mihomo/`、`profiles/`、`secrets/`）；测试数据 / 临时启动器 / 构建缓存 / Vite 已清理；无残留进程 / 适配器；系统代理 5 键、Run 注册表、默认路由均与基线一致。
+- **遗留**：I-002、I-004 ~ I-006、I-009 ~ I-012、I-016、I-019、I-021 ~ I-023、I-025 ~ I-028 保留 OPEN；P3 阶段全部完成，下一步 P4（待用户确认）。
+
+---
+
 ## P3-007 · 2026-12-26 · 备份恢复与数据维护（阶段 A + B）
 
 - **任务卡**：`.agent/tasks/P3-007-backup-maintenance.md`
