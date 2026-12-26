@@ -362,3 +362,12 @@ pub struct ProxyDelayBatchResult {
     /// 批量测速结束时间（Unix 毫秒）
     pub tested_at_ms: u64,
 }
+
+/// `ControllerClient::query_dns` 的解析结果：仅 DNS 状态码与答案文本（不含原始响应体）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsQueryOutcome {
+    /// DNS 响应状态码（0 表示成功；3 为 NXDOMAIN 等）
+    pub status: i64,
+    /// `Answer[].data` 白名单文本（如 A 记录的 IP 文本）
+    pub answers: Vec<String>,
+}

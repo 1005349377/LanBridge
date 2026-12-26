@@ -136,6 +136,7 @@
 - **后续**：后续专项排查测试桩（监听独占标志 / 端口重试 / 服务端响应写完后的关闭时序），或为易受时序影响的桩测试增加单测重试；不影响应用功能与系统代理验收。
 - **2026-12-24 更新**：P3-003 全量 `cargo test --lib` 期间再次偶发 1 项失败（`profiles::service::tests::remote_import_protects_url_and_hides_credentials_everywhere`，`订阅下载失败：请求失败（error sending request）`），单独重跑通过；清理代理环境变量后复跑全量 **168 passed / 0 failed**。仍未定位根因，保持 OPEN（低）。
 - **2026-12-25 更新**：P3-004 全量 `cargo test --lib` 期间再次偶发若干项（`remote_import_failure_leaves_no_trace`、`refresh_of_enabled_profile_updates_runtime_config_and_backs_up` 等，每次不同，单独运行通过）；复跑最终 **190 passed / 0 failed**。仍未定位根因，保持 OPEN（低）。
+- **2026-12-26 更新**：P4-002 全量 `cargo test --lib` 期间再次偶发 2 项（`auto_update_tick_refreshes_due_profiles_then_waits_for_interval`、`refresh_of_enabled_profile_updates_runtime_config_and_backs_up`，首次 294 passed / 2 failed），单独重跑通过，清理代理环境变量后复跑 **296 passed / 0 failed**。仍未定位根因，保持 OPEN（低）。
 
 ### ~~I-020 · 已关闭（2026-12-24）· 第三方安全控件追加 ProxyOverride 绕过项导致系统代理误判冲突~~
 
@@ -202,6 +203,15 @@
 - **现象**：规则（普通 / 进程 / MATCH）引用 `链式代理 · <名称>` 后，重命名 / 停用该链或切换到缺少链节点的配置会被真实 `mihomo -t` 以策略不存在拒绝（返回「链式代理错误：…」，数据库与运行配置零副作用）；订阅切换后启用链被跳过并提示 `引用的节点不存在：…`，但已有引用规则仍需先停用 / 删除才能完成切换。配置备份包 v1 不含 `chain_configs`，从备份恢复后链定义保留而运行配置按目标配置重新物化（缺失引用跳过）。
 - **影响**：符合「真实校验、失败不破坏现有可用配置」的约束，但用户需先清理引用规则再重命名 / 停用 / 切换配置；备份包跨设备恢复不包含链定义。
 - **后续**：如需求增强，可在 UI 对引用链组的规则给出跳转提示，或在备份格式后续版本中纳入链定义；暂不阻塞 P4-001。
+### I-030 · OPEN（提示）· P4-002 链路诊断已知边界（UDP / 协议矩阵未自动验证、出口 IP 依赖公网回显端点、临时诊断目录含派生节点定义、DNS 诊断页属 P4-003）
+
+- **现象 / 边界**：
+  - 链路诊断以真实 `mihomo -t` + 独立临时核心验证逐跳 TCP / 前缀 HTTP / DNS / TLS / 出口 IP；UDP 与不同协议 / 节点类型组合未自动逐一验证（兼容性由 Mihomo `dialer-proxy` 与节点定义决定）。
+  - 出口 IP 检测依赖公网回显端点（依次 `https://ipinfo.io/ip`、`http://ip-api.com/json/?fields=query`、`https://api.ipify.org/?format=json`），本机网络阻断全部端点时返回可读失败原因；`ok` 要求逐跳 TCP / 前缀路径 / DNS / TLS / 经链出口 IP 全部成功。
+  - 临时诊断目录 `<app_data>/mihomo/diag/<uuid>/` 含该链派生节点定义（运行配置本就包含），诊断结束即删除；强杀应用时可能残留目录，不参与运行配置。
+  - 完整 DNS 诊断页（记录类型 / 命中策略 / fake-ip / 与 DNS 覆写联动 / 诊断导出纳入）属 P4-003。
+- **影响**：均为已知边界，不影响诊断真实性、主核心与运行配置安全。
+- **后续**：随 P4-003 完成 DNS 诊断页；如需协议矩阵可在后续任务补充参数化端到端。
 
 ## 已关闭
 

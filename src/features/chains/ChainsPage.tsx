@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   CircleAlert,
@@ -36,6 +37,7 @@ import {
   useUpdateChain,
 } from "@/hooks/use-chains";
 import { useStartMihomo, useStopMihomo } from "@/hooks/use-mihomo-control";
+import { ChainDiagnosisPanel } from "./ChainDiagnosisPanel";
 import type { ChainChangeResult, ChainProxyOption, ChainState, ChainView } from "@/types/chain";
 import { cn } from "@/utils/cn";
 import { getErrorMessage } from "@/utils/error";
@@ -116,8 +118,8 @@ export function ChainsPage() {
     <>
       <PageHeader
         title="链式代理"
-        description="将多个上游节点与出口节点串联成多跳链路：启用后在运行配置中派生带 dialer-proxy 的节点副本与「select」链代理组，可在规则页作为策略选用。每次保存都经真实 mihomo -t 校验后才会替换运行配置。"
-        badge={<Badge variant="secondary">P4 · 链式代理与多级链路</Badge>}
+        description="将多个上游节点与出口节点串联成多跳链路：启用后在运行配置中派生带 dialer-proxy 的节点副本与「select」链代理组，可在规则页作为策略选用。每次保存都经真实 mihomo -t 校验后才会替换运行配置；每条链路可执行真实逐跳诊断与出口 IP 检测。"
+        badge={<Badge variant="secondary">P4 · 链式代理与链路诊断</Badge>}
         actions={
           <Button
             variant="outline"
@@ -794,9 +796,17 @@ function ChainListCard({
   const toggleMutation = useSetChainEnabled();
   const deleteMutation = useDeleteChain();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [diagChainId, setDiagChainId] = useState<string | null>(null);
   const chains = state.chains;
   const busy = toggleMutation.isPending || deleteMutation.isPending;
   const actionError = toggleMutation.error ?? deleteMutation.error;
+
+  // 被诊断的链路被删除后收起诊断面板
+  useEffect(() => {
+    if (diagChainId && !chains.some((chain) => chain.id === diagChainId)) {
+      setDiagChainId(null);
+    }
+  }, [chains, diagChainId]);
 
   const handleToggle = (chain: ChainView) => {
     const nextEnabled = !chain.enabled;
@@ -916,6 +926,20 @@ function ChainListCard({
                         <Pencil aria-hidden />
                         编辑
                       </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setDiagChainId(diagChainId === chain.id ? null : chain.id)
+                        }
+                        disabled={busy}
+                        aria-label={`诊断链路 ${chain.name}`}
+                        aria-expanded={diagChainId === chain.id}
+                        data-testid={`chain-diagnose-${chain.id}`}
+                      >
+                        <Activity aria-hidden />
+                        诊断
+                      </Button>
                       {confirming ? (
                         <>
                           <Button
@@ -984,6 +1008,14 @@ function ChainListCard({
                     <div className="text-[11px] text-muted-foreground">
                       当前配置中缺失的引用节点：{chain.missingRefs.join("、")}
                     </div>
+                  )}
+
+                  {diagChainId === chain.id && (
+                    <ChainDiagnosisPanel
+                      key={chain.id}
+                      chain={chain}
+                      onClose={() => setDiagChainId(null)}
+                    />
                   )}
                 </li>
               );

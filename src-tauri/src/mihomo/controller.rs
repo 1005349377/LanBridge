@@ -18,7 +18,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
-use crate::models::mihomo::{ControllerVersion, MihomoRuntimeConfig};
+use crate::models::mihomo::{ControllerVersion, DnsQueryOutcome, MihomoRuntimeConfig};
 
 /// Controller 连接超时（回环地址；核心未就绪时应尽快失败）。
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
@@ -71,6 +71,10 @@ pub enum ControllerError {
     /// 延迟测试参数被核心拒绝（HTTP 400）
     #[error("延迟测试参数被核心拒绝")]
     DelayRejected,
+
+    /// 经核心 DNS 查询失败（核心返回非 200 / 未启用 DNS 等；消息已脱敏）
+    #[error("经核心 DNS 查询失败：{0}")]
+    DnsQueryFailed(String),
 }
 
 /// `/proxies` 白名单解析后的单个代理条目（节点或代理组；不含任何凭据字段）。
@@ -241,6 +245,94 @@ impl ControllerClient {
             401 | 403 => ControllerError::Unauthorized(status.as_u16()),
             404 => ControllerError::ProxyNotFound(group.to_string()),
             other => ControllerError::HttpStatus(other),
+        })
+    }
+
+    /// `GET /dns/query?name=<域名>&type=<记录类型>`：经核心 DNS 查询（要求运行配置启用 `dns`）。
+    ///
+    /// 实测（Mihomo v1.19.35）：成功 `200` 返回 DNS JSON（`Status` 与 `Answer[].data`）；
+    /// DNS 未启用 / 解析超时返回 `500 {"message":"..."}`。
+    /// 只提取状态码与答案文本；错误消息受限读取并脱敏、截断后返回，不转发原始响应体。
+    pub async fn query_dns(
+        &self,
+        name: &str,
+        record_type: &str,
+    ) -> Result<DnsQueryOutcome, ControllerError> {
+        let mut url = reqwest::Url::parse(&self.base_url).map_err(|err| {
+            ControllerError::ClientBuild(format!("Controller 地址无效：{err}"))
+        })?;
+        url.set_path("/dns/query");
+        url.query_pairs_mut()
+            .append_pair("name", name)
+            .append_pair("type", record_type);
+
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(&self.secret)
+            // DNS 首次解析可能较慢（DoH / 回退），在客户端基础超时之外单独放宽
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+            .map_err(map_transport_error)?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(ControllerError::Unauthorized(status.as_u16()));
+        }
+        if !status.is_success() {
+            let message = match read_limited_body(response).await {
+                Ok(body) => {
+                    let text = String::from_utf8_lossy(&body);
+                    let parsed = serde_json::from_str::<serde_json::Value>(&text)
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("message")
+                                .and_then(|inner| inner.as_str())
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_else(|| text.trim().to_string());
+                    let redacted = crate::security::redact::sanitize_log_line(
+                        &parsed,
+                        &[self.secret.as_str()],
+                    );
+                    crate::security::redact::truncate_chars(&redacted, 160)
+                }
+                Err(_) => String::new(),
+            };
+            return Err(ControllerError::DnsQueryFailed(if message.is_empty() {
+                format!("HTTP {}", status.as_u16())
+            } else {
+                format!("{message}（HTTP {}）", status.as_u16())
+            }));
+        }
+
+        let body = read_limited_body(response).await?;
+        let raw: serde_json::Value = serde_json::from_slice(&body).map_err(|_| {
+            ControllerError::InvalidResponse("DNS 查询响应无法解析".to_string())
+        })?;
+        let dns_status = raw
+            .get("Status")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(-1);
+        let answers = raw
+            .get("Answer")
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.get("data").and_then(|data| data.as_str()))
+                    .map(|text| {
+                        crate::security::redact::truncate_chars(text.trim(), 120)
+                    })
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Ok(DnsQueryOutcome {
+            status: dns_status,
+            answers,
         })
     }
 

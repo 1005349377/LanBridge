@@ -468,3 +468,18 @@
 - **理由**：实测证明派生节点 + `dialer-proxy` + `select` 链组可在不改原节点、不污染覆写层的前提下让规则 / 代理页自然选中链路；把链物化放在三层合并之后并统一经 `compose_candidate_with_chains`，避免各入口重复逻辑并保证规则 / DNS / TUN / 恢复 / 重置路径一致；复用 `override_lock()` 与「先真实 `-t` 再提交」保证失败不破坏现有可用配置。
 - **影响 / 边界**：规则引用链组时需先停用 / 删除引用规则再重命名 / 停用 / 切换缺节点配置；备份包 v1 不含链定义，从备份恢复时当前链定义保留、运行配置按恢复后的配置重新物化（缺失引用跳过）；派生节点定义进入 `config.yaml`（运行配置本就包含节点凭据），IPC 不回显凭据；无新依赖 / capabilities。
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **290 passed / 0 failed**（链相关新增 14 项）；`pnpm typecheck` / `pnpm build` 通过；桌面端 + CDP + 真实 Mihomo + 本地订阅 / 源站 / 4 个 HTTP 代理桩端到端 **34 / 34**、0 控制台错误（`E:/WorkBuddy/2026-12-22-16-51-19/p4-001-e2e/results.json`、`e2e.out`、`stubs.log`、截图 01–13）：真实多跳转发顺序、规则引用 / 顺序、代理页展示、换序重启生效、负向零副作用、订阅切换跳过与恢复、重命名 / 删除 / 重启持久化 / `config` 重置清空；真实用户 AppData 与系统代理 / Run 基线已恢复。
+
+## D-040 · 2026-12-26 · P4-002 链路诊断与出口 IP 检测：独立临时核心 + `listeners[].proxy` 逐跳前缀 + `/dns/query` + 出口 IP 对照
+
+- **背景**：`PROJECT_SPEC.md` 4.5 要求链路连通性测试、DNS / TCP / TLS 检测与出口 IP 检测，展示每一跳状态、失败原因与诊断日志，并以出口 IP 或独立方式验证链路真实生效；4.1 要求仪表盘当前出口 IP 由真实检测请求获取。诊断不得影响运行中的主核心与运行配置，也不得写入假数据。
+- **实测依据**（真实 Mihomo v1.19.35）：诊断配置中为每个上游前缀添加 `type: mixed`、`listen: 127.0.0.1`、`proxy: <第 i 跳派生节点>` 的 `listeners[]` 后，经对应端口只命中该前缀（上游 2 前缀命中 `hop1 → hop2`，出口前缀命中完整链路），经 mixed + `MATCH,<链组>` 命中完整链路；`GET /dns/query?name=&type=` 仅在 `dns.enable: true` 时返回 DNS JSON（未启用 `500 DNS section is disabled`，超时 `500 context deadline exceeded`），`dns.listen` 与主核心共用会端口冲突须移除；临时工作目录缺 `geoip.metadb` 会尝试联网下载失败，须 `geodata::ensure_installed`；出口 IP 回显端点可达性随本机网络变化，需要多端点回退。
+- **决策**：
+  - 诊断由 `chain/diagnose.rs` 独立完成：`override_lock()` 内读取链路与基础候选后立即释放，对强制启用副本执行 `plan_chains` 判定链路是否生效（不改 DB / 文件）；未生效（停用 / 引用缺失 / 派生名冲突）直接返回结构化失败并说明原因，不启动任何进程。
+  - 每次诊断在 `<app_data>/mihomo/diag/<uuid>/` 生成独立临时配置（仅该链派生节点副本 + 链组 + 每上游 `listeners[]` + `MATCH,<链组>` + 复制或最小 `dns`（强制启用、移除 `listen`）+ 随机回环端口与新 Secret），`geodata::ensure_installed` 后隐藏窗口启动真实 `mihomo.exe`，轮询 `/version` 就绪（6 s 上限）；`DiagCore` 的 `Drop` 保证任何路径都终止进程并删除临时目录。不碰主核心、不写 `config.yaml` / `override.yaml` / 数据库，不要求主核心运行。
+  - 探测内容：逐跳直连 TCP（3 s，并行）；逐跳前缀与出口 HTTP `http://www.gstatic.com/generate_204`；DNS 经临时核心 `/dns/query` 查询 `www.gstatic.com` A；TLS 经出口 `https://www.gstatic.com/generate_204`；出口 IP 经链与直连并行，依次回退 `https://ipinfo.io/ip`、`http://ip-api.com/json/?fields=query`、`https://api.ipify.org/?format=json`（固定地址，不接受前端任意 URL）。
+  - `ok = 逐跳 TCP 全部成功 && 逐跳前缀路径全部成功 && DNS ok && TLS ok && 经链出口 IP ok`；直连 IP 失败不改变 `ok` 但记录原因；`differs = 两者均成功且不同`；`summary` 与 `logs` 全程可读、不含凭据 / Secret。
+  - 仪表盘 `detect_exit_ip`：`runtime::query_runtime` 得 `mixed_port` 且核心就绪时经 `127.0.0.1:<mixed_port>` 探测（`source = "core"`）；否则直连检测（`source = "direct"`，`message` 说明「核心未运行」/「核心未就绪」）；前端 `useExitIp`（60 s 轮询）在启停核心后失效重查。
+  - 安全与并发：经 `override_lock()` 读取快照避免与保存竞争；临时配置含派生节点定义（运行配置本就包含）且结束后删除；错误使用脱敏文本，日志不输出 Secret / 凭据 / 完整配置。
+- **理由**：`listeners[].proxy` 能按前缀隔离真实转发路径，直接验证每一跳是否生效；独立临时核心与随机端口避免干扰主核心与配置，Drop 守卫保证失败也清理；多端点回退与「经链 vs 直连」对照使出口 IP 结论可独立验证且不依赖单一公网服务。
+- **影响 / 边界**：UDP / 不同协议矩阵未自动验证；出口 IP 依赖公网回显端点与本机网络；临时目录在强杀应用时可能残留（不参与运行配置）；DNS 完整诊断页属 P4-003；无新增依赖 / capabilities / 迁移（schema 仍为 4，命令共 68）。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **296 passed / 0 failed**（诊断新增 6 项；首次全量 294 + 2 既有回环桩偶发 I-019）；`pnpm typecheck` / `pnpm build` 通过；桌面端端到端 **21 / 21 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/p4-002-e2e/`，截图 01–05）：真实逐跳 / DNS / TLS / 出口 IP 对照、停出口桩失败、切换节点后仪表盘出口 IP 变化、停止核心后直连标注、链路跳过时零副作用结构化失败；真实用户 AppData 已恢复并核对。

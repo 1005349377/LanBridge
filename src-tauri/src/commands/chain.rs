@@ -1,4 +1,4 @@
-//! 链式代理（Chains）命令（P4-001）。
+//! 链式代理（Chains）命令（P4-001 / P4-002）。
 //!
 //! 所有命令只做参数整理与应用数据目录解析；校验、物化、真实 `mihomo -t`、数据库与文件提交
 //! 均位于 `chain::service`。返回值不包含 Secret、节点凭据或节点原始定义。
@@ -7,11 +7,11 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::chain::service;
+use crate::chain::{diagnose, service};
 use crate::core::error::{AppError, AppResult};
 use crate::database::Database;
 use crate::mihomo::process::MihomoProcessManager;
-use crate::models::chain::{ChainChangeResult, ChainState};
+use crate::models::chain::{ChainChangeResult, ChainDiagnosis, ChainState, ExitIpReport};
 use crate::profiles::ProfilePaths;
 
 fn app_data_dir(app: &AppHandle) -> AppResult<PathBuf> {
@@ -102,4 +102,22 @@ pub fn set_chain_enabled(
 ) -> AppResult<ChainChangeResult> {
     let paths = ProfilePaths::new(app_data_dir(&app)?);
     service::set_chain_enabled(&paths, &db, &manager, &id, enabled)
+}
+
+/// 对指定链路执行真实诊断：逐跳 TCP、前缀 HTTP、DNS、TLS 与出口 IP（经链 vs 直连）。
+#[tauri::command]
+pub async fn diagnose_chain(
+    app: AppHandle,
+    db: State<'_, Database>,
+    chain_id: String,
+) -> AppResult<ChainDiagnosis> {
+    let paths = ProfilePaths::new(app_data_dir(&app)?);
+    diagnose::diagnose_chain(&paths, &db, &chain_id).await
+}
+
+/// 检测仪表盘「当前出口 IP」：核心就绪时经核心混合端口，否则直连并标注。
+#[tauri::command]
+pub async fn detect_exit_ip(app: AppHandle) -> ExitIpReport {
+    let manager = app.state::<MihomoProcessManager>();
+    diagnose::detect_exit_ip_with_manager(&manager).await
 }

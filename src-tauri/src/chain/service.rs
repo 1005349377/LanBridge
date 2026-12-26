@@ -60,12 +60,12 @@ pub(crate) fn compose_candidate_with_chains(
     Ok(plan.yaml)
 }
 
-struct BaseContext {
-    active_profile_name: Option<String>,
-    base_candidate: String,
-    proxies: Vec<ChainProxyOption>,
-    proxy_names: HashSet<String>,
-    group_names: HashSet<String>,
+pub(crate) struct BaseContext {
+    pub(crate) active_profile_name: Option<String>,
+    pub(crate) base_candidate: String,
+    pub(crate) proxies: Vec<ChainProxyOption>,
+    pub(crate) proxy_names: HashSet<String>,
+    pub(crate) group_names: HashSet<String>,
 }
 
 fn load_active_source(paths: &ProfilePaths, db: &Database) -> AppResult<(Option<String>, Option<String>)> {
@@ -149,7 +149,7 @@ fn config_inventory(
     Ok((proxies, proxy_names, group_names))
 }
 
-fn load_base(paths: &ProfilePaths, db: &Database) -> AppResult<BaseContext> {
+pub(crate) fn load_base(paths: &ProfilePaths, db: &Database) -> AppResult<BaseContext> {
     let (active_profile_name, source) = load_active_source(paths, db)?;
     let override_text = profile_service::read_override_text(paths).map_err(map_profile_err)?;
     let secret = profile_service::current_or_new_secret(&paths.working_dir());

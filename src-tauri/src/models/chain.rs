@@ -104,3 +104,146 @@ pub struct ChainChangeResult {
     pub runtime_config_changed: bool,
     pub restart_required: bool,
 }
+
+/* ------------------------- 链路诊断与出口 IP（P4-002） ------------------------- */
+
+/// 诊断步骤结果（TCP 直连 / 前缀路径 HTTP 探测等单步）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagStep {
+    pub ok: bool,
+    /// 成功或得到响应时的耗时（毫秒）
+    pub latency_ms: Option<u64>,
+    /// 得到 HTTP 响应时的状态码
+    pub status: Option<u16>,
+    /// 失败原因（可读、已脱敏）；成功时为 None
+    pub error: Option<String>,
+}
+
+/// 逐跳诊断中的节点角色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChainDiagHopRole {
+    /// 上游节点（按从近到远排序）
+    Upstream,
+    /// 出口节点（链路最后一跳）
+    Exit,
+}
+
+/// 单跳诊断：直连 TCP 可达性 + 经此前缀的真实 HTTP 探测。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagHop {
+    /// 从 1 开始的跳序号（出口为 `hops.len() + 1`）
+    pub index: u32,
+    pub role: ChainDiagHopRole,
+    /// 原始节点名称
+    pub node: String,
+    /// 运行配置中对应的派生节点名称
+    pub derived_name: String,
+    /// 节点协议类型（如 `http` / `socks5` / `trojan` 等）
+    pub kind: Option<String>,
+    pub server: Option<String>,
+    pub port: Option<u16>,
+    /// 从本机直连节点 `server:port` 的 TCP 探测结果
+    pub tcp: ChainDiagStep,
+    /// 经「本机 → 第 1 跳 → … → 本跳」前缀访问测试地址的真实 HTTP 探测结果
+    pub path: ChainDiagStep,
+}
+
+/// 链路诊断中的 DNS 检测结果（临时诊断核心 `/dns/query`）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagDns {
+    pub ok: bool,
+    pub query: String,
+    pub record_type: String,
+    pub latency_ms: Option<u64>,
+    pub answers: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// 链路诊断中的 TLS 检测结果（经整条链路访问 HTTPS 测试地址）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagTls {
+    pub ok: bool,
+    pub target: String,
+    pub status: Option<u16>,
+    pub latency_ms: Option<u64>,
+    pub error: Option<String>,
+}
+
+/// 出口 IP 探测结果（经链或直连）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagIpProbe {
+    pub ok: bool,
+    pub ip: Option<String>,
+    pub latency_ms: Option<u64>,
+    /// 成功返回 IP 的回显端点（协议 + 主机，不含查询参数）
+    pub target: Option<String>,
+    pub error: Option<String>,
+}
+
+/// 链路出口 IP 对照结果：经链 vs 直连。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagExitIp {
+    pub via_chain: ChainDiagIpProbe,
+    pub direct: ChainDiagIpProbe,
+    /// 两者均成功且 IP 不同（说明流量确实从链路出口离开）
+    pub differs: bool,
+}
+
+/// 诊断日志级别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChainDiagLogLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+/// 单条诊断日志（已脱敏，不含节点凭据 / Secret）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagLogEntry {
+    pub time_ms: u64,
+    pub level: ChainDiagLogLevel,
+    pub message: String,
+}
+
+/// 链路诊断完整结果（`diagnose_chain` 返回值）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainDiagnosis {
+    pub chain_id: String,
+    pub chain_name: String,
+    pub group_name: String,
+    pub checked_at_ms: u64,
+    pub duration_ms: u64,
+    /// 整体是否通过（逐跳 TCP + 前缀路径 + DNS + TLS + 经链出口 IP）
+    pub ok: bool,
+    /// 总体结论（可读摘要）
+    pub summary: String,
+    pub hops: Vec<ChainDiagHop>,
+    pub dns: ChainDiagDns,
+    pub tls: ChainDiagTls,
+    pub exit_ip: ChainDiagExitIp,
+    pub logs: Vec<ChainDiagLogEntry>,
+}
+
+/// 仪表盘「当前出口 IP」检测结果（`detect_exit_ip` 返回值）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExitIpReport {
+    pub ip: Option<String>,
+    /// `"core"`：经运行中核心混合端口；`"direct"`：核心未运行 / 未就绪，直连检测
+    pub source: String,
+    pub target: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub checked_at_ms: u64,
+    /// 失败原因或说明（如核心未运行时提示当前为直连出口 IP）
+    pub message: Option<String>,
+}

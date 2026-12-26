@@ -4,7 +4,7 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P4 特色功能进行中（P4-001 链式代理与多级链路已完成；P1 ~ P3 全部完成并验收）。
+//! 当前阶段：P4 特色功能进行中（P4-001 链式代理与多级链路、P4-002 链路诊断与出口 IP 检测已完成；P1 ~ P3 全部完成并验收）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
 //! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
@@ -15,7 +15,8 @@
 //! TUN 状态查询 / 明确授权提权启用 / 关闭命令（P3-004），
 //! 基础设置状态查询 / 关闭行为保存 / 当前用户 Run 开机启动启停命令（P3-005）与
 //! 托盘状态查询命令（P3-006）与数据维护状态 / 配置备份版本 / 诊断导出命令（P3-007-A）、配置恢复与
-//! 应用数据重置命令（P3-007-B），以及链式代理状态查询 / 创建 / 编辑 / 删除 / 启停命令（P4-001）；
+//! 应用数据重置命令（P3-007-B），链式代理状态查询 / 创建 / 编辑 / 删除 / 启停命令（P4-001），
+//! 以及链路诊断与仪表盘当前出口 IP 检测命令（P4-002）；
 //! Windows 托盘图标 / 右键菜单（显示主窗口、核心与系统代理启停、退出）在
 //! `setup` 中创建，失败不阻断启动（`trayAvailable=false`）。
 //! `--lanbridge-tun-helper` 参数进入提权 helper 模式（在创建 Tauri 应用前处理）；
@@ -239,7 +240,9 @@ pub fn run() {
             commands::chain::create_chain,
             commands::chain::update_chain,
             commands::chain::delete_chain,
-            commands::chain::set_chain_enabled
+            commands::chain::set_chain_enabled,
+            commands::chain::diagnose_chain,
+            commands::chain::detect_exit_ip
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");

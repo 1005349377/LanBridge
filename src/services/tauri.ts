@@ -34,7 +34,13 @@ import type {
 import type { SystemProxyStatus } from "@/types/system";
 import type { TunState } from "@/types/tun";
 import type { BasicSettings, BasicSettingsState } from "@/types/basic";
-import type { ChainChangeResult, ChainInput, ChainState } from "@/types/chain";
+import type {
+  ChainChangeResult,
+  ChainDiagnosis,
+  ChainInput,
+  ChainState,
+  ExitIpReport,
+} from "@/types/chain";
 import type {
   AppResetResult,
   ConfigBackupCreateResult,
@@ -465,4 +471,14 @@ export function deleteChain(id: string): Promise<ChainChangeResult> {
 /** 启用 / 停用链路 */
 export function setChainEnabled(id: string, enabled: boolean): Promise<ChainChangeResult> {
   return call<ChainChangeResult>("set_chain_enabled", { id, enabled });
+}
+
+/** 对指定链路执行真实诊断（逐跳 TCP / 前缀 HTTP / DNS / TLS / 出口 IP，独立临时核心） */
+export function diagnoseChain(chainId: string): Promise<ChainDiagnosis> {
+  return call<ChainDiagnosis>("diagnose_chain", { chainId });
+}
+
+/** 检测当前出口 IP（核心就绪时经核心混合端口，否则直连并标注） */
+export function detectExitIp(): Promise<ExitIpReport> {
+  return call<ExitIpReport>("detect_exit_ip");
 }

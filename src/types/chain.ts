@@ -54,3 +54,99 @@ export interface ChainInput {
   exitNode: string;
   enabled: boolean;
 }
+
+/* ------------------------- 链路诊断与出口 IP（P4-002） ------------------------- */
+
+/** 诊断单步结果（TCP 直连 / 前缀路径 HTTP 探测等） */
+export interface ChainDiagStep {
+  ok: boolean;
+  /** 耗时（毫秒）；失败且未得到响应时为 null */
+  latencyMs: number | null;
+  /** HTTP 状态码（得到响应时） */
+  status: number | null;
+  /** 失败原因（已脱敏） */
+  error: string | null;
+}
+
+export type ChainDiagHopRole = "upstream" | "exit";
+
+/** 单跳诊断：直连 TCP + 经此前缀的 HTTP 探测 */
+export interface ChainDiagHop {
+  /** 从 1 开始的跳序号（出口为 hops.length + 1） */
+  index: number;
+  role: ChainDiagHopRole;
+  node: string;
+  derivedName: string;
+  kind: string | null;
+  server: string | null;
+  port: number | null;
+  tcp: ChainDiagStep;
+  path: ChainDiagStep;
+}
+
+export interface ChainDiagDns {
+  ok: boolean;
+  query: string;
+  recordType: string;
+  latencyMs: number | null;
+  answers: string[];
+  error: string | null;
+}
+
+export interface ChainDiagTls {
+  ok: boolean;
+  target: string;
+  status: number | null;
+  latencyMs: number | null;
+  error: string | null;
+}
+
+export interface ChainDiagIpProbe {
+  ok: boolean;
+  ip: string | null;
+  latencyMs: number | null;
+  /** 成功返回 IP 的回显端点主机名 */
+  target: string | null;
+  error: string | null;
+}
+
+export interface ChainDiagExitIp {
+  viaChain: ChainDiagIpProbe;
+  direct: ChainDiagIpProbe;
+  differs: boolean;
+}
+
+export type ChainDiagLogLevel = "info" | "warn" | "error";
+
+export interface ChainDiagLogEntry {
+  timeMs: number;
+  level: ChainDiagLogLevel;
+  message: string;
+}
+
+/** `diagnose_chain` 返回的完整诊断结果 */
+export interface ChainDiagnosis {
+  chainId: string;
+  chainName: string;
+  groupName: string;
+  checkedAtMs: number;
+  durationMs: number;
+  ok: boolean;
+  summary: string;
+  hops: ChainDiagHop[];
+  dns: ChainDiagDns;
+  tls: ChainDiagTls;
+  exitIp: ChainDiagExitIp;
+  logs: ChainDiagLogEntry[];
+}
+
+/** `detect_exit_ip` 返回的当前出口 IP 检测结果 */
+export interface ExitIpReport {
+  ip: string | null;
+  /** `core`：经运行中核心混合端口；`direct`：核心未运行 / 未就绪时直连检测 */
+  source: "core" | "direct";
+  target: string | null;
+  latencyMs: number | null;
+  checkedAtMs: number;
+  message: string | null;
+}

@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createChain,
   deleteChain,
+  diagnoseChain,
   getChainsState,
   setChainEnabled,
   updateChain,
 } from "@/services/tauri";
-import type { ChainChangeResult, ChainInput, ChainState } from "@/types/chain";
+import type { ChainChangeResult, ChainDiagnosis, ChainInput, ChainState } from "@/types/chain";
 
 const CHAINS_STATE_KEY = ["chains", "state"] as const;
 
@@ -54,6 +55,14 @@ export function useSetChainEnabled() {
   return useChainMutation<ChainChangeResult, { id: string; enabled: boolean }>(({ id, enabled }) =>
     setChainEnabled(id, enabled),
   );
+}
+
+
+/** 链路诊断（只读真实探测；不修改配置，不刷新列表状态，失败保留错误供面板展示并支持重试） */
+export function useDiagnoseChain() {
+  return useMutation<ChainDiagnosis, Error, string>({
+    mutationFn: (chainId) => diagnoseChain(chainId),
+  });
 }
 
 export type { ChainState };

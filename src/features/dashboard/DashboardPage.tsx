@@ -30,6 +30,7 @@ import type { MihomoCoreInfo, MihomoCoreStatus } from "@/types/mihomo";
 import { cn } from "@/utils/cn";
 import { formatUptime } from "@/utils/format";
 import { CoreControlCard } from "./CoreControlCard";
+import { ExitIpCard } from "./ExitIpCard";
 import { RecentLogsCard } from "./RecentLogsCard";
 import { SystemProxyCard } from "./SystemProxyCard";
 
@@ -38,8 +39,8 @@ export function DashboardPage() {
     <>
       <PageHeader
         title="仪表盘"
-        description="LanBridge 运行总览：后端与核心二进制的真实检测结果、Mihomo 进程启停、Controller 运行状态、系统代理状态与快捷开关、异常退出记录与最近核心日志。"
-        badge={<Badge variant="secondary">P2 · 核心与系统代理</Badge>}
+        description="LanBridge 运行总览：当前出口 IP 真实检测、后端与核心二进制的真实检测结果、Mihomo 进程启停、Controller 运行状态、系统代理状态与快捷开关、异常退出记录与最近核心日志。"
+        badge={<Badge variant="secondary">P2 ~ P4 · 核心、系统代理与链路诊断</Badge>}
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -48,6 +49,7 @@ export function DashboardPage() {
         <CoreControlCard />
         <RecentLogsCard />
         <SystemProxyCard />
+        <ExitIpCard />
         <RoadmapCard />
       </div>
     </>

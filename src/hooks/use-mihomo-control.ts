@@ -18,6 +18,8 @@ function useMihomoControlMutation(mutationFn: () => Promise<MihomoStatus>) {
         queryClient.invalidateQueries({ queryKey: ["mihomo", "logs"] }),
         // 停止核心会在终止进程前按条件恢复系统代理，启动 / 停止后同步刷新系统代理状态
         queryClient.invalidateQueries({ queryKey: SYSTEM_PROXY_STATUS_KEY }),
+        // 核心启停会改变出口（经核心 / 直连），同步刷新仪表盘当前出口 IP
+        queryClient.invalidateQueries({ queryKey: ["exit-ip"] }),
       ]);
     },
   });
