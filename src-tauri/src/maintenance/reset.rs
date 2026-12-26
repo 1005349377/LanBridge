@@ -553,7 +553,7 @@ mod tests {
             settings_store::get_setting(&seed.db, "other_setting").expect("other"),
             None
         );
-        assert_eq!(seed.db.schema_version().expect("schema"), 3);
+        assert_eq!(seed.db.schema_version().expect("schema"), 4);
 
         // 配置文件清理与保留
         assert!(!seed.dir.join("profiles").exists());
@@ -651,7 +651,7 @@ mod tests {
             settings_store::get_setting(&seed.db, "other_setting").expect("other"),
             None
         );
-        assert_eq!(seed.db.schema_version().expect("schema"), 3);
+        assert_eq!(seed.db.schema_version().expect("schema"), 4);
 
         // 全部数据目录 / 文件被清理
         assert!(!seed.dir.join("profiles").exists());

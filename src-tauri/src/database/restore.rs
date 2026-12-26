@@ -87,7 +87,8 @@ impl Database {
         Ok(())
     }
 
-    /// 在单个事务内清空配置数据表（`profiles` / `routing_rules` / `process_rules` / `app_settings`）。
+    /// 在单个事务内清空配置数据表（`profiles` / `routing_rules` / `process_rules` /
+    /// `chain_configs` / `app_settings`）。
     ///
     /// `schema_migrations` 保留，数据库结构与版本号不变。
     pub fn clear_config_data(&self) -> DbResult<()> {
@@ -96,6 +97,7 @@ impl Database {
         tx.execute("DELETE FROM profiles", [])?;
         tx.execute("DELETE FROM routing_rules", [])?;
         tx.execute("DELETE FROM process_rules", [])?;
+        tx.execute("DELETE FROM chain_configs", [])?;
         tx.execute("DELETE FROM app_settings", [])?;
         tx.commit()?;
         Ok(())

@@ -381,7 +381,8 @@ pub fn get_dns_state(
     let (override_enabled, settings) = parse_dns_from_override(override_raw.as_deref())?;
 
     let secret = profile_service::current_or_new_secret(&working_dir);
-    let candidate = profile_service::compose_candidate(
+    let candidate = crate::chain::service::compose_candidate_with_chains(
+        db,
         active.source.as_deref(),
         override_raw.as_deref(),
         &secret,
@@ -423,7 +424,8 @@ fn commit_dns(
     let working_dir = paths.working_dir();
     let active = load_active_profile(paths, db)?;
     let secret = profile_service::current_or_new_secret(&working_dir);
-    let candidate = profile_service::compose_candidate(
+    let candidate = crate::chain::service::compose_candidate_with_chains(
+        db,
         active.source.as_deref(),
         new_override_text.as_deref(),
         &secret,

@@ -34,6 +34,7 @@ import type {
 import type { SystemProxyStatus } from "@/types/system";
 import type { TunState } from "@/types/tun";
 import type { BasicSettings, BasicSettingsState } from "@/types/basic";
+import type { ChainChangeResult, ChainInput, ChainState } from "@/types/chain";
 import type {
   AppResetResult,
   ConfigBackupCreateResult,
@@ -425,4 +426,43 @@ export function restoreConfigFromBackup(
 /** 分级重置应用数据：`config` 清空配置数据 / `all` 清空全部应用数据（先停止核心并恢复系统代理） */
 export function resetAppData(scope: ResetScope): Promise<AppResetResult> {
   return call<AppResetResult>("reset_app_data", { scope });
+}
+
+
+/* ------------------------------ 链式代理（chains，P4-001） ------------------------------ */
+
+/** 查询链路列表、可选节点与核心 / 重启状态（只读） */
+export function getChainsState(): Promise<ChainState> {
+  return call<ChainState>("get_chains_state");
+}
+
+/** 新增链路（先经真实 mihomo -t 校验后写入数据库并替换运行配置） */
+export function createChain(input: ChainInput): Promise<ChainChangeResult> {
+  return call<ChainChangeResult>("create_chain", {
+    name: input.name,
+    hops: input.hops,
+    exitNode: input.exitNode,
+    enabled: input.enabled,
+  });
+}
+
+/** 编辑链路（名称、上游顺序、出口节点、启用状态） */
+export function updateChain(id: string, input: ChainInput): Promise<ChainChangeResult> {
+  return call<ChainChangeResult>("update_chain", {
+    id,
+    name: input.name,
+    hops: input.hops,
+    exitNode: input.exitNode,
+    enabled: input.enabled,
+  });
+}
+
+/** 删除链路 */
+export function deleteChain(id: string): Promise<ChainChangeResult> {
+  return call<ChainChangeResult>("delete_chain", { id });
+}
+
+/** 启用 / 停用链路 */
+export function setChainEnabled(id: string, enabled: boolean): Promise<ChainChangeResult> {
+  return call<ChainChangeResult>("set_chain_enabled", { id, enabled });
 }

@@ -1,8 +1,13 @@
-//! 链式代理模块（P4 阶段实现）。
+//! 链式代理模块（P4-001）。
 //!
-//! 前置要求（见 PROJECT_SPEC.md 4.5）：
-//! - 先使用真实版本的 Mihomo 编写最小实验配置，验证 `dialer-proxy` 等多跳能力；
-//! - 分别验证 TCP、UDP、DNS、TLS 与不同代理协议的兼容性；
-//! - 必须通过出口 IP 等独立方式验证链路真实生效后，再抽象正式配置模型与 UI。
-//!
-//! 当前阶段不包含任何实现。
+//! - 真实 Mihomo v1.19.35 实验已验证多级 `dialer-proxy` 链路（派生节点副本 + `select` 链代理组）；
+//! - `validate`：链路名称 / 结构校验与派生命名；
+//! - `materialize`：把启用链路物化进三层合并后的候选运行配置（引用缺失 / 冲突时跳过）；
+//! - `service`：持久化、真实 `mihomo -t` 校验、原子提交 / 回滚与状态查询。
+
+pub mod materialize;
+pub mod service;
+pub mod validate;
+
+#[allow(unused_imports)]
+pub use materialize::{plan_chains, ChainPlan, ChainStatus};

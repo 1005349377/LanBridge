@@ -25,15 +25,12 @@ use crate::core::time::now_ms;
 use crate::database::Database;
 use crate::mihomo::config;
 use crate::mihomo::process::MihomoProcessManager;
-use crate::models::mihomo::MihomoPorts;
 use crate::models::process::ProcessRule;
 use crate::models::rule::{
     RoutingRule, RuleChangeResult, RuleExportResult, RuleImportResult, RuleType, RuleValidationResult,
     RulesState,
 };
-use crate::profiles::compose::{
-    compose_runtime_config, parse_top_mapping, validate_structure, ManagedRuntime,
-};
+use crate::profiles::compose::{parse_top_mapping, validate_structure};
 use crate::profiles::service as profile_service;
 use crate::profiles::{self, validate, ProfilePaths};
 
@@ -166,9 +163,13 @@ fn build_selection(
     let secret = profile_service::current_or_new_secret(&working_dir);
     let (active_profile_name, source) = load_active_source(paths, db)?;
     let subscription_rules = extract_subscription_rules(source.as_deref())?;
-    let managed = ManagedRuntime::new(MihomoPorts::default(), &secret);
-    let candidate = compose_runtime_config(source.as_deref(), override_text, &managed)
-        .map_err(|err| rule_err(err.to_string()))?;
+    let candidate = crate::chain::service::compose_candidate_with_chains(
+        db,
+        source.as_deref(),
+        override_text,
+        &secret,
+    )
+    .map_err(map_profile_err)?;
     let policy_options = policy_options_from_candidate(&candidate);
     Ok(ComposedSelection {
         active_profile_name,

@@ -4,6 +4,20 @@
 
 ---
 
+## P4-001 · 2026-12-26 · 链式代理与多级链路
+
+- **任务卡**：`.agent/tasks/P4-001-chain-proxy.md`
+- **前置实验**：真实 Mihomo v1.19.35 `dialer-proxy` 多级链路最小实验（3 个派生节点副本 + `select` 链组 + `DOMAIN,chain.test,...`；桩日志证明 `hop1 → hop2 → exit → origin`，`E:/WorkBuddy/2026-12-22-16-51-19/p4-001-experiment/`）。
+- **后端**：迁移 `0004_chain_configs.sql`（schema version 4）与 `database/chains.rs`（`list_chain_configs` / `replace_chain_configs` 单事务整表替换，损坏定义不回显原始 JSON）；`clear_config_data` 同时清空 `chain_configs`；`models/chain.rs`、`AppError::Chain`、`chain/validate.rs`（名称 / 节点名规范化、1–8 上游与重复校验、派生名 `链式代理 · <名称>` / `<名称> · 上游{i}` / `<名称> · 出口`）、`chain/materialize.rs`（`plan_chains` 纯函数：派生节点副本 + `dialer-proxy` 串接 + `select` 链组；首跳移除原 `dialer-proxy`；停用 / 引用缺失 / 派生名冲突跳过并返回 `ChainStatus`）、`chain/service.rs`（`compose_candidate_with_chains(db, source, override_text, secret)`、`commit_chains`、`get_chains_state` / `create_chain` / `update_chain` / `delete_chain` / `set_chain_enabled`）、`commands/chain.rs`（5 命令注册于 `lib.rs`，共 66 命令）；profiles / rules / dns / tun / maintenance::restore 全部运行配置合成路径统一叠加链；提交沿用 `override_lock()` → 规范化校验 → 合成候选 → 仅运行配置变化时真实 `mihomo -t` → `replace_chain_configs` 事务 → 备份替换 `config.yaml`，失败回滚数据库与候选；链路不写 `override.yaml`、不修改原节点；`restartRequired = core_running && (runtime_config_changed || config_modified_after_start)`。
+- **前端**：`types/chain.ts`、`services/tauri.ts` 5 函数、`hooks/use-chains.ts`（`["chains","state"]` 8 s 轮询、mutation `onSettled` 失效链与规则状态）、`features/chains/ChainsPage.tsx` 重写占位页（P4 徽标页头与刷新、链路概览与需重启 /「重启核心」、新建 / 编辑表单（名称、上游有序列表添加 / 上移 / 下移 / 移除、出口下拉、启用开关、链路预览、无可用节点提示）、链路列表（启停、已跳过 warning、缺失引用、时间线、编辑、二次确认删除）、空 / 加载 / 错误态；`data-testid` / `aria-label`）。
+- **测试**：`cargo check --lib` 0 warning；`cargo test --lib` **290 passed / 0 failed**（链相关新增 14 项）；`pnpm typecheck`、`pnpm build` 通过。
+- **桌面端端到端**（桌面会话 + 临时调试启动器 + CDP + 真实 Mihomo v1.19.35 + 本地订阅（2 份）/ 源站 / 4 个 HTTP 代理桩；`E:/WorkBuddy/2026-12-22-16-51-19/p4-001-e2e/`：`results.json`、`e2e.out`、`stubs.log`、截图 `01-chains-initial.png` ~ `13-reset-empty.png`）：**34 / 34 通过、0 控制台错误**。覆盖：UI 创建「公司链路」`relay-a → relay-b → exit-node` 与运行配置派生节点 / `dialer-proxy` / `select` 链组结构；规则页策略建议与规则顺序；核心启动后经 7893 访问 `http://chain.test:18099` 两次 200 `ORIGIN-OK` 且桩日志顺序 `hop1(19101) → hop2(19102) → exit(19103) → origin`；代理页展示链组与派生出口节点；规则引用时重命名 / 停用被真实 `-t` 拦截且零副作用；运行中换序后 `restartRequired=true`、重启前仍走旧顺序、点击「重启核心」后新顺序 `hop2 → hop1 → exit` 生效；订阅切换（规则引用时被拦截；删除规则后切换，链路保持启用但跳过并返回 `引用的节点不存在：relay-b、relay-a、exit-node`、`missingRefs=3`；缺失时停用允许、启用被拒；切回后手动启用恢复并真实生效）；重命名整体替换派生名、二次确认删除、重启应用持久化、`config` 分级重置清空链路。
+- **边界**：规则仍引用 `链式代理 · <名称>` 时重命名 / 停用链路或切换缺节点配置被真实 `mihomo -t` 以策略不存在拒绝（零副作用，需先停用 / 删除引用规则）；备份包 v1 不含链定义（`chain_configs`），恢复后链定义保留、运行配置按目标配置重新物化（缺失引用跳过）；派生节点复制原节点定义进入运行配置，IPC 仅返回节点名称与类型；无新增依赖 / capabilities。详见 I-029。
+- **清理与恢复**：真实用户 AppData 已原样恢复并核对 6 项（`lanbridge.db` / `-shm` / `-wal`、`mihomo/`、`profiles/`、`secrets/`）；系统代理 5 键与基线一致、Run 无 `LanBridge` 项、无 `system_proxy_state.json`；无 lanbridge / mihomo / Vite / 桩残留进程与端口；临时启动器 `src-tauri/examples`、`target/debug/{examples,incremental,build/lanbridge}` 已清理。
+- **遗留 / 下一步**：I-029（已知边界，提示）；下一步 P4-002 链路诊断与出口 IP 检测（开工前细化任务卡）。
+
+---
+
 ## P3-ACCEPT · 2026-12-26 · P3 专业功能整体验收
 
 - **任务卡**：`.agent/tasks/P3-acceptance.md`

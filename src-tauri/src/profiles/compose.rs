@@ -42,7 +42,7 @@ const STRIPPED_SOURCE_KEYS: &[&str] = &["tun", "listeners"];
 
 const RULES_KEY: &str = "rules";
 
-const CONFIG_HEADER: &str = "# 由 LanBridge（岚桥）自动生成，请勿手工编辑。\n\
+pub(crate) const CONFIG_HEADER: &str = "# 由 LanBridge（岚桥）自动生成，请勿手工编辑。\n\
 # 合并顺序：应用托管运行参数（最高）→ 用户覆写 custom/override.yaml → 当前启用配置的原始内容；用户规则优先于订阅规则。\n";
 
 /// 应用托管的运行参数（来自应用自身，不来自订阅或用户覆写）。

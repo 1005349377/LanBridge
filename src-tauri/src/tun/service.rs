@@ -442,7 +442,12 @@ pub fn enable_tun(
     let secret = profile_service::current_or_new_secret(&working_dir);
     let new_override = validate::render_override(old_override.as_deref(), true)?;
     let candidate =
-        profile_service::compose_candidate(source.as_deref(), new_override.as_deref(), &secret)
+        crate::chain::service::compose_candidate_with_chains(
+            db,
+            source.as_deref(),
+            new_override.as_deref(),
+            &secret,
+        )
             .map_err(map_profile_err)?;
     let existing_config = old_runtime.clone();
     let candidate_path = if existing_config.as_deref() != Some(candidate.as_str()) {
@@ -567,7 +572,12 @@ pub fn disable_tun(
     let secret = profile_service::current_or_new_secret(&working_dir);
     let new_override = validate::render_override(old_override.as_deref(), false)?;
     let candidate =
-        profile_service::compose_candidate(source.as_deref(), new_override.as_deref(), &secret)
+        crate::chain::service::compose_candidate_with_chains(
+            db,
+            source.as_deref(),
+            new_override.as_deref(),
+            &secret,
+        )
             .map_err(map_profile_err)?;
     let existing_config = old_runtime.clone();
     let candidate_path = if existing_config.as_deref() != Some(candidate.as_str()) {
@@ -685,7 +695,12 @@ pub fn clear_tun_config_on_core_stop(paths: &ProfilePaths, db: &Database) -> App
     let secret = profile_service::current_or_new_secret(&working_dir);
     let new_override = validate::render_override(old_override.as_deref(), false)?;
     let candidate =
-        profile_service::compose_candidate(source.as_deref(), new_override.as_deref(), &secret)
+        crate::chain::service::compose_candidate_with_chains(
+            db,
+            source.as_deref(),
+            new_override.as_deref(),
+            &secret,
+        )
             .map_err(map_profile_err)?;
     let existing_config = profile_service::read_current_config(&working_dir).map_err(map_profile_err)?;
     let candidate_path = if existing_config.as_deref() != Some(candidate.as_str()) {

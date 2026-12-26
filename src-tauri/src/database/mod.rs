@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
+pub mod chains;
 pub mod migrations;
 pub mod process_rules;
 pub mod profiles;
@@ -175,6 +176,7 @@ mod tests {
                 "app_settings",
                 "routing_rules",
                 "process_rules",
+                "chain_configs",
             ] {
                 let count: i64 = conn
                     .query_row(
@@ -246,8 +248,9 @@ mod tests {
 
         match Database::open(&dir) {
             Err(DatabaseError::SchemaTooNew { found, supported }) => {
+                let expected_supported = migrations::MIGRATIONS.len() as i64;
                 assert_eq!(found, 999);
-                assert_eq!(supported, 3);
+                assert_eq!(supported, expected_supported);
             }
             other => panic!("应拒绝更高版本的数据库，实际：{:?}", other.err()),
         }

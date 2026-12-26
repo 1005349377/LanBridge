@@ -52,6 +52,10 @@ pub enum AppError {
     #[error("基础设置错误：{0}")]
     Basic(String),
 
+    /// 链式代理校验 / 物化 / 应用失败（消息不含节点凭据或 Secret）
+    #[error("链式代理错误：{0}")]
+    Chain(String),
+
     /// 数据与维护（配置备份 / 本地版本 / 诊断导出）失败（消息已脱敏，不含 Secret 或凭据）
     #[error("维护错误：{0}")]
     Maintenance(String),

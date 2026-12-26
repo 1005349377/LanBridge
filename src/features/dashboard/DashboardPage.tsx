@@ -333,7 +333,7 @@ function RoadmapCard() {
       <CardHeader>
         <CardTitle className="text-base">模块路线</CardTitle>
         <CardDescription>
-          按开发阶段划分的功能模块。仪表盘、代理、配置、核心日志与设置（系统代理）已接入真实能力；其余模块在对应阶段接入真实能力前仅提供页面占位。
+          按开发阶段划分的功能模块。仪表盘、代理、配置、规则、链式代理、核心日志与设置（系统代理 / DNS / TUN / 数据与维护）已接入真实能力；连接等后续 P4 模块在对应阶段接入前仅提供页面占位。
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">

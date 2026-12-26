@@ -892,7 +892,8 @@ pub fn restore_config(
         None => None,
     };
     let secret = profile_service::current_or_new_secret(&working_dir);
-    let candidate = profile_service::compose_candidate(
+    let candidate = crate::chain::service::compose_candidate_with_chains(
+        db,
         active_source.as_deref(),
         final_override.as_deref(),
         &secret,

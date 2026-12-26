@@ -464,7 +464,7 @@ pub fn enable_profile(
     let source = read_profile_source(paths, &record.id)?;
     let override_text = read_override_text(paths)?;
     let secret = current_or_new_secret(&paths.working_dir());
-    let candidate = compose_candidate(Some(&source), override_text.as_deref(), &secret)?;
+    let candidate = crate::chain::service::compose_candidate_with_chains(db, Some(&source), override_text.as_deref(), &secret)?;
     let changed = apply_candidate_config(paths, &candidate)?;
     let updated = db.set_profile_enabled(&record.id, true)?;
     Ok(ProfileMutationResult {
@@ -487,7 +487,7 @@ pub fn disable_profile(
         // 无启用配置时仍保留用户覆写层（规则 / DNS 等），只移除订阅原文
         let secret = current_or_new_secret(&paths.working_dir());
         let override_text = read_override_text(paths)?;
-        let candidate = compose_candidate(None, override_text.as_deref(), &secret)?;
+        let candidate = crate::chain::service::compose_candidate_with_chains(db, None, override_text.as_deref(), &secret)?;
         changed = apply_candidate_config(paths, &candidate)?;
     }
     let updated = db.set_profile_enabled(&record.id, false)?;
@@ -511,7 +511,7 @@ pub fn delete_profile_with_files(
         // 删除启用配置后回退到「无启用配置 + 用户覆写层」（保留规则等），保持与停用一致
         let secret = current_or_new_secret(&paths.working_dir());
         let override_text = read_override_text(paths)?;
-        let candidate = compose_candidate(None, override_text.as_deref(), &secret)?;
+        let candidate = crate::chain::service::compose_candidate_with_chains(db, None, override_text.as_deref(), &secret)?;
         let changed = apply_candidate_config(paths, &candidate)?;
         restart_required = core_running && changed;
     }
@@ -562,12 +562,17 @@ fn record_refresh_failure(db: &Database, record: &ProfileRecord, message: &str) 
 
 /// 启用中的配置更新：校验通过后先写 `source.yaml` 再替换运行配置，替换失败时回滚 `source.yaml`。
 /// 返回运行配置是否发生变化。
-fn apply_refreshed_source(paths: &ProfilePaths, id: &str, new_source: &str) -> AppResult<bool> {
+fn apply_refreshed_source(
+    paths: &ProfilePaths,
+    db: &Database,
+    id: &str,
+    new_source: &str,
+) -> AppResult<bool> {
     let old_source = super::read_optional_text(&paths.source_path(id))
         .map_err(|err| profile_err(format!("读取旧源配置失败：{err}")))?;
     let override_text = read_override_text(paths)?;
     let secret = current_or_new_secret(&paths.working_dir());
-    let candidate = compose_candidate(Some(new_source), override_text.as_deref(), &secret)?;
+    let candidate = crate::chain::service::compose_candidate_with_chains(db, Some(new_source), override_text.as_deref(), &secret)?;
 
     let working_dir = paths.working_dir();
     let existing = read_current_config(&working_dir)?;
@@ -614,7 +619,7 @@ async fn refresh_inner(
     validate_import_content(&content)?;
 
     let config_changed = if record.enabled {
-        apply_refreshed_source(paths, &record.id, &content)?
+        apply_refreshed_source(paths, db, &record.id, &content)?
     } else {
         super::write_text_atomic(&paths.source_path(&record.id), &content)
             .map_err(|err| profile_err(format!("保存源配置失败：{err}")))?;
@@ -829,7 +834,7 @@ pub fn reconcile_startup_config(paths: &ProfilePaths, db: &Database) {
             return Ok(());
         }
         let secret = current_or_new_secret(&paths.working_dir());
-        let candidate = compose_candidate(source.as_deref(), override_text.as_deref(), &secret)?;
+        let candidate = crate::chain::service::compose_candidate_with_chains(db, source.as_deref(), override_text.as_deref(), &secret)?;
         apply_candidate_config(paths, &candidate)?;
         Ok(())
     })();
