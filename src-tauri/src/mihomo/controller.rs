@@ -11,7 +11,11 @@
 //! - `/proxies` 只反序列化白名单字段（`name` / `type` / `now` / `all` / `history` 最后一项的 `delay` / `alive` / `udp`），
 //!   节点凭据等其余字段不会被读取或转发；
 //! - 代理名按 URL path segment 规则编码（支持中文、空格、`/` 等），不直接拼接路径；
-//! - `PUT /proxies/{name}` 与 `GET /proxies/{name}/delay` 按实测状态码分类错误（400 / 404 / 503 / 504 / 401）。
+//! - `PUT /proxies/{name}` 与 `GET /proxies/{name}/delay` 按实测状态码分类错误（400 / 404 / 503 / 504 / 401）；
+//! - `/connections` 只反序列化白名单字段（连接 id、metadata 的目标 / 来源 / 进程字段、`chains`、`rule`、
+//!   `rulePayload`、`upload`、`download`、`start` 与累计流量），其余字段（`providerChains`、GeoIP、`uid` 等）不读取；
+//!   端口字段兼容字符串与数字；`connections: null` 视为空列表；响应体上限 4 MiB；
+//! - `DELETE /connections/{id}` 关闭指定连接（实测 v1.19.35 恒返回 204，即使 id 不存在），路径段同样编码。
 
 use std::time::Duration;
 
@@ -28,6 +32,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 /// Controller 响应体上限（`/configs` 实际约数 KB，1 MiB 已非常宽裕）。
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+/// `/connections` 响应体上限（连接较多时 JSON 较大；仅白名单字段进入内存）。
+const MAX_CONNECTIONS_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 /// 延迟测试请求的本地超时余量：在核心的 `timeout` 之外额外等待，确保优先收到核心自己的 504 响应。
 const DELAY_REQUEST_TIMEOUT_MARGIN_MS: u64 = 3000;
 
@@ -93,6 +99,36 @@ pub struct ProxyEntry {
     pub udp: Option<bool>,
     /// `history` 最后一项的延迟（`0` 表示最近一次测试失败）；无历史记录时为 None
     pub last_delay_ms: Option<u32>,
+}
+
+/// `/connections` 白名单投影后的单条活跃连接（不含白名单外的任何响应字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionEntry {
+    pub id: String,
+    pub network: String,
+    pub kind: String,
+    pub host: String,
+    pub sniff_host: String,
+    pub destination_ip: String,
+    pub destination_port: String,
+    pub source_ip: String,
+    pub source_port: String,
+    pub process: String,
+    pub process_path: String,
+    pub rule: String,
+    pub rule_payload: String,
+    pub chains: Vec<String>,
+    pub upload: u64,
+    pub download: u64,
+    pub start: String,
+}
+
+/// `GET /connections` 的白名单投影：累计流量与活跃连接列表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionsSnapshot {
+    pub upload_total: u64,
+    pub download_total: u64,
+    pub connections: Vec<ConnectionEntry>,
 }
 
 /// Mihomo Controller 客户端。仅支持回环地址，Secret 只存放在内存中，不实现 `Debug`。
@@ -202,7 +238,7 @@ impl ControllerClient {
 
         let status = response.status();
         if status.is_success() {
-            let body = read_limited_body(response).await?;
+            let body = read_limited_body(response, MAX_RESPONSE_BYTES).await?;
             let raw: RawDelayResponse = serde_json::from_slice(&body).map_err(|_| {
                 ControllerError::InvalidResponse("延迟响应缺少有效毫秒数".to_string())
             })?;
@@ -283,6 +319,91 @@ impl ControllerClient {
         Ok(parse_dns_reply(&raw))
     }
 
+    /// `GET /connections`：读取当前活跃连接（白名单字段）与核心累计流量。
+    ///
+    /// 实测（Mihomo v1.19.35）：需要 Bearer；成功 `200`
+    /// `{"downloadTotal":…,"uploadTotal":…,"connections":[…],"memory":0}`；
+    /// 无连接时 `connections` 为 `null`；`metadata.sourcePort` / `destinationPort` 为字符串。
+    pub async fn get_connections(&self) -> Result<ConnectionsSnapshot, ControllerError> {
+        let url = format!("{}/connections", self.base_url);
+        let response = self
+            .http
+            .get(&url)
+            .bearer_auth(&self.secret)
+            .send()
+            .await
+            .map_err(map_transport_error)?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(ControllerError::Unauthorized(status.as_u16()));
+        }
+        if !status.is_success() {
+            return Err(ControllerError::HttpStatus(status.as_u16()));
+        }
+
+        let body = read_limited_body(response, MAX_CONNECTIONS_RESPONSE_BYTES).await?;
+        let raw: RawConnectionsResponse = serde_json::from_slice(&body).map_err(|_| {
+            ControllerError::InvalidResponse("连接列表响应无法解析".to_string())
+        })?;
+        let connections = raw
+            .connections
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| {
+                let meta = item.metadata.unwrap_or_default();
+                ConnectionEntry {
+                    id: item.id,
+                    network: meta.network,
+                    kind: meta.kind,
+                    host: meta.host,
+                    sniff_host: meta.sniff_host,
+                    destination_ip: meta.destination_ip,
+                    destination_port: meta.destination_port,
+                    source_ip: meta.source_ip,
+                    source_port: meta.source_port,
+                    process: meta.process,
+                    process_path: meta.process_path,
+                    rule: item.rule,
+                    rule_payload: item.rule_payload,
+                    chains: item.chains,
+                    upload: item.upload,
+                    download: item.download,
+                    start: item.start,
+                }
+            })
+            .collect();
+        Ok(ConnectionsSnapshot {
+            upload_total: raw.upload_total,
+            download_total: raw.download_total,
+            connections,
+        })
+    }
+
+    /// `DELETE /connections/{id}`：关闭指定活跃连接。
+    ///
+    /// 实测（Mihomo v1.19.35）：存在 / 不存在 / 非 UUID / 超长 id 均返回 `204`（不存在也视为成功）；
+    /// 关闭后连接立即从 `/connections` 消失。`401 / 403` 归类为鉴权失败，其余非 2xx 归类为 `HttpStatus`。
+    pub async fn close_connection(&self, id: &str) -> Result<(), ControllerError> {
+        let endpoint = self.proxy_url(&["connections", id])?;
+        let response = self
+            .http
+            .delete(endpoint)
+            .bearer_auth(&self.secret)
+            .send()
+            .await
+            .map_err(map_transport_error)?;
+
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        Err(match status.as_u16() {
+            401 | 403 => ControllerError::Unauthorized(status.as_u16()),
+            other => ControllerError::HttpStatus(other),
+        })
+    }
+
     /// 发起 `/dns/query` 请求并做状态码分类 / 错误脱敏，返回 200 响应的 JSON。
     async fn fetch_dns_json(
         &self,
@@ -312,7 +433,7 @@ impl ControllerClient {
             return Err(ControllerError::Unauthorized(status.as_u16()));
         }
         if !status.is_success() {
-            let message = match read_limited_body(response).await {
+            let message = match read_limited_body(response, MAX_RESPONSE_BYTES).await {
                 Ok(body) => {
                     let text = String::from_utf8_lossy(&body);
                     let parsed = serde_json::from_str::<serde_json::Value>(&text)
@@ -339,7 +460,7 @@ impl ControllerClient {
             }));
         }
 
-        let body = read_limited_body(response).await?;
+        let body = read_limited_body(response, MAX_RESPONSE_BYTES).await?;
         serde_json::from_slice(&body).map_err(|_| {
             ControllerError::InvalidResponse("DNS 查询响应无法解析".to_string())
         })
@@ -380,7 +501,7 @@ impl ControllerClient {
             return Err(ControllerError::HttpStatus(status.as_u16()));
         }
 
-        let body = read_limited_body(response).await?;
+        let body = read_limited_body(response, MAX_RESPONSE_BYTES).await?;
         serde_json::from_slice(&body)
             .map_err(|err| ControllerError::InvalidResponse(err.to_string()))
     }
@@ -439,6 +560,76 @@ fn parse_dns_reply(raw: &serde_json::Value) -> DnsQueryReply {
         })
         .unwrap_or_default();
     DnsQueryReply { status, answers }
+}
+
+/// `/connections` 原始响应结构：只声明白名单字段，其余字段（`providerChains`、GeoIP、`uid` 等）由 serde 忽略。
+#[derive(Debug, Deserialize)]
+struct RawConnectionsResponse {
+    #[serde(default, rename = "uploadTotal")]
+    upload_total: u64,
+    #[serde(default, rename = "downloadTotal")]
+    download_total: u64,
+    #[serde(default)]
+    connections: Option<Vec<RawConnection>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawConnection {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    metadata: Option<RawConnectionMetadata>,
+    #[serde(default)]
+    upload: u64,
+    #[serde(default)]
+    download: u64,
+    #[serde(default)]
+    start: String,
+    #[serde(default)]
+    chains: Vec<String>,
+    #[serde(default)]
+    rule: String,
+    #[serde(default, rename = "rulePayload")]
+    rule_payload: String,
+}
+
+/// 连接 `metadata` 的白名单字段（目标 / 来源 / 进程）；其余字段不反序列化。
+#[derive(Debug, Default, Deserialize)]
+struct RawConnectionMetadata {
+    #[serde(default)]
+    network: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default, rename = "sourceIP")]
+    source_ip: String,
+    #[serde(default, rename = "sourcePort", deserialize_with = "de_text")]
+    source_port: String,
+    #[serde(default, rename = "destinationIP")]
+    destination_ip: String,
+    #[serde(default, rename = "destinationPort", deserialize_with = "de_text")]
+    destination_port: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default, rename = "sniffHost")]
+    sniff_host: String,
+    #[serde(default)]
+    process: String,
+    #[serde(default, rename = "processPath")]
+    process_path: String,
+}
+
+/// 将 JSON 字符串 / 数字 / null 统一转为字符串。
+/// Mihomo 的端口字段在不同版本可能为字符串（v1.19.35 实测为 `"49683"`）或数字。
+fn de_text<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    })
 }
 
 /// `/configs` 的原始响应结构（Mihomo 使用 kebab-case 字段名）。
@@ -531,12 +722,15 @@ fn map_transport_error(err: reqwest::Error) -> ControllerError {
     ControllerError::Unreachable(err.without_url().to_string())
 }
 
-async fn read_limited_body(mut response: reqwest::Response) -> Result<Vec<u8>, ControllerError> {
+async fn read_limited_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, ControllerError> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(map_transport_error)? {
-        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+        if body.len() + chunk.len() > limit {
             return Err(ControllerError::InvalidResponse(format!(
-                "响应体超过 {MAX_RESPONSE_BYTES} 字节上限"
+                "响应体超过 {limit} 字节上限"
             )));
         }
         body.extend_from_slice(&chunk);
@@ -1108,5 +1302,146 @@ mod tests {
         assert!(captured
             .iter()
             .all(|request| request.to_ascii_lowercase().contains(&format!("authorization: bearer {secret}"))));
+    }
+
+    #[tokio::test]
+    async fn reads_connections_whitelist_and_tolerates_null_ports_and_totals() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let stub = spawn_stub(vec![
+            (
+                200,
+                r#"{"downloadTotal":8192,"uploadTotal":4096,"memory":0,"connections":[
+                    {"id":"11111111-2222-3333-4444-555555555555",
+                     "metadata":{"network":"tcp","type":"HTTP","sourceIP":"127.0.0.1","sourcePort":"49683",
+                        "destinationIP":"127.0.0.1","destinationPort":"19100","host":"slow.test",
+                        "dnsMode":"hosts","process":"curl.exe","processPath":"C://Windows//System32//curl.exe",
+                        "sniffHost":"sniff.test","uid":0,"specialProxy":"socks-secret-proxy","inboundUser":"user-secret"},
+                     "upload":120,"download":340,"start":"2026-12-27T18:37:46.3310061+08:00",
+                     "chains":["TEST-NODE","PROXY"],"providerChains":["provider-secret"],
+                     "rule":"Domain","rulePayload":"slow.test"},
+                    {"id":"22222222-3333-4444-5555-666666666666",
+                     "metadata":{"network":"udp","type":"Socks5","sourceIP":"::1","sourcePort":55555,
+                        "destinationIP":"8.8.8.8","destinationPort":53,"host":"","process":"node.exe",
+                        "processPath":"D://app//node.exe"},
+                     "upload":10,"download":20,"start":"2026-12-27T10:37:46Z",
+                     "chains":["DIRECT"],"rule":"Match","rulePayload":""},
+                    {"id":"33333333-4444-5555-6666-777777777777","upload":1,"download":2}
+                ]}"#,
+            ),
+            (
+                200,
+                r#"{"downloadTotal":100,"uploadTotal":50,"connections":null,"memory":0}"#,
+            ),
+        ]);
+        let client =
+            ControllerClient::new(stub.port, secret.to_string()).expect("创建客户端失败");
+
+        let snapshot = client.get_connections().await.expect("应解析连接列表");
+        assert_eq!(snapshot.upload_total, 4096);
+        assert_eq!(snapshot.download_total, 8192);
+        assert_eq!(snapshot.connections.len(), 3, "应保留核心返回顺序");
+
+        let first = &snapshot.connections[0];
+        assert_eq!(first.id, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(first.network, "tcp");
+        assert_eq!(first.kind, "HTTP");
+        assert_eq!(first.host, "slow.test");
+        assert_eq!(first.sniff_host, "sniff.test");
+        assert_eq!(first.destination_ip, "127.0.0.1");
+        assert_eq!(first.destination_port, "19100");
+        assert_eq!(first.source_ip, "127.0.0.1");
+        assert_eq!(first.source_port, "49683");
+        assert_eq!(first.process, "curl.exe");
+        assert_eq!(first.process_path, "C://Windows//System32//curl.exe");
+        assert_eq!(first.rule, "Domain");
+        assert_eq!(first.rule_payload, "slow.test");
+        assert_eq!(first.chains, vec!["TEST-NODE", "PROXY"]);
+        assert_eq!(first.upload, 120);
+        assert_eq!(first.download, 340);
+        assert_eq!(first.start, "2026-12-27T18:37:46.3310061+08:00");
+
+        let second = &snapshot.connections[1];
+        assert_eq!(second.source_port, "55555", "数字端口应转为字符串");
+        assert_eq!(second.destination_port, "53", "数字端口应转为字符串");
+        assert_eq!(second.source_ip, "::1");
+
+        let third = &snapshot.connections[2];
+        assert!(third.host.is_empty(), "缺失 metadata 时字段应为空");
+        assert!(third.chains.is_empty());
+        assert_eq!(third.upload, 1);
+
+        let debug = format!("{snapshot:?}");
+        for forbidden in ["socks-secret-proxy", "user-secret", "provider-secret", "dnsMode"] {
+            assert!(!debug.contains(forbidden), "白名单外字段不应进入结构：{forbidden}");
+        }
+
+        let empty = client.get_connections().await.expect("connections=null 应视为空列表");
+        assert!(empty.connections.is_empty());
+        assert_eq!(empty.upload_total, 50);
+        assert_eq!(empty.download_total, 100);
+
+        let captured = stub.handle.join().expect("桩服务线程异常");
+        assert_eq!(captured.len(), 2);
+        for request in &captured {
+            assert!(
+                request.starts_with("GET /connections HTTP/1.1\r\n"),
+                "请求行异常：{request}"
+            );
+            let lower = request.to_ascii_lowercase();
+            assert!(lower.contains(&format!("authorization: bearer {secret}")));
+            assert!(!lower.contains("token="), "Secret 不得出现在查询参数：{request}");
+        }
+    }
+
+    #[tokio::test]
+    async fn close_connection_sends_delete_encoded_path_and_classifies_errors() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let stub = spawn_stub(vec![
+            (204, ""),
+            (204, ""),
+            (401, r#"{"message":"Unauthorized"}"#),
+            (500, r#"{"message":"boom"}"#),
+        ]);
+        let client =
+            ControllerClient::new(stub.port, secret.to_string()).expect("创建客户端失败");
+
+        client
+            .close_connection("11111111-2222-3333-4444-555555555555")
+            .await
+            .expect("204 应视为关闭成功");
+        client
+            .close_connection("id/含 空格")
+            .await
+            .expect("路径段应被编码并成功关闭");
+
+        assert_eq!(
+            client.close_connection("任意").await.unwrap_err(),
+            ControllerError::Unauthorized(401)
+        );
+        match client.close_connection("任意").await {
+            Err(ControllerError::HttpStatus(500)) => {}
+            other => panic!("HTTP 500 应归类为 HttpStatus(500)，实际：{other:?}"),
+        }
+
+        let captured = stub.handle.join().expect("桩服务线程异常");
+        assert_eq!(captured.len(), 4);
+        assert!(
+            captured[0].starts_with("DELETE /connections/11111111-2222-3333-4444-555555555555 HTTP/1.1\r\n"),
+            "请求行异常：{}",
+            captured[0]
+        );
+        assert!(
+            captured[1].starts_with("DELETE /connections/id%2F%E5%90%AB%20%E7%A9%BA%E6%A0%BC HTTP/1.1\r\n"),
+            "连接 ID 应按路径段编码：{}",
+            captured[1]
+        );
+        for request in &captured {
+            let lower = request.to_ascii_lowercase();
+            assert!(lower.contains(&format!("authorization: bearer {secret}")));
+            assert!(
+                !request.contains(&format!("{secret}=")) && !request.contains(&format!("/{secret}")),
+                "Secret 不得出现在路径或查询参数中：{request}"
+            );
+        }
     }
 }

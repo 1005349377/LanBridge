@@ -3,6 +3,7 @@
 pub mod app_info;
 pub mod basic;
 pub mod chain;
+pub mod connections;
 pub mod dns;
 pub mod maintenance;
 pub mod mihomo;

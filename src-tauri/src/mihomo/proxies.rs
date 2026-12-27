@@ -210,7 +210,7 @@ pub fn unavailable_view(manager: &MihomoProcessManager, message: String) -> Miho
 /// 从进程管理器解析 Controller 客户端（仅内部使用，Secret 不出本函数）。
 ///
 /// 错误为可直接展示的中文说明（不含 Secret）。
-fn resolve_client(manager: &MihomoProcessManager) -> Result<ControllerClient, String> {
+pub(crate) fn resolve_client(manager: &MihomoProcessManager) -> Result<ControllerClient, String> {
     let status = manager.status();
     if !status.running {
         return Err("Mihomo 核心未运行，请先启动核心".to_string());

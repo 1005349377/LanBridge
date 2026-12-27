@@ -4,6 +4,20 @@
 
 ---
 
+## P4-004 · 2026-12-27 · 连接监控
+
+- **任务卡**：`.agent/tasks/P4-004-connections.md`
+- **前置实验**：真实 Mihomo v1.19.35 + 本地持有连接 TCP 服务 + 本地上游 HTTP 代理桩（`E:/WorkBuddy/2026-12-22-16-51-19/p4-004-experiment/`）：`/connections` 需 Bearer（无鉴权 401）；默认 `find-process-mode` 下 `process` / `processPath` 为空，`find-process-mode: always` 返回 `curl.exe` + `C:\Windows\System32\curl.exe`；`chains` 顺序 `["TEST-NODE","PROXY"]`（末端节点在前、策略组在后），直连 `["DIRECT"]`；`start` 为 7 位小数 + 时区偏移 RFC3339；`uploadTotal` / `downloadTotal` 为自启动累计且关闭连接后不减少；`DELETE /connections/{id}` 对存在 / 不存在 / 非法 / 超长 id 均 204，关闭后连接立即消失、客户端连接被断开。
+- **后端**：`models/connections.rs`（`ConnectionView`、`ConnectionsState`，camelCase）；`mihomo/controller.rs` 新增 `ConnectionEntry` / `ConnectionsSnapshot` / `get_connections()`（`GET /connections`，白名单反序列化，端口兼容字符串 / 数字，`connections: null` → 空列表，响应体上限 4 MiB）/ `close_connection(id)`（`DELETE /connections/{id}`，路径段编码，2xx 成功 / 401·403 `Unauthorized` / 其余 `HttpStatus`），`read_limited_body(response, limit)` 参数化；`mihomo/proxies.rs::resolve_client` 提升 `pub(crate)`；`connections/{mod,service}.rs`：`get_connections_state`（未运行不请求 → `running=false, ready=false`；`ConnectionView` 投影：`sanitize_log_line` + `truncate_chars`、单行化、`network` 小写、端口非法为 0、`chains` 取前 8 项并过滤空串、`start` 经 `parse_rfc3339_ms`（小数秒、`Z` / `±HH:MM`、闰年）解析、最多 2000 条并在 `message` 说明截断；失败复查进程状态）、`close_connection`（id trim 后非空、≤128 字符、无空白 / 控制字符；核心未运行报错；映射 `AppError::Connection`）；`core/error.rs` 新增 `Connection`（「连接错误：…」）；`commands/connections.rs` 2 命令注册于 `lib.rs`（命令 69 → **71**）。
+- **前端**：`types/connections.ts`；`services/tauri.ts` `getConnectionsState` / `closeConnection`；`hooks/use-connections.ts`（`["connections","state"]`，2 s 轮询、`staleTime: 0`、`retry: false`；`useCloseConnection` `onSettled` invalidate）；`features/connections/ConnectionsPage.tsx` 重写占位页（概览 5 格、未运行 / 未就绪不可用卡片、截断提示、无连接空态、关键词 / 网络类型 / 命中策略筛选与匹配计数、表格行（目标 / 地址 / 网络 / 类型 / 嗅探域名 / 来源 / 进程或「核心未提供」/ 规则 / 策略 / 反转链路 / 上下行 / 开始时间 / 持续时长 / 状态 / 关闭）、行内二次确认、提示条、无匹配空态与清空筛选、加载 / 错误态）；`nav-items.ts` 更新。
+- **测试**：`cargo check --lib` 0 warning；`cargo test --lib` **320 passed / 0 failed**（新增 7 项：`connections::service` 5、`mihomo::controller` 2；全量期间既有 `profiles::service` 回环桩偶发失败一次，单独复跑通过后全量通过，I-019）；`pnpm typecheck` / `pnpm build` 通过。
+- **桌面端端到端**（桌面会话 + 临时调试启动器 + CDP + 真实 Mihomo v1.19.35 + 本地持有连接服务 `127.0.0.1:19200/19201` + 本地上游 HTTP 代理桩 `127.0.0.1:19202`；`E:/WorkBuddy/2026-12-22-16-51-19/p4-004-e2e/`：`stubs.mjs`、`e2e.mjs`、`results.json`、`e2e.log`、`stubs.log`、`vite.log`、`original-proxy.json`、`original-run.json`、`backup-manifest.json`、截图 `01`–`08`）：**22 / 22 通过、0 控制台错误**。覆盖：空基线 → 未运行不可用态 → 导入启用（`find-process-mode: always`，真实 `mihomo -t`）→ 启动核心空态；3 条真实长连接（2 条直连 + 1 条经 `E2E-NODE` 上游代理）在轮询周期内出现且字段完整（规则 `DstPort, 19200` / `19201`、策略 `DIRECT`（2）与 `PROXY → E2E-NODE`（1）、进程 `curl.exe` + 真实路径、上下行、开始时间与时长）；2 秒自动轮询推进与累计流量；关键词 `19201` / `E2E-NODE` / `curl.exe` / 无结果空态 + 清空；UDP / TCP 与 PROXY / DIRECT 策略筛选与匹配计数；行内二次确认与取消零副作用；确认关闭 DIRECT 后连接断开（curl 退出码 18）且列表 / 计数同步、累计不减少；IPC 关闭不存在 id 成功且不误关；空 / 含空白 id 返回可读「连接错误」；关闭 PROXY 连接后上游代理桩记录 `stubProxy closed`；关闭最后一条回到空态；全程 SQLite（db / wal / shm）哈希与 `config.yaml` 哈希不变、表清单无连接表；核心 PID 不变、系统代理与原始快照一致、无 `system_proxy_state.json`；停止核心自动回到未运行态、端口释放；0 控制台错误。首轮 20/22 为脚本断言问题（被断开连接的 curl 以非 0 退出而非 502），修正断言后 22/22。
+- **已知边界**（I-032）：核心对不存在 id 的关闭请求也返回 204 视为成功；持续时长基于最近一次 2 s 轮询快照；`chains` 最多 8 项、连接最多 2000 条（截断时说明）；进程信息依赖核心 `find-process-mode`（默认可能显示「核心未提供」）；UDP 连接未建立端到端样本。
+- **清理与恢复**：真实用户 AppData 测试前备份、结束后从 `backup-user-data` 原样恢复并逐文件 SHA-256 比对 **16 / 16 一致**，备份副本与临时启动器 `src-tauri/examples/`、`target/debug/examples/` 已删除；系统代理 5 键与 `original-proxy.json` 一致、Run 10 项与 `original-run.json` 一致；无 `lanbridge` / 测试 `mihomo` 进程，测试端口空闲（用户 `verge-mihomo.exe` 未触碰）。
+- **下一步**：P4-005 流量统计（开工前细化任务卡）。
+
+---
+
 ## P4-003 · 2026-12-27 · DNS 诊断
 
 - **任务卡**：`.agent/tasks/P4-003-dns-diagnosis.md`

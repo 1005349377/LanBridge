@@ -60,6 +60,10 @@ pub enum AppError {
     #[error("维护错误：{0}")]
     Maintenance(String),
 
+    /// 实时连接监控（查询 / 关闭指定连接）失败（消息不含 Secret 或凭据）
+    #[error("连接错误：{0}")]
+    Connection(String),
+
     /// 代理组 / 节点查询、延迟测试与切换失败（消息已脱敏，不含 Secret 或节点凭据）
     #[error("代理错误：{0}")]
     Proxy(String),

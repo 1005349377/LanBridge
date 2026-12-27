@@ -47,6 +47,7 @@ import type {
   ChainState,
   ExitIpReport,
 } from "@/types/chain";
+import type { ConnectionsState } from "@/types/connections";
 import type {
   AppResetResult,
   ConfigBackupCreateResult,
@@ -495,4 +496,16 @@ export function diagnoseChain(chainId: string): Promise<ChainDiagnosis> {
 /** 检测当前出口 IP（核心就绪时经核心混合端口，否则直连并标注） */
 export function detectExitIp(): Promise<ExitIpReport> {
   return call<ExitIpReport>("detect_exit_ip");
+}
+
+/* ------------------------------ 连接监控（connections，P4-004） ------------------------------ */
+
+/** 查询运行中核心的实时连接列表与累计流量（只读；核心未运行 / 未就绪时返回可读状态） */
+export function getConnectionsState(): Promise<ConnectionsState> {
+  return call<ConnectionsState>("get_connections_state");
+}
+
+/** 关闭指定活跃连接（经核心 `DELETE /connections/{id}`，仅关闭该连接） */
+export async function closeConnection(id: string): Promise<void> {
+  await call<null>("close_connection", { id });
 }

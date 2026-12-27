@@ -27,6 +27,7 @@ use tauri::Manager;
 mod basic;
 mod chain;
 mod commands;
+mod connections;
 mod core;
 mod database;
 mod dns;
@@ -245,7 +246,9 @@ pub fn run() {
             commands::chain::delete_chain,
             commands::chain::set_chain_enabled,
             commands::chain::diagnose_chain,
-            commands::chain::detect_exit_ip
+            commands::chain::detect_exit_ip,
+            commands::connections::get_connections_state,
+            commands::connections::close_connection
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");

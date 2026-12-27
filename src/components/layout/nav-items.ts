@@ -68,7 +68,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         path: "/connections",
         title: "连接",
-        description: "实时连接监控",
+        description: "实时连接监控（核心 Connections API、搜索筛选与关闭连接）",
         icon: Cable,
         phase: "P4",
       },
