@@ -4,6 +4,15 @@
 
 ---
 
+## P4-ACCEPT · 2026-12-27 · P4 整体验收
+
+- **任务卡**：`.agent/tasks/P4-acceptance.md`
+- **结论**：通过。P4-001 ~ P4-005 任务卡与实际结果、`.agent` 文档一致；无业务代码缺陷与变更；P4 全链路在干净隔离数据目录中真实跑通，真实用户数据原样恢复。
+- **自动化基线**：`pnpm typecheck` exit 0；`pnpm build` exit 0（仅 chunk 提示）；`cargo check --lib` 0 warning；`cargo test --lib` **333 passed / 0 failed**（21.03 s；I-019 本轮未复现）。
+- **端到端**（`E:/WorkBuddy/2026-12-22-16-51-19/p4-accept-e2e/`，`results.json`、`e2e-run7.log`、截图 `01` ~ `12`）：干净数据目录 + 真实 Mihomo v1.19.35（普通核心 + 临时诊断核心）+ 真实 SQLite + 本地订阅 / 源站 / 4 个代理节点桩 / 2 个 UDP DNS 上游，**25 / 25 通过、0 控制台错误**（7 轮脚本迭代，均为脚本断言 / 桩问题，产品代码未改）。覆盖 A 基线与初始态（A1–A3）→ B 订阅启用 / 链路生效 / 真实逐跳转发（`hop1 → hop2 → exit → origin`、spare 零命中）/ 链路诊断通过且无副作用 / 出口 IP 卡片随节点切换 `.11` / `.13`（B1–B6）→ C 临时诊断核心 / 运行中核心策略命中 `+.policy.test → 127.0.0.1:15385`（仅 stubB）/ `fake-ip-filter` 不接管（C1–C4）→ D 连接监控 4 行（2 用户连接 + 2 条核心原生 `Inner`）/ 搜索 / 行内二次确认关闭直连（剩 3 行）/ 关闭经链回到空态 + schema 5 无连接表（D1–D5）→ E 流量采样就绪 / 限速下载 2 MB（峰值 360448 B/s）/ 界面实时刷新 / 结束后回落 0 且今日 2106376 与 SQLite 日行逐字节一致 / 停止核心保留今日（E1–E5）→ F 未接管系统代理与 Run、Z 0 控制台错误。
+- **清理与恢复**：`cleanup.mjs` 移除测试 AppData 并恢复真实暂存目录，16 / 16 文件 SHA-256 一致（`diffs=[]`、`backupIntact=true`、`cleanup-report.json`）；系统代理 5 键 / Run / `StartupApproved\Run` 与基线一致；无 `lanbridge` / `launch_debug` / `mihomo` 残留进程与测试端口占用（用户 `clash-verge` / `verge-mihomo` 未触碰）；临时启动器 `src-tauri/examples/` 与 `target/debug/examples/` 已删除；Vite 与桩服务已停止。
+- **遗留**：I-034（连接页展示链内部 `Inner` 连接，验收观察，低）；其余边界见 I-029 ~ I-033。下一步 P5 发布与稳定性（未开始，待用户确认）。
+
 ## P4-005 · 2026-12-27 · 流量统计
 
 - **任务卡**：`.agent/tasks/P4-005-traffic-stats.md`
