@@ -30,6 +30,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "LanBridge",
+    "copyright": "Copyright © 2026 LanBridge",
+    "category": "Utility",
+    "shortDescription": "Windows 专业级网络代理客户端",
+    "longDescription": "LanBridge（岚桥）是基于 Mihomo 核心的 Windows 10/11 专业级网络代理客户端，支持订阅与配置管理、节点与代理组切换、规则与 DNS、TUN 与进程分流、链式代理、链路诊断、连接监控与流量统计。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,6 +44,27 @@
     ],
     "externalBin": [
       "binaries/mihomo"
-    ]
+    ],
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "startMenuFolder": "LanBridge"
+      },
+      "wix": {
+        "language": "zh-CN"
+      }
+    }
   }
 }

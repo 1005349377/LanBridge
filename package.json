@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
+    "check:version": "node scripts/check-version.mjs",
     "fetch:mihomo": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-mihomo.ps1"
   },
   "dependencies": {

@@ -543,3 +543,16 @@
 - **理由**：`/traffic` 是核心原生实时流量推送，直接采信即可满足「真实来源」且无需自建抓包 / 计数；分钟 + 自然日双桶在同一事务中累加，读取简单且能支撑今日累计与最近 30 分钟趋势；触达数据库前不记录连接明细，避免隐私面扩大；流式独立客户端避免长连接被普通请求超时误杀，空闲 3 s 超时 + 自动重连让核心异常退出 / 卡死可自愈。
 - **影响 / 边界**：`/traffic` 为每秒快照式增量（非连接级）；核心未运行 / 流断开不伪造速率、会话累计清零；3 s 无 tick 视为超时；今日按本地自然日，时区变更不迁移旧日桶；分钟行保留 24 h、日行无限保留；`traffic_stats` 仅聚合字节；不新增第三方依赖 / capabilities；新增迁移使 schema 为 5，命令共 **72**。详见 I-033。
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **333 passed / 0 failed**（新增 7 项：`database::traffic` 2、`traffic::service` 5；全量期间既有回环桩偶发失败，单独复跑均通过）；`pnpm typecheck` / `pnpm build` 通过；桌面端真实 CDP 端到端 **22 / 22 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/p4-005-e2e/`）：真实 `/traffic` 速率与累计、下载 3 MB / 上传 2 MB 限速流量、SQLite 日行 / 分钟行与 IPC 完全一致、24 h 清理预置行且保留日行、停止 / 重启核心、`config` 保留与 `all` 清空；真实用户 AppData 16 / 16 还原、系统代理 / Run 无变化、无残留。
+
+## D-045 · 2026-12-27 · P5-001 品牌图标与安装包基础策略：SVG 单一源 `tauri icon` 生成、NSIS currentUser / 简中优先、MSI zh-CN、版本三处一致校验
+
+- **背景**：P0 阶段沿用 Tauri 脚手架默认图标与最小 `bundle` 配置；P5 要求 Windows 安装包、图标、版本信息完整，且需免管理员即可安装（不以管理员权限长期运行 UI、普通用户可自装）并面向中文用户。
+- **决策**：
+  - **图标单一源**：`assets/brand/app-icon.svg`（1024×1024，圆角方底 + 白色拱桥几何，透明外缘）为唯一设计源，经 `pnpm tauri icon assets/brand/app-icon.svg -o src-tauri/icons` 生成全量桌面图标（32 / 64 / 128 / 128@2x、`icon.ico` 6 尺寸、`icon.icns`、`icon.png`、`Square*Logo`、`StoreLogo`）；不保留 `android/`、`ios/` 输出；托盘（内嵌 `icons/32x32.png`）、窗口、安装器 / 卸载器、MSI ARP 图标全部随之更新；`bundle.icon` 保持原有 5 项（Windows 实际使用 `icon.ico`）。
+  - **版本 SSOT 与校验**：版本号仍以三处（`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`）分别被生态工具读取的现实为准，新增 `scripts/check-version.mjs`（`pnpm check:version`）逐段解析并做 semver + 一致性校验，发布前 / 构建前执行；本次不改版本号（0.1.0）。
+  - **安装包基础配置**：`nsis.installMode = currentUser`（`RequestExecutionLevel user`，安装到 `%LOCALAPPDATA%\LanBridge`，HKCU 注册卸载信息）；`languages = [SimpChinese, English]` 且不弹语言选择（中文系统自动简体中文界面，其他系统回退英文）；安装 / 卸载器图标显式指向 `icons/icon.ico`；开始菜单文件夹 `LanBridge`；`windows.allowDowngrades = false`（静默 / 更新模式拒绝降级，交互安装可由用户先卸载再装）；`webviewInstallMode = downloadBootstrapper (silent)` 显式固定；MSI `wix.language = zh-CN`（Tauri 2.13.1 支持，产出 `_zh-CN.msi`）。
+  - **发布元数据**：`publisher = LanBridge`、`copyright = Copyright © 2026 LanBridge`、`category = Utility`、`shortDescription` / `longDescription` 中文描述；`.exe` 版本资源随 tauri-build 写入（FileDescription / ProductName / CompanyName / LegalCopyright / FileVersion / ProductVersion）。
+  - **交付目录**：同版本号旧产物（`_en-US.msi` 与旧 setup）被新 build 覆盖 / 移除，避免同一版本号存在不同语言 / 不同元数据的安装包；交付文件记 SHA-256。
+- **理由**：当前用户安装符合「不以管理员权限长期运行 UI」且普通用户可直接安装；中文优先语言与 zh-CN MSI 匹配产品定位；图标 SVG 入库让后续改版可重复生成且无需手工维护 16 份位图；版本一致性校验避免三处漂移导致安装包与界面版本不符。
+- **影响 / 边界**：安装包未做代码签名（`certificateThumbprint` / `signCommand` 未配置，SmartScreen 可能提示未知发布者）；安装 / 升级 / 卸载时的代理恢复、核心停止、开机启动清理等生命周期行为尚未接入（P5-002）；MSI 默认按机器安装（需管理员）并沿用 Tauri 默认目录，与 NSIS 的 currentUser 行为不同（P5-002 记录并核对）；未生成 updater 产物（P5-003 设置 `createUpdaterArtifacts` 与签名密钥）。
+- **验证**：`pnpm check:version`（一致 0 / 不一致 1）；`pnpm typecheck` / `pnpm build` / `cargo check --lib`（0 warning）/ `cargo test --lib` 333 passed（首轮 I-019 偶发失败，单独与全量复跑通过）；`pnpm tauri build` exit 0；`.exe` 版本资源与生成的 `installer.nsi` / `main.wxs` 核验一致；交付产物 `LanBridge_0.1.0_x64-setup.exe`（22,770,154 B，`f1ea25e2…7546ac`）与 `LanBridge_0.1.0_x64_zh-CN.msi`（33,091,584 B，`7d2ce167…19671d`）。

@@ -6,7 +6,7 @@ import { useAppStore } from "@/stores/app-store";
 import { cn } from "@/utils/cn";
 
 /** 后端尚未返回应用信息时的阶段标签兜底（与 Rust `AppInfo::current().phase` 保持一致） */
-const FALLBACK_PHASE = "P4 · 特色功能";
+const FALLBACK_PHASE = "P5 · 发布与稳定性";
 
 export function Sidebar() {
   const collapsed = useAppStore((state) => state.sidebarCollapsed);

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="lb-bg" x1="112" y1="96" x2="912" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B2A7A"/>
+      <stop offset="0.55" stop-color="#1D4ED8"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="lb-glow" x1="512" y1="128" x2="512" y2="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- 圆角方底 -->
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#lb-bg)"/>
+  <!-- 顶部高光 -->
+  <circle cx="512" cy="436" r="308" fill="url(#lb-glow)"/>
+  <!-- 拱桥主拱 -->
+  <path d="M196 604 Q512 292 828 604" fill="none" stroke="#FFFFFF" stroke-width="56" stroke-linecap="round"/>
+  <!-- 吊杆 -->
+  <path d="M354 492 V604 M512 476 V604 M670 492 V604" stroke="#FFFFFF" stroke-width="36" stroke-linecap="round"/>
+  <!-- 桥面 -->
+  <rect x="148" y="600" width="728" height="76" rx="38" fill="#FFFFFF"/>
+  <!-- 桥墩 -->
+  <rect x="282" y="676" width="72" height="132" rx="28" fill="#FFFFFF"/>
+  <rect x="670" y="676" width="72" height="132" rx="28" fill="#FFFFFF"/>
+  <!-- 水面 -->
+  <path d="M232 868 H792" stroke="#FFFFFF" stroke-width="36" stroke-linecap="round" opacity="0.55"/>
+</svg>

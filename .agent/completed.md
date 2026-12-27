@@ -4,6 +4,18 @@
 
 ---
 
+## P5-001 · 2026-12-27 · 品牌图标、版本信息与安装包基础配置
+
+- **任务卡**：`.agent/tasks/P5-001-icon-version-bundle.md`
+- **范围**：
+  - 新增 `assets/brand/app-icon.svg`（1024×1024 品牌图标：蓝色渐变圆角方底 + 白色拱桥 / 吊杆 / 桥面 / 桥墩 / 水面），`pnpm tauri icon` 重新生成 `src-tauri/icons/` 全量桌面图标（32 / 64 / 128 / 128@2x、`icon.ico` 6 尺寸、`icon.icns`、`icon.png`、`Square*Logo`、`StoreLogo`；移除 `android/`、`ios/`）。
+  - 新增 `scripts/check-version.mjs` 与 `package.json` 的 `check:version` 脚本（三处版本 semver + 一致性校验）。
+  - `src-tauri/tauri.conf.json`：`bundle` 增加 `publisher / copyright / category / shortDescription / longDescription`；`windows.allowDowngrades=false`、`webviewInstallMode=downloadBootstrapper(silent)`；`nsis`：`currentUser`、`[SimpChinese, English]`、`displayLanguageSelector=false`、`installerIcon` / `uninstallerIcon=icons/icon.ico`、`startMenuFolder=LanBridge`；`wix.language=zh-CN`。
+  - 阶段标签切换 P5：`models/app_info.rs::AppInfo.phase = "P5 · 发布与稳定性"`、`Sidebar.tsx` 兜底常量、`lib.rs` 文档；决策记录 D-045。
+- **验证**：`pnpm check:version` 通过（一致 exit 0、人为不一致 exit 1）；`pnpm typecheck` / `pnpm build` exit 0；`cargo check --lib` 0 warning；`cargo test --lib` **333 passed / 0 failed**（首轮 `profiles::remote::enforces_size_limit_after_decompression` 偶发失败 I-019，单独与全量复跑通过）；`pnpm tauri build` exit 0（release 4m08s、总计 5m28s）：`lanbridge.exe` 版本资源 ProductName / CompanyName `LanBridge`、LegalCopyright `Copyright © 2026 LanBridge`、FileVersion / ProductVersion `0.1.0`；生成的 `installer.nsi` 核验 `INSTALLMODE currentUser`、`RequestExecutionLevel user`、`MUI_LANGUAGE SimpChinese/English`、`MUI_ICON`/`MUI_UNICON` 指向新 `icon.ico`、`STARTMENUFOLDER LanBridge`；`main.wxs` 核验 `Manufacturer=LanBridge`、`Version=0.1.0`、`ProductIcon` 为新 `icon.ico`。
+- **产物**：`E:/WorkBuddy/2026-12-22-16-51-19/package/LanBridge_0.1.0_x64-setup.exe`（22,770,154 B，SHA-256 `f1ea25e290bb375100e17d40e9cb3986b5645c89f9666d09d0b855450e7546ac`）、`LanBridge_0.1.0_x64_zh-CN.msi`（33,091,584 B，SHA-256 `7d2ce16738950c309c723387b52a34542fc78ddd4f837a8dd5625f45b719671d`）；旧 `_en-US.msi` 与旧 setup 已替换；日志 `E:/WorkBuddy/2026-12-22-16-51-19/p5-001/`。
+- **遗留**：无阻断项；安装 / 升级 / 卸载生命周期与代理 / 开机启动清理留给 P5-002；代码签名与自动更新留给 P5-003；下一步 P5-002 安装 / 升级 / 卸载生命周期。
+
 ## P4-ACCEPT · 2026-12-27 · P4 整体验收
 
 - **任务卡**：`.agent/tasks/P4-acceptance.md`
