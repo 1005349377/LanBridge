@@ -515,3 +515,15 @@
 - **影响 / 边界**：核心对不存在 id 也返回 204，工具层视为成功（I-032）；持续时长依赖 2 s 轮询快照；`chains` ≤8、连接 ≤2000 条；进程信息依赖核心 `find-process-mode` 配置，缺失时明确标注「核心未提供」；UDP 连接无端到端样本；无新依赖 / capabilities / 迁移（schema 仍为 4，命令共 **71**）。
 - **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **320 passed / 0 failed**（新增 7 项）；`pnpm typecheck` / `pnpm build` 通过；桌面端端到端 **22 / 22 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/p4-004-e2e/`，截图 01–08）：未运行态、真实 3 条连接自动出现与完整字段、2 s 轮询推进、搜索 / 网络 / 策略筛选与空态、二次确认取消无副作用、关闭 DIRECT / PROXY 连接真实断开（含上游代理桩 `stubProxy closed`）、IPC 关闭不存在 id 不误关、非法 id 可读错误、全程 SQLite / 配置哈希不变与核心 PID 不变、停止核心回到未运行态；真实用户 AppData 16 / 16 哈希还原、系统代理与 Run 基线一致、无残留。
 
+## D-043 · 2026-12-27 · FIX-001 低优先级缺陷修复：阶段标签同源 + 诊断日志单行折叠 + `StartupApproved\Run` 禁用检测
+
+- **背景**：`.agent/issues.md` 中 I-027（侧边栏阶段标签仍写死「P2 · 基础代理」）、I-025（诊断导出核心日志可能因消息内嵌换行产生续行）、I-023（开机启动未检测任务管理器「启动应用」禁用状态）为低优先级已知缺陷；本轮集中修复（不改变 P4 路线，下一步仍为 P4-005）。
+- **决策**：
+  - **阶段标签同源（I-027）**：`models/app_info.rs::AppInfo::current().phase` 更新为 `"P4 · 特色功能"`；`Sidebar.tsx` 通过 `useAppInfo()` 读取真实 `phase` 展示（`阶段 P4 · 特色功能`），折叠状态取 `phase` 中 `·` 前代码 `P4`，后端未返回时使用与 Rust 一致的兜底常量；仪表盘「当前阶段」随 `AppInfo` 同步更新。
+  - **诊断日志单行（I-025）**：`maintenance/diagnostics.rs` 新增 `single_line_log_message`（`\r\n` → 单个空格，`\r` / `\n` / `\t` → 空格），`[最近核心日志]` 每条日志渲染前折叠再经 `sanitize_log_line` 脱敏，保证每条仅占一行且 `- <UTC>（Unix 毫秒：N）[stdout|stderr]` 前缀完整；不改动全局 `sanitize_log_line` 行为（日志页等不受影响）。
+  - **StartupApproved 检测与重新启用（I-023）**：按 Windows 任务管理器「启动应用」格式读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` 下同名 12 字节 `REG_BINARY`（首字节偶数 = 启用、奇数 = 禁用；缺失 / 无记录视为未禁用）。`AutostartBackend` 增加带默认实现的 `read_approved_state` / `write_approved_state`（默认无记录 / 忽略，不破坏既有测试桩）；`WindowsRunBackend` 增加 `approved_subkey` 与真实 `REG_BINARY` 读写；`AutostartStatus` 新增 `startupApprovedDisabled`；读取失败并入 `error` 而不伪造禁用；`set_enabled(true)`（启用 / 修复 / 重新启用）在 Run 值一致但被禁用时写回启用值 `[0x02, 0×11]` 并回读校验，写入 / 校验失败返回可读错误；`set_enabled(false)` 仍仅删除 Run 值、不改 StartupApproved。
+  - **前端 / 诊断 / 提示**：`types/basic.ts` 同步字段；`BasicSettingsSection.tsx` 摘要 / 徽标「已被启动应用禁用」（warning），新增警告块 `autostart-startup-approved-warning` 与「重新启用开机启动」按钮 `autostart-reenable`（`enabled && matchesCurrent && startupApprovedDisabled` 时显示）；`basic/service.rs::get_state` 追加可读提示；诊断导出开机启动行新增「已被启动应用禁用=」。
+- **理由**：阶段标签与日志单行化均在既有返回 / 渲染边界修正，改动最小且可单测回归；StartupApproved 采用 Windows 原生格式直接读写并回读校验，避免「Run 值存在但登录不会自启」的状态误报，重新启用复用既有 `set_autostart_enabled(true)` 通道，不新增 IPC 命令、不引入新依赖、命令数保持 **71**。
+- **影响 / 边界**：仅 Windows 当前用户 Run + StartupApproved\Run；`StartupApproved` 写入按系统格式写 `0x02` + 11 个 0；端到端用脚本写入 `[3,0,…]` 模拟任务管理器禁用（注册表格式与真实禁用一致，未重启系统验证登录拉起）；诊断导出真实端到端场景无核心日志时仅验证占位行，含换行日志的单行折叠由单测覆盖。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **326 passed / 0 failed**（新增 6 项：`system::autostart` 3 + 临时注册表读写往返扩展覆盖缺失 / 禁用 / 重新启用、`basic::service` 1、`maintenance::diagnostics` 2）；`pnpm typecheck` / `pnpm build` 通过；桌面端真实 CDP 端到端 **13 / 13 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/fix-001-e2e/`）：阶段标签展开 / 折叠、AppInfo phase、诊断导出启动行、启用 → 模拟禁用 → 状态 / 提示 / 诊断导出 / 设置页警告与按钮 → 点击写回 `[2,0,…]` → 关闭与清理、刷新徽标未启用；真实 AppData 16 / 16 哈希还原、Run 10 项 / StartupApproved 0 值 / 系统代理基线一致、无残留进程与端口。
+

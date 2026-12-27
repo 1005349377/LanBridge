@@ -160,6 +160,26 @@ pub async fn export_diagnostics(app: &AppHandle) -> AppResult<DiagnosticsExport>
     })
 }
 
+/// 将消息内的换行 / 回车 / 制表符折叠为空格，保证单条日志在报告中只占一行（I-025）。
+/// `\r\n` 连续序列折叠为单个空格，避免多余空白。
+fn single_line_log_message(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(' ');
+            }
+            '\n' | '\t' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// 将单行 / 多行自由文本压成单行并脱敏（去除控制字符、敏感键值与 URL 凭据）。
 fn safe_field(raw: &str) -> String {
     let flattened: String = raw
@@ -843,11 +863,12 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
         close_behavior_label(input.basic.close_behavior)
     ));
     lines.push(format!(
-        "开机启动：平台支持={}；已启用={}；与当前程序一致={}；需要修复={}；错误={}",
+        "开机启动：平台支持={}；已启用={}；与当前程序一致={}；需要修复={}；已被启动应用禁用={}；错误={}",
         yes_no(input.basic.autostart.supported),
         yes_no(input.basic.autostart.enabled),
         yes_no(input.basic.autostart.matches_current),
         yes_no(input.basic.autostart.stale),
+        yes_no(input.basic.autostart.startup_approved_disabled),
         safe_opt(input.basic.autostart.error.as_deref())
     ));
     lines.push(format!(
@@ -891,12 +912,14 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
         lines.push("（暂无核心日志）".to_string());
     } else {
         for entry in recent {
+            // 先折叠消息内的换行 / 回车 / 制表符，保证每条日志只占一行且前缀完整（I-025）
+            let message = single_line_log_message(&entry.message);
             let raw = format!(
                 "{}（Unix 毫秒：{}）[{}] {}",
                 format_utc(entry.timestamp_ms),
                 entry.timestamp_ms,
                 log_stream_label(entry.stream),
-                entry.message
+                message
             );
             lines.push(format!("- {}", sanitize_log_line(&raw, &[])));
         }
@@ -1223,6 +1246,7 @@ mod tests {
                     enabled: true,
                     matches_current: false,
                     stale: true,
+                    startup_approved_disabled: false,
                     value_name: "LanBridge".to_string(),
                     registry_key: "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
                         .to_string(),
@@ -1357,7 +1381,7 @@ mod tests {
             "存在错误的配置：1",
             "[基础设置与托盘]",
             "关闭行为：minimize_to_tray（最小化到系统托盘）",
-            "开机启动：平台支持=是；已启用=是；与当前程序一致=否；需要修复=是；错误=AUTOSTART_ERROR_SENTINEL",
+            "开机启动：平台支持=是；已启用=是；与当前程序一致=否；需要修复=是；已被启动应用禁用=否；错误=AUTOSTART_ERROR_SENTINEL",
             "本次启动：由开机启动拉起=是；启动时最小化=是；识别参数=--autostart",
             "托盘图标可用（基础设置）：是",
             "托盘快照：可用=是；tooltip=LanBridge · 核心：运行中（就绪） · 系统代理：已接管；核心状态=核心：运行中（就绪）；核心操作=停止核心；核心操作可用=是；系统代理状态=系统代理：已接管；系统代理操作=关闭系统代理；系统代理操作可用=是；最近错误=上次操作失败：token=***",
@@ -1562,6 +1586,71 @@ mod tests {
             .find(|line| line.starts_with("说明：line1"))
             .expect("core message line");
         assert!(line.contains("red"), "ANSI 被去除后应保留普通文本：{line}");
+    }
+
+    #[test]
+    fn render_keeps_each_recent_log_entry_on_one_line() {
+        let mut input = sample_input();
+        input.logs.entries = vec![
+            MihomoLogEntry {
+                seq: 1,
+                timestamp_ms: 1_700_000_000_000,
+                stream: MihomoLogStream::Stdout,
+                message: "first line\r\nsecond\tpart".to_string(),
+            },
+            MihomoLogEntry {
+                seq: 2,
+                timestamp_ms: 1_700_000_000_001,
+                stream: MihomoLogStream::Stderr,
+                message: "third\nfourth\rfifth".to_string(),
+            },
+        ];
+        input.logs.total_buffered = 2;
+        let output = render_diagnostics(&input, Some(USER_PROFILE));
+        let lines: Vec<&str> = output.lines().collect();
+        let start = lines
+            .iter()
+            .position(|line| *line == "[最近核心日志]")
+            .expect("日志区块");
+        let end = lines
+            .iter()
+            .position(|line| *line == "[说明]")
+            .expect("说明区块");
+        let log_lines: Vec<&str> = lines[start + 1..end]
+            .iter()
+            .copied()
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(log_lines.len(), 2, "每条日志只应占一行：{log_lines:?}");
+        assert!(log_lines[0].starts_with("- "), "{log_lines:?}");
+        assert!(
+            log_lines[0].contains("[stdout] first line second part"),
+            "{log_lines:?}"
+        );
+        assert!(
+            log_lines[1].contains("[stderr] third fourth fifth"),
+            "{log_lines:?}"
+        );
+        assert!(!output.contains('\t'));
+        // 折叠不会把相邻文本拼接在一起
+        assert!(!output.contains("first linesecondpart"));
+    }
+
+    #[test]
+    fn render_reports_startup_approved_disabled_state() {
+        let mut input = sample_input();
+        input.basic.autostart.enabled = true;
+        input.basic.autostart.matches_current = true;
+        input.basic.autostart.stale = false;
+        input.basic.autostart.startup_approved_disabled = true;
+        input.basic.autostart.error = None;
+        let output = render_diagnostics(&input, Some(USER_PROFILE));
+        assert!(
+            output.contains(
+                "开机启动：平台支持=是；已启用=是；与当前程序一致=是；需要修复=否；已被启动应用禁用=是；错误=—"
+            ),
+            "{output}"
+        );
     }
 
     #[test]

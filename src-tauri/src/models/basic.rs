@@ -39,6 +39,8 @@ pub struct AutostartStatus {
     pub matches_current: bool,
     /// 存在开机启动值但指向其他路径 / 参数（需要修复）
     pub stale: bool,
+    /// 任务管理器「启动应用」（`StartupApproved\Run`）是否已禁用本启动项
+    pub startup_approved_disabled: bool,
     /// 写入的注册表值名称
     pub value_name: String,
     /// 注册表位置（面向界面的展示文本）
@@ -145,6 +147,7 @@ mod tests {
                 enabled: false,
                 matches_current: false,
                 stale: false,
+                startup_approved_disabled: false,
                 value_name: "LanBridge".to_string(),
                 registry_key: "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
                     .to_string(),
@@ -185,6 +188,7 @@ mod tests {
             "enabled",
             "matchesCurrent",
             "stale",
+            "startupApprovedDisabled",
             "valueName",
             "registryKey",
             "entryCommand",

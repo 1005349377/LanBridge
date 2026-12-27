@@ -73,6 +73,9 @@ function summarizeAutostart(status: AutostartStatus): { tone: BasicTone; label: 
   if (status.stale) {
     return { tone: "warning", label: "需修复" };
   }
+  if (status.enabled && status.startupApprovedDisabled) {
+    return { tone: "warning", label: "已被启动应用禁用" };
+  }
   if (status.enabled) {
     return { tone: "success", label: "已启用" };
   }
@@ -119,7 +122,13 @@ export function BasicSettingsSection() {
               基础设置 · 开机启动与关闭行为
               {summary && (
                 <Badge
-                  variant={data?.autostart.enabled && !data.autostart.stale ? "default" : "secondary"}
+                  variant={
+                    data?.autostart.enabled &&
+                    !data.autostart.stale &&
+                    !data.autostart.startupApprovedDisabled
+                      ? "default"
+                      : "secondary"
+                  }
                   className="text-[10px]"
                   data-testid="basic-status-badge"
                 >
@@ -229,6 +238,24 @@ export function BasicSettingsSection() {
                 </div>
               </div>
 
+              {data.autostart.enabled && data.autostart.startupApprovedDisabled && (
+                <div
+                  role="status"
+                  data-testid="autostart-startup-approved-warning"
+                  className="flex items-start gap-2.5 rounded-lg border border-status-warning/35 bg-status-warning/5 p-3 text-xs"
+                >
+                  <ShieldAlert className="mt-0.5 size-4 shrink-0 text-status-warning" aria-hidden />
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-medium text-foreground">已被 Windows「启动应用」禁用</div>
+                    <p className="break-words leading-relaxed text-muted-foreground">
+                      任务管理器的「启动应用」已禁用本项（注册表 StartupApproved\Run 值{" "}
+                      <span className="font-mono text-foreground/90">{data.autostart.valueName}</span>{" "}
+                      ），登录 Windows 时不会自动启动 LanBridge；点击「重新启用开机启动」可同时恢复该开关。
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {data.autostart.error && (
                 <div
                   role="alert"
@@ -321,6 +348,26 @@ export function BasicSettingsSection() {
                       : "修复开机启动"}
                   </Button>
                 )}
+                {data.autostart.enabled &&
+                  data.autostart.matchesCurrent &&
+                  data.autostart.startupApprovedDisabled && (
+                    <Button
+                      size="sm"
+                      data-testid="autostart-reenable"
+                      aria-label="重新启用开机启动"
+                      disabled={busy || !data.autostart.supported}
+                      onClick={() => handleAutostart(true)}
+                    >
+                      {autostart.isPending && autostart.variables === true ? (
+                        <LoaderCircle className="animate-spin" aria-hidden />
+                      ) : (
+                        <Power aria-hidden />
+                      )}
+                      {autostart.isPending && autostart.variables === true
+                        ? "正在重新启用…"
+                        : "重新启用开机启动"}
+                    </Button>
+                  )}
                 {data.autostart.enabled && (
                   <Button
                     variant="outline"
@@ -350,7 +397,7 @@ export function BasicSettingsSection() {
               <p className="text-xs leading-relaxed text-muted-foreground">
                 开机启动仅拉起应用并最小化主窗口（参数{" "}
                 <span className="font-mono text-foreground/90">{data.autostart.startupArg}</span>
-                ），不会自动启动核心、接管系统代理或开启 TUN。若程序移动或升级后路径变化，这里会提示「需修复」。
+                ），不会自动启动核心、接管系统代理或开启 TUN。若程序移动或升级后路径变化，这里会提示「需修复」；若在任务管理器「启动应用」中被禁用，这里会提示「已被启动应用禁用」并可重新启用。
               </p>
             </section>
 

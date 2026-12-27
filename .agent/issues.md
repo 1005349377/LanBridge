@@ -156,11 +156,12 @@
 - **另**：本机 PnP 保留若干 `Not Present` 的 Wintun 历史幽灵设备（`SWD\WINTUN`，如 `LanBridgeProbe` / `Meta Tunnel`，`GetAdaptersAddresses` 仍返回且 `up=false`；`Get-NetAdapter` / `Get-NetIPInterface` 不显示）。`system::tun::select_tun_adapter` 已仅匹配 `OperStatus == Up` 并新增 2 项单测，不影响网络与 TUN 启停；如需彻底清理，可用管理员身份在设备管理器手动移除这些隐藏设备。
 - **后续**：在普通用户账户 + 默认 UAC 提示的机器上做一次「启用 TUN 请求授权 / 取消授权 / 接受授权」桌面端验证；不阻塞 P3 后续任务。
 
-### I-023 · OPEN（低）· 开机启动未检测任务管理器「启动应用」禁用状态（StartupApproved）
+### ~~I-023 · 已关闭（2026-12-27 · FIX-001）· 开机启动未检测任务管理器「启动应用」禁用状态（StartupApproved）~~
 
 - **现象 / 限制**：P3-005 仅读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LanBridge` 值；若用户在任务管理器「启动应用」中将其禁用，Windows 会把状态写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`，Run 值本身仍存在，因此应用状态会显示「已启用」但实际登录不会自动拉起。
 - **影响**：仅在用户手动在任务管理器禁用后提示不准确；不影响 Run 值写入 / 删除 / 路径修复本身。
 - **后续**：可解析 `StartupApproved\Run` 二进制值（首字节启用 / 禁用标记）并在状态中提示「已被 Windows 启动应用设置禁用」，或提供重新启用；当前记录为已知限制，不阻塞 P3-006。
+- **✅ 2026-12-27 修复（FIX-001）**：`system/autostart.rs` 读取 `HKCU\...\Explorer\StartupApproved\Run` 同名 12 字节 `REG_BINARY`（首字节奇数 = 被任务管理器「启动应用」禁用），`AutostartStatus` 新增 `startupApprovedDisabled`；`set_enabled(true)` 发现被禁用时写回启用值 `[0x02, 0, …]` 并回读校验（失败返回可读错误）；设置页新增「已被启动应用禁用」徽标 / 警告块与「重新启用开机启动」按钮（`autostart-reenable`），诊断导出开机启动行新增「已被启动应用禁用=」。单测 `cargo test --lib` 326 passed（含真实注册表临时键读写往返），桌面端端到端 13/13 通过（真实 IPC + PowerShell 模拟数值 `[3,0,…]` → 警告 / 按钮 → 点击写回 `[2,0,…]` 恢复），真实基线已恢复，详见任务卡 `FIX-001` 与 D-043。
 
 ### ~~I-024 · 已关闭（2026-12-25）· 关闭行为=最小化主窗口待 P3-006 补充托盘与显式退出通道~~
 
@@ -168,11 +169,12 @@
 - **修复（P3-006）**：新增系统托盘图标与原生菜单（显示主窗口 / 核心状态与启停 / 系统代理状态与启停 / 退出）；`CloseBehavior` 扩展 `minimize_to_tray`（关闭隐藏到托盘，托盘不可用回退最小化，`resolve_close_action` 覆盖全组合）；托盘「退出 LanBridge」先置 `explicit_exit` 再 `app.exit(0)`，`on_window_event` 对显式退出放行并沿用 `RunEvent::Exit` 清理（恢复系统代理 / 清 TUN / 停止核心）；系统关机 / 注销沿用 tao `WM_ENDSESSION(TRUE) → process::exit(0)`（不被关闭拦截、不阻塞关机、清理由下次启动恢复兜底），端到端模拟 `WM_ENDSESSION` 投递到 `Tauri Window` 与 `Tao Thread Event Target` 验证通过。详见 D-036 与 `.agent/tasks/P3-006-system-tray.md`。
 - **验证**：`cargo test --lib` 233 passed；桌面端端到端 23/23（含隐藏后托盘退出清理、`--minimized` 回归、关机模拟无残留），系统代理与 Run 注册表恢复原值。
 
-### I-025 · OPEN（低）· 诊断导出的最近核心日志条目可能因消息内嵌换行产生续行
+### ~~I-025 · 已关闭（2026-12-27 · FIX-001）· 诊断导出的最近核心日志条目可能因消息内嵌换行产生续行~~
 
 - **现象**：`security/redact::sanitize_log_line` 仅去除控制字符与 ANSI（保留 `\t`），不折叠消息内的 `\n`；核心日志本身按行采集，但 Mihomo 个别日志消息可能包含内嵌换行（端到端中 `[最近核心日志]` 实测出现一次），导致 `render_diagnostics` 中该条日志在诊断文本里占多行，续行没有 `- <UTC>（Unix 毫秒：N）[stdout|stderr]` 前缀。
 - **影响**：仅影响诊断文本的观感与行计数；所有内容仍经二次 `sanitize_log_line` 脱敏，无敏感信息泄露，也不影响配置 / 版本 / 备份功能。
 - **后续**：在 `render_diagnostics` 输出日志消息前将 `\r` / `\n` / `\t` 折叠为空格（或单行截断），并在单测中覆盖；当前记录为已知低优先级边界，不阻塞 P3 整体验收。
+- **✅ 2026-12-27 修复（FIX-001）**：`maintenance/diagnostics.rs` 新增 `single_line_log_message`（`\r\n` 折叠为单个空格，`\r` / `\n` / `\t` → 空格），`[最近核心日志]` 每条渲染前折叠后再脱敏；新增单测 `render_keeps_each_recent_log_entry_on_one_line` 验证含换行 / 制表符消息只占一行且前缀完整、不拼接文本。详见任务卡 `FIX-001` 与 D-043。
 
 ### I-026 · OPEN（提示）· P3-007-B 恢复 / 重置的已知边界（凭据不可恢复、覆写注释不保留、维护锁仅进程内）
 
@@ -184,12 +186,13 @@
 - **影响**：均为已写入 UI 说明与结果警告的预期边界，不影响恢复 / 重置的正确性与失败回滚。
 - **后续**：如用户需要保留覆写注释，可在恢复流程中改为按段文本替换；凭据恢复需另行设计加密备份口令方案（当前明确不导出凭据）。不阻塞 P3 整体验收。
 
-### I-027 · OPEN（低）· 侧边栏底部阶段标签仍显示「P2 · 基础代理」
+### ~~I-027 · 已关闭（2026-12-27 · FIX-001）· 侧边栏底部阶段标签仍显示「P2 · 基础代理」~~
 
 - **现象**：P3 全部完成后，主界面侧边栏底部仍显示「阶段 P2 · 基础代理」（`src/components/layout/Sidebar.tsx` 中 `P2 基础代理` / `阶段 P2 · 基础代理` 静态文案，未随 P3 更新）。
 - **来源**：P3 整体验收截图检查时发现；仅 UI 文案滞后，不影响任何功能。
 - **影响**：视觉 / 信息展示不一致，低优先级。
 - **后续**：统一阶段标签（或改为由应用信息 / 阶段常量驱动），随下一轮 UI / P4 任务顺手修复。
+- **✅ 2026-12-27 修复（FIX-001）**：`models/app_info.rs::AppInfo::current().phase` 更新为 `P4 · 特色功能`；`Sidebar.tsx` 改为 `useAppInfo()` 驱动（兜底常量与 Rust 一致），展开显示 `阶段 P4 · 特色功能`、折叠显示 `P4`；仪表盘「当前阶段」同源更新。桌面端端到端验证通过（含折叠 / 展开）。详见任务卡 `FIX-001` 与 D-043。
 
 ### I-028 · OPEN（低）· `--autostart` 启动初期托盘左键恢复窗口存在数秒延迟
 
@@ -259,3 +262,6 @@
 | I-018 | 本机 D 盘空间耗尽导致默认 target 链接失败 | 项目迁至 `E:\project\loom_pc`；用户手动清理回收站后 D 盘可用约 23.6 GB；后续构建均使用 E 盘默认 target，不再需要 `C:/lanbridge-target` | 2026-12-24 |
 | I-020 | 第三方安全控件追加 ProxyOverride 绕过项导致系统代理误判冲突 | P2 验收中发现并修复：`matches_applied` 改为绕过项集合包含判定；新增 2 项单测，验收 37/37 通过，详见 D-028 | 2026-12-24 |
 | I-024 | 关闭行为=最小化主窗口缺少托盘与显式退出通道 | P3-006：新增系统托盘与原生菜单、`minimize_to_tray` 关闭行为与托盘不可用回退、托盘退出显式标志通道、`WM_ENDSESSION` 关机语义验证；单测 233 passed、端到端 23/23，详见 D-036 | 2026-12-25 |
+| I-023 | 开机启动未检测任务管理器「启动应用」禁用状态（StartupApproved） | FIX-001：读取 `StartupApproved\Run` 12 字节二进制（首字节奇数 = 禁用），`AutostartStatus.startupApprovedDisabled` + 设置页警告 /「重新启用开机启动」按钮 + 诊断导出字段；`set_enabled(true)` 写回 `0x02` 并校验；端到端 13/13、单测 326 passed，详见 D-043 | 2026-12-27 |
+| I-025 | 诊断导出日志消息内嵌换行产生续行 | FIX-001：`single_line_log_message` 将 `\r` / `\n` / `\t` 折叠为空格后再渲染，单测覆盖；端到端 13/13，详见 D-043 | 2026-12-27 |
+| I-027 | 侧边栏底部阶段标签仍显示「P2 · 基础代理」 | FIX-001：`AppInfo.phase` = `P4 · 特色功能`，侧边栏由 `useAppInfo()` 驱动（折叠显示 `P4`），仪表盘同源；端到端 13/13，详见 D-043 | 2026-12-27 |

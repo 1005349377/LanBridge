@@ -4,6 +4,17 @@
 
 ---
 
+## FIX-001 · 2026-12-27 · 修复 I-027 / I-025 / I-023
+
+- **任务卡**：`.agent/tasks/FIX-001-stale-labels-diagnostics-autostart.md`
+- **修改**：
+  - I-027：`models/app_info.rs` 阶段改为 `P4 · 特色功能`；`components/layout/Sidebar.tsx` 改为 `useAppInfo()` 驱动（兜底常量同值），展开显示「阶段 P4 · 特色功能」（`sidebar-phase-label`）、折叠显示 `P4`、悬停 title 为完整阶段。
+  - I-025：`maintenance/diagnostics.rs` 新增 `single_line_log_message`（`\r\n` → 单空格、`\r` / `\n` / `\t` → 空格），`[最近核心日志]` 每条渲染前折叠；新增单测。
+  - I-023：`models/basic.rs::AutostartStatus` 新增 `startupApprovedDisabled`；`system/autostart.rs` 读取 `HKCU\...\Explorer\StartupApproved\Run` 同名 12 字节 `REG_BINARY`（首字节奇数 = 禁用）、`AutostartBackend` 新增默认实现 `read_approved_state` / `write_approved_state`、`WindowsRunBackend` 真实 `REG_BINARY` 读写、`set_enabled(true)` 发现被禁用时写回 `[0x02,0,…]` 并回读校验（失败返回可读错误）；`basic/service.rs::get_state` 追加提示；`maintenance/diagnostics.rs` 开机启动行新增「已被启动应用禁用=」；`types/basic.ts`、`BasicSettingsSection.tsx` 新增警告块 `autostart-startup-approved-warning`、「重新启用开机启动」按钮 `autostart-reenable` 与徽标 / 摘要「已被启动应用禁用」。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **326 passed / 0 failed**（新增 6 项；全量中 `mihomo::proxies` 2 项既有回环桩偶发失败一次，复跑通过，I-019）；`pnpm typecheck` / `pnpm build` 通过；桌面端真实 CDP 端到端 **13 / 13 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/fix-001-e2e/`，`results.json`、截图 01–03）：阶段标签展开 / 折叠、诊断导出启动行与日志占位、启用 → 模拟任务管理器禁用（12 字节 `[3,0,…]`）→ 状态 / 提示 / 诊断导出 / 设置页警告与按钮 → 点击重新启用写回 `[2,0,…]` → 关闭并清理恢复基线。
+- **清理与恢复**：真实用户 AppData 16 / 16 哈希还原（ALL_MATCH），Run 10 项 / `StartupApproved\Run` 0 值 / 系统代理 `127.0.0.1:7897` 核对一致；无残留进程，1420 / 9222 空闲，临时启动器已删除。
+- **遗留**：I-023 / I-025 / I-027 已关闭；下一步仍为 P4-005 流量统计。
+
 ## P4-004 · 2026-12-27 · 连接监控
 
 - **任务卡**：`.agent/tasks/P4-004-connections.md`

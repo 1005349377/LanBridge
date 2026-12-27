@@ -1,11 +1,19 @@
 import { NavLink } from "react-router-dom";
 import { Waypoints } from "lucide-react";
 import { NAV_GROUPS } from "@/components/layout/nav-items";
+import { useAppInfo } from "@/hooks/use-app-info";
 import { useAppStore } from "@/stores/app-store";
 import { cn } from "@/utils/cn";
 
+/** 后端尚未返回应用信息时的阶段标签兜底（与 Rust `AppInfo::current().phase` 保持一致） */
+const FALLBACK_PHASE = "P4 · 特色功能";
+
 export function Sidebar() {
   const collapsed = useAppStore((state) => state.sidebarCollapsed);
+  const appInfo = useAppInfo();
+  // 阶段标签由真实应用信息驱动，避免侧边栏 / 仪表盘文案滞后（I-027）
+  const phase = appInfo.data?.phase ?? FALLBACK_PHASE;
+  const phaseCode = phase.split("·")[0]?.trim() || "P4";
 
   return (
     <aside
@@ -94,12 +102,14 @@ export function Sidebar() {
         )}
       >
         {collapsed ? (
-          <span title="P2 基础代理">P2</span>
+          <span title={phase}>{phaseCode}</span>
         ) : (
           <>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-1.5 rounded-full bg-status-success" aria-hidden />
-              阶段 P2 · 基础代理
+            <span className="inline-flex min-w-0 items-center gap-1.5" title={phase}>
+              <span className="size-1.5 shrink-0 rounded-full bg-status-success" aria-hidden />
+              <span className="truncate" data-testid="sidebar-phase-label">
+                阶段 {phase}
+              </span>
             </span>
             <span className="font-mono">v0.1.0</span>
           </>

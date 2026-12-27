@@ -129,6 +129,11 @@ pub fn get_state(
             "检测到开机启动项指向其他程序路径（程序可能已移动或升级），可点击「修复开机启动」写入当前路径。"
                 .to_string(),
         );
+    } else if autostart.enabled && autostart.startup_approved_disabled {
+        messages.push(
+            "检测到开机启动项已被 Windows「启动应用」（任务管理器）禁用，登录时不会自动启动；可点击「重新启用开机启动」恢复。"
+                .to_string(),
+        );
     }
     if manager.close_behavior() == CloseBehavior::MinimizeToTray && !tray_available {
         messages.push(
@@ -185,6 +190,7 @@ mod tests {
 
     struct FakeBackend {
         value: Mutex<Option<String>>,
+        approved: Mutex<Option<Vec<u8>>>,
         fail_write: bool,
     }
 
@@ -192,6 +198,7 @@ mod tests {
         fn new(value: Option<&str>) -> Self {
             Self {
                 value: Mutex::new(value.map(str::to_string)),
+                approved: Mutex::new(None),
                 fail_write: false,
             }
         }
@@ -216,6 +223,15 @@ mod tests {
 
         fn delete_value(&self, _name: &str) -> Result<(), String> {
             *self.value.lock().unwrap() = None;
+            Ok(())
+        }
+
+        fn read_approved_state(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.approved.lock().unwrap().clone())
+        }
+
+        fn write_approved_state(&self, _name: &str, state: &[u8]) -> Result<(), String> {
+            *self.approved.lock().unwrap() = Some(state.to_vec());
             Ok(())
         }
     }
@@ -364,6 +380,7 @@ mod tests {
         // 写入失败返回可读错误且保留原值
         let failing = FakeBackend {
             value: Mutex::new(Some("\"C:\\Old\\lanbridge.exe\" --autostart".to_string())),
+            approved: Mutex::new(None),
             fail_write: true,
         };
         let err = set_autostart(&failing, &exe(), true).expect_err("write should fail");
@@ -373,6 +390,35 @@ mod tests {
             failing.current().as_deref(),
             Some("\"C:\\Old\\lanbridge.exe\" --autostart")
         );
+
+        drop(manager);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_approved_disabled_surfaces_message_and_enable_clears_it() {
+        let (dir, db) = temp_db("basic-approved");
+        let manager = BasicSettingsManager::load(&db, LaunchOptions::default());
+        let backend = FakeBackend::new(Some(
+            "\"C:\\Program Files\\LanBridge\\lanbridge.exe\" --autostart",
+        ));
+        *backend.approved.lock().unwrap() =
+            Some(vec![0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        let state = get_state(&manager, &backend, &exe(), false);
+        assert!(state.autostart.enabled && state.autostart.matches_current);
+        assert!(state.autostart.startup_approved_disabled);
+        let message = state.message.expect("disabled message");
+        assert!(message.contains("启动应用"), "{message}");
+        assert!(message.contains("重新启用开机启动"), "{message}");
+
+        // 重新启用（Run 值已一致）→ 写回启动应用启用状态并清除提示
+        let fixed = set_autostart(&backend, &exe(), true).expect("re-enable");
+        assert!(!fixed.startup_approved_disabled);
+        let after = get_state(&manager, &backend, &exe(), false);
+        assert!(!after.autostart.startup_approved_disabled);
+        assert!(after.message.is_none());
 
         drop(manager);
         drop(db);

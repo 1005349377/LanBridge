@@ -34,7 +34,8 @@ impl AppInfo {
         Self {
             name: env!("CARGO_PKG_NAME").to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            phase: "P1 Mihomo 核心集成".to_string(),
+            // 与侧边栏阶段标签同源（FIX-001 / I-027）：随阶段路线更新
+            phase: "P4 · 特色功能".to_string(),
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             debug: cfg!(debug_assertions),

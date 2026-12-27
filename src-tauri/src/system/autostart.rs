@@ -7,8 +7,10 @@
 //! - 每次状态查询都会把注册表当前值与「当前程序路径 + 参数」比对，路径不一致（程序移动 /
 //!   升级 / 旧残留）标记为 `stale`，界面可一键修复或关闭；
 //! - 启用写入后回读校验，禁用删除后回读确认；失败返回可读错误并尽量保留既有值；
+//! - 同时读取任务管理器「启动应用」开关（`Explorer\StartupApproved\Run` 下同名 12 字节二进制值，
+//!   首字节奇数 = 已禁用），启用 / 修复时若被禁用则写回启用状态（首字节 `0x02`）并回读校验；
 //! - 注册表访问经 [`AutostartBackend`] 解耦：生产使用 [`WindowsRunBackend`]，
-//!   自动测试只使用内存 `FakeBackend` 与临时注册表键 `HKCU\Software\LanBridge\TestAutostart`，
+//!   自动测试只使用内存 `FakeBackend` 与临时注册表键 `HKCU\Software\LanBridge\TestAutostart*`，
 //!   不触碰真实 `Run` 项。
 
 use std::path::Path;
@@ -24,6 +26,18 @@ pub const REGISTRY_DISPLAY_PATH: &str =
     r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run";
 /// 本应用写入的值名称。
 pub const VALUE_NAME: &str = "LanBridge";
+/// 任务管理器「启动应用」开关所在的当前用户子键（`StartupApproved\Run`）。
+pub const STARTUP_APPROVED_SUBKEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+/// 重新启用「启动应用」时写入的 12 字节值：首字节 `0x02`（偶数 = 启用）+ 11 个保留字节 0。
+pub const STARTUP_APPROVED_ENABLED_VALUE: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// 判断 `StartupApproved\Run` 二进制值是否为「已禁用」：首字节为奇数即禁用
+/// （Windows 实测禁用态为 `0x03` / `0x07` 等，启用态为 `0x02` / `0x06` 等偶数）；
+/// 空值或值缺失（无记录）视为未禁用。
+pub fn startup_approved_is_disabled(state: &[u8]) -> bool {
+    state.first().map(|byte| byte & 0x01 == 1).unwrap_or(false)
+}
 
 /// 注册表值读写后端（生产：当前用户 Run 键；测试：内存或临时键）。
 pub trait AutostartBackend: Send + Sync {
@@ -33,6 +47,17 @@ pub trait AutostartBackend: Send + Sync {
     fn write_value(&self, name: &str, value: &str) -> Result<(), String>;
     /// 删除值；原本不存在视为成功。
     fn delete_value(&self, name: &str) -> Result<(), String>;
+
+    /// 读取任务管理器「启动应用」开关（`StartupApproved\Run` 同名二进制值）；
+    /// 不存在返回 `Ok(None)`；默认实现视为无记录（不影响 Run 判定）。
+    fn read_approved_state(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+
+    /// 写入任务管理器「启动应用」启用状态（`REG_BINARY`）；默认实现忽略。
+    fn write_approved_state(&self, _name: &str, _state: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// 生成期望的开机启动命令：`"<exe 完整路径>" --autostart`。
@@ -48,22 +73,33 @@ fn commands_match(stored: &str, expected: &str) -> bool {
 /// 读取真实状态并计算 `enabled / matchesCurrent / stale / error`。
 pub fn status(backend: &dyn AutostartBackend, exe: &Path) -> AutostartStatus {
     let expected = expected_command(exe);
-    let (entry_command, error) = match backend.read_value(VALUE_NAME) {
+    let (entry_command, run_error) = match backend.read_value(VALUE_NAME) {
         Ok(value) => (value, None),
         Err(err) => (None, Some(err)),
     };
+    // 「启动应用」开关读取失败时并入 error（不伪造禁用状态）；成功时按首字节判定
+    let (approved_state, approved_error) = match backend.read_approved_state(VALUE_NAME) {
+        Ok(state) => (state, None),
+        Err(err) => (None, Some(err)),
+    };
+    let error = run_error.or(approved_error);
     let enabled = entry_command.is_some();
     let matches_current = entry_command
         .as_deref()
         .map(|value| commands_match(value, &expected))
         .unwrap_or(false);
     let stale = enabled && !matches_current && error.is_none();
+    let startup_approved_disabled = approved_state
+        .as_deref()
+        .map(startup_approved_is_disabled)
+        .unwrap_or(false);
 
     AutostartStatus {
         supported: cfg!(windows),
         enabled,
         matches_current,
         stale,
+        startup_approved_disabled,
         value_name: VALUE_NAME.to_string(),
         registry_key: REGISTRY_DISPLAY_PATH.to_string(),
         entry_command,
@@ -113,6 +149,32 @@ pub fn set_enabled(
                 ));
             }
         }
+
+        // 任务管理器「启动应用」若已禁用本项，回写启用值并回读校验
+        // （Run 值已一致但被「启动应用」禁用时同样修复）
+        let approved_disabled = backend
+            .read_approved_state(VALUE_NAME)
+            .map_err(|err| AppError::Basic(format!("读取「启动应用」状态失败：{err}")))?
+            .as_deref()
+            .map(startup_approved_is_disabled)
+            .unwrap_or(false);
+        if approved_disabled {
+            backend
+                .write_approved_state(VALUE_NAME, &STARTUP_APPROVED_ENABLED_VALUE)
+                .map_err(|err| AppError::Basic(format!("重新启用「启动应用」开关失败：{err}")))?;
+            let verified = backend
+                .read_approved_state(VALUE_NAME)
+                .map_err(|err| AppError::Basic(format!("校验「启动应用」状态失败：{err}")))?;
+            let still_disabled = verified
+                .as_deref()
+                .map(startup_approved_is_disabled)
+                .unwrap_or(true);
+            if still_disabled {
+                return Err(AppError::Basic(
+                    "重新启用开机启动后校验失败：「启动应用」开关仍处于禁用状态".to_string(),
+                ));
+            }
+        }
     } else {
         backend
             .delete_value(VALUE_NAME)
@@ -152,8 +214,10 @@ pub fn system_backend() -> Box<dyn AutostartBackend> {
 
 #[cfg(windows)]
 pub struct WindowsRunBackend {
-    /// UTF-16 + NUL 的子键路径（相对 `HKEY_CURRENT_USER`）
+    /// UTF-16 + NUL 的 Run 子键路径（相对 `HKEY_CURRENT_USER`）
     subkey: Vec<u16>,
+    /// UTF-16 + NUL 的 `StartupApproved\Run` 子键路径（相对 `HKEY_CURRENT_USER`）
+    approved_subkey: Vec<u16>,
 }
 
 #[cfg(windows)]
@@ -168,8 +232,8 @@ mod registry_impl {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_EXPAND_SZ,
-        REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
+        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_BINARY,
+        REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
     };
 
     use super::{wide, AutostartBackend, WindowsRunBackend};
@@ -256,6 +320,143 @@ mod registry_impl {
                     "无法打开或创建开机启动注册表项（Windows 错误码 {rc}）"
                 ))
             }
+        }
+    }
+
+    /// 读取指定 HKCU 子键下的二进制值（`StartupApproved\Run`）。
+    pub(super) fn read_binary_value(subkey: &[u16], name: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut key: HKEY = ptr::null_mut();
+        // SAFETY: subkey 以 NUL 结尾；key 指向有效可写句柄存储。
+        let rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                KEY_QUERY_VALUE,
+                &mut key,
+            )
+        };
+        if rc == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if rc != ERROR_SUCCESS {
+            return Err(format!(
+                "无法打开「启动应用」注册表项（Windows 错误码 {rc}）"
+            ));
+        }
+        let hkey = RegKey(key);
+        let wide_name = wide(name);
+        let mut value_type: REG_VALUE_TYPE = 0;
+        let mut size: u32 = 0;
+        // SAFETY: 首次查询只取类型与所需字节数；wide_name 以 NUL 结尾，句柄有效。
+        let rc = unsafe {
+            RegQueryValueExW(
+                hkey.0,
+                wide_name.as_ptr(),
+                ptr::null(),
+                &mut value_type,
+                ptr::null_mut(),
+                &mut size,
+            )
+        };
+        if rc == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if rc != ERROR_SUCCESS {
+            return Err(format!(
+                "读取「启动应用」注册表值 {name} 失败（Windows 错误码 {rc}）"
+            ));
+        }
+        if value_type != REG_BINARY {
+            return Err(format!(
+                "「启动应用」注册表值 {name} 类型异常（预期二进制）"
+            ));
+        }
+        let mut buffer = vec![0u8; (size as usize).max(1)];
+        let mut actual_size = size.max(1);
+        // SAFETY: buffer 容量不小于 actual_size；wide_name / 句柄仍有效。
+        let rc = unsafe {
+            RegQueryValueExW(
+                hkey.0,
+                wide_name.as_ptr(),
+                ptr::null(),
+                &mut value_type,
+                buffer.as_mut_ptr(),
+                &mut actual_size,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return Err(format!(
+                "读取「启动应用」注册表值 {name} 数据失败（Windows 错误码 {rc}）"
+            ));
+        }
+        if value_type != REG_BINARY {
+            return Err(format!(
+                "「启动应用」注册表值 {name} 类型异常（预期二进制）"
+            ));
+        }
+        buffer.truncate(actual_size as usize);
+        Ok(Some(buffer))
+    }
+
+    /// 写入指定 HKCU 子键下的二进制值（不存在时创建子键）。
+    pub(super) fn write_binary_value(
+        subkey: &[u16],
+        name: &str,
+        data: &[u8],
+    ) -> Result<(), String> {
+        let mut key: HKEY = ptr::null_mut();
+        // SAFETY: subkey 以 NUL 结尾；可选参数为 null；key 指向有效可写句柄存储。
+        let rc = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_QUERY_VALUE | KEY_SET_VALUE,
+                ptr::null(),
+                &mut key,
+                ptr::null_mut(),
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return Err(format!(
+                "无法打开或创建「启动应用」注册表项（Windows 错误码 {rc}）"
+            ));
+        }
+        let hkey = RegKey(key);
+        let wide_name = wide(name);
+        let size =
+            u32::try_from(data.len()).map_err(|_| "「启动应用」状态长度超出范围".to_string())?;
+        // SAFETY: data 在调用期间有效，wide_name 以 NUL 结尾，句柄有效且具有写权限。
+        let rc = unsafe {
+            RegSetValueExW(hkey.0, wide_name.as_ptr(), 0, REG_BINARY, data.as_ptr(), size)
+        };
+        if rc != ERROR_SUCCESS {
+            return Err(format!(
+                "写入「启动应用」注册表值 {name} 失败（Windows 错误码 {rc}）"
+            ));
+        }
+        Ok(())
+    }
+
+    /// 删除指定 HKCU 子键下的值（仅测试清理用；键或值不存在视为成功）。
+    #[cfg(test)]
+    pub(super) fn delete_binary_value(subkey: &[u16], name: &str) {
+        let mut key: HKEY = ptr::null_mut();
+        // SAFETY: subkey 以 NUL 结尾；key 指向有效可写句柄存储。
+        let rc = unsafe {
+            RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_SET_VALUE, &mut key)
+        };
+        if rc != ERROR_SUCCESS {
+            return;
+        }
+        let hkey = RegKey(key);
+        let wide_name = wide(name);
+        // SAFETY: wide_name 以 NUL 结尾，句柄有效且具有写权限。
+        unsafe {
+            RegDeleteValueW(hkey.0, wide_name.as_ptr());
         }
     }
 
@@ -359,6 +560,14 @@ mod registry_impl {
                 ))
             }
         }
+
+        fn read_approved_state(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+            read_binary_value(&self.approved_subkey, name)
+        }
+
+        fn write_approved_state(&self, name: &str, state: &[u8]) -> Result<(), String> {
+            write_binary_value(&self.approved_subkey, name, state)
+        }
     }
 }
 
@@ -367,14 +576,23 @@ impl WindowsRunBackend {
     pub fn new() -> Self {
         Self {
             subkey: wide(RUN_SUBKEY),
+            approved_subkey: wide(STARTUP_APPROVED_SUBKEY),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn for_subkey(subkey: &str) -> Self {
+    pub(crate) fn for_subkeys(subkey: &str, approved_subkey: &str) -> Self {
         Self {
             subkey: wide(subkey),
+            approved_subkey: wide(approved_subkey),
         }
+    }
+
+    /// 测试清理：删除临时子键下的 Run 值与 StartupApproved 值（不删除子键本身）。
+    #[cfg(test)]
+    pub(crate) fn cleanup_test_values(&self) {
+        let _ = self.delete_value(VALUE_NAME);
+        registry_impl::delete_binary_value(&self.approved_subkey, VALUE_NAME);
     }
 }
 
@@ -413,10 +631,14 @@ mod tests {
     #[derive(Default)]
     struct FakeBackend {
         value: Mutex<Option<String>>,
+        approved: Mutex<Option<Vec<u8>>>,
         fail_read: bool,
         fail_write: bool,
         fail_delete: bool,
+        fail_approved_read: bool,
+        fail_approved_write: bool,
         write_count: Mutex<u32>,
+        approved_write_count: Mutex<u32>,
     }
 
     impl FakeBackend {
@@ -433,6 +655,18 @@ mod tests {
 
         fn writes(&self) -> u32 {
             *self.write_count.lock().unwrap()
+        }
+
+        fn approved_writes(&self) -> u32 {
+            *self.approved_write_count.lock().unwrap()
+        }
+
+        fn set_approved(&self, state: Option<Vec<u8>>) {
+            *self.approved.lock().unwrap() = state;
+        }
+
+        fn approved(&self) -> Option<Vec<u8>> {
+            self.approved.lock().unwrap().clone()
         }
     }
 
@@ -458,6 +692,22 @@ mod tests {
                 return Err("模拟删除失败".to_string());
             }
             *self.value.lock().unwrap() = None;
+            Ok(())
+        }
+
+        fn read_approved_state(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
+            if self.fail_approved_read {
+                return Err("模拟启动应用读取失败".to_string());
+            }
+            Ok(self.approved())
+        }
+
+        fn write_approved_state(&self, _name: &str, state: &[u8]) -> Result<(), String> {
+            if self.fail_approved_write {
+                return Err("模拟启动应用写入失败".to_string());
+            }
+            *self.approved_write_count.lock().unwrap() += 1;
+            *self.approved.lock().unwrap() = Some(state.to_vec());
             Ok(())
         }
     }
@@ -604,8 +854,89 @@ mod tests {
         assert!(delete_backend.current().is_some());
     }
 
-    /// 仅在临时注册表键验证真实 Run 后端（读取 / 写入 / 覆盖 / 删除 / 状态比对），
-    /// 不触碰真实 `Run` 项，测试结束（含 panic）自动清理。
+    #[test]
+    fn startup_approved_state_flags_disabled_only_on_odd_first_byte() {
+        assert!(!startup_approved_is_disabled(&[]));
+        assert!(!startup_approved_is_disabled(&[0x00]));
+        assert!(!startup_approved_is_disabled(&[0x02]));
+        assert!(!startup_approved_is_disabled(&[0x04]));
+        assert!(!startup_approved_is_disabled(&[0x06, 0, 0, 0]));
+        assert!(startup_approved_is_disabled(&[0x03]));
+        assert!(startup_approved_is_disabled(&[0x05]));
+        assert!(startup_approved_is_disabled(&[0x07, 0, 0, 0]));
+
+        // 缺失 / 偶数状态不标记禁用
+        let backend = FakeBackend::with_value(Some(
+            "\"C:\\Program Files\\LanBridge\\lanbridge.exe\" --autostart",
+        ));
+        let state = status(&backend, &exe());
+        assert!(state.enabled && state.matches_current);
+        assert!(!state.startup_approved_disabled);
+
+        backend.set_approved(Some(vec![0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        let enabled_state = status(&backend, &exe());
+        assert!(enabled_state.enabled);
+        assert!(!enabled_state.startup_approved_disabled);
+        assert!(enabled_state.error.is_none());
+    }
+
+    #[test]
+    fn enable_clears_startup_approved_disabled_state() {
+        let backend = FakeBackend::with_value(Some(
+            "\"C:\\Program Files\\LanBridge\\lanbridge.exe\" --autostart",
+        ));
+        backend.set_approved(Some(vec![0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+
+        let blocked = status(&backend, &exe());
+        assert!(blocked.enabled && blocked.matches_current && !blocked.stale);
+        assert!(blocked.startup_approved_disabled, "奇数首字节应识别为被启动应用禁用");
+
+        // Run 值已一致但被任务管理器「启动应用」禁用：启用操作只回写启动应用状态
+        let fixed = set_enabled(&backend, &exe(), true).expect("re-enable startup approved");
+        assert!(fixed.enabled && fixed.matches_current);
+        assert!(!fixed.startup_approved_disabled);
+        assert_eq!(backend.writes(), 0, "Run 值已一致不应重复写入");
+        assert_eq!(backend.approved_writes(), 1);
+        let written = backend.approved().expect("approved state written");
+        assert_eq!(written, STARTUP_APPROVED_ENABLED_VALUE);
+        assert_eq!(written.len(), 12);
+        assert_eq!(written[0] & 0x01, 0);
+    }
+
+    #[test]
+    fn startup_approved_errors_are_reported_and_do_not_fake_success() {
+        // 读取失败：并入 error，不伪造「被禁用」
+        let read_fail = FakeBackend {
+            value: Mutex::new(Some(
+                "\"C:\\Program Files\\LanBridge\\lanbridge.exe\" --autostart".to_string(),
+            )),
+            fail_approved_read: true,
+            ..FakeBackend::default()
+        };
+        let state = status(&read_fail, &exe());
+        assert!(state.enabled);
+        assert!(!state.startup_approved_disabled);
+        assert_eq!(state.error.as_deref(), Some("模拟启动应用读取失败"));
+        let err = set_enabled(&read_fail, &exe(), true).expect_err("approved read failure");
+        assert!(err.to_string().contains("读取「启动应用」状态失败"));
+
+        // 写入失败：返回可读错误，状态仍为禁用
+        let write_fail = FakeBackend {
+            value: Mutex::new(Some(
+                "\"C:\\Program Files\\LanBridge\\lanbridge.exe\" --autostart".to_string(),
+            )),
+            approved: Mutex::new(Some(vec![0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+            fail_approved_write: true,
+            ..FakeBackend::default()
+        };
+        assert!(status(&write_fail, &exe()).startup_approved_disabled);
+        let err = set_enabled(&write_fail, &exe(), true).expect_err("approved write failure");
+        assert!(err.to_string().contains("重新启用「启动应用」开关失败"));
+        assert!(status(&write_fail, &exe()).startup_approved_disabled);
+    }
+
+    /// 仅在临时注册表键验证真实 Run / StartupApproved 后端（读取 / 写入 / 覆盖 / 删除 / 状态比对），
+    /// 不触碰真实 `Run` 与 `StartupApproved\Run` 项，测试结束（含 panic）自动清理。
     #[cfg(windows)]
     #[test]
     fn windows_run_backend_round_trips_under_temporary_key() {
@@ -617,6 +948,7 @@ mod tests {
 
         const PARENT_KEY: &str = r"Software\LanBridge";
         const TEST_SUBKEY: &str = r"Software\LanBridge\TestAutostart";
+        const TEST_APPROVED_SUBKEY: &str = r"Software\LanBridge\TestAutostartApproved";
 
         fn create_key(subkey: &str) -> Result<(), u32> {
             let name = wide(subkey);
@@ -658,32 +990,42 @@ mod tests {
 
         impl Drop for TestKeyGuard {
             fn drop(&mut self) {
-                let _ = self.backend.delete_value(VALUE_NAME);
+                self.backend.cleanup_test_values();
                 delete_key(TEST_SUBKEY);
+                delete_key(TEST_APPROVED_SUBKEY);
                 delete_key(PARENT_KEY);
             }
         }
 
         // 预清理（上次异常残留）
-        let pre = WindowsRunBackend::for_subkey(TEST_SUBKEY);
-        let _ = pre.delete_value(VALUE_NAME);
+        let pre = WindowsRunBackend::for_subkeys(TEST_SUBKEY, TEST_APPROVED_SUBKEY);
+        pre.cleanup_test_values();
         delete_key(TEST_SUBKEY);
+        delete_key(TEST_APPROVED_SUBKEY);
         delete_key(PARENT_KEY);
 
         create_key(PARENT_KEY).expect("创建父键 Software\\LanBridge 失败");
         create_key(TEST_SUBKEY).expect("创建临时测试键失败");
+        // StartupApproved 子键不预创建：验证键缺失 = 未禁用，写入时自动创建
         let _guard = TestKeyGuard {
-            backend: WindowsRunBackend::for_subkey(TEST_SUBKEY),
+            backend: WindowsRunBackend::for_subkeys(TEST_SUBKEY, TEST_APPROVED_SUBKEY),
         };
-        let backend = WindowsRunBackend::for_subkey(TEST_SUBKEY);
+        let backend = WindowsRunBackend::for_subkeys(TEST_SUBKEY, TEST_APPROVED_SUBKEY);
         let exe = PathBuf::from(r"C:\Program Files\LanBridge\lanbridge.exe");
 
         assert_eq!(backend.read_value(VALUE_NAME).expect("read empty"), None);
+        assert_eq!(
+            backend.read_approved_state(VALUE_NAME).expect("read approved"),
+            None
+        );
         let initial = status(&backend, &exe);
         assert!(!initial.enabled);
+        assert!(!initial.startup_approved_disabled);
+        assert!(initial.error.is_none());
 
         let enabled = set_enabled(&backend, &exe, true).expect("enable under temp key");
         assert!(enabled.enabled && enabled.matches_current && !enabled.stale);
+        assert!(!enabled.startup_approved_disabled);
         assert_eq!(
             backend.read_value(VALUE_NAME).expect("read after enable").as_deref(),
             Some("\"C:\\Program Files\\LanBridge\\lanbridge.exe\" --autostart")
@@ -699,8 +1041,28 @@ mod tests {
         let repaired = set_enabled(&backend, &exe, true).expect("repair under temp key");
         assert!(repaired.matches_current && !repaired.stale);
 
+        // 模拟任务管理器「启动应用」禁用：写入奇数首字节
+        backend
+            .write_approved_state(VALUE_NAME, &[0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .expect("write disabled approved state");
+        let blocked = status(&backend, &exe);
+        assert!(blocked.enabled && blocked.matches_current && !blocked.stale);
+        assert!(blocked.startup_approved_disabled, "奇数首字节应识别为禁用");
+        assert!(blocked.error.is_none());
+
+        // 启用操作同时修复 StartupApproved，回读为偶数首字节
+        let cleared = set_enabled(&backend, &exe, true).expect("clear approved disabled state");
+        assert!(!cleared.startup_approved_disabled);
+        let approved_bytes = backend
+            .read_approved_state(VALUE_NAME)
+            .expect("read approved after enable")
+            .expect("approved value exists");
+        assert_eq!(approved_bytes.len(), 12);
+        assert_eq!(approved_bytes[0] & 0x01, 0);
+
         let disabled = set_enabled(&backend, &exe, false).expect("disable under temp key");
         assert!(!disabled.enabled);
+        assert!(!disabled.startup_approved_disabled);
         assert_eq!(backend.read_value(VALUE_NAME).expect("read after disable"), None);
     }
 }
