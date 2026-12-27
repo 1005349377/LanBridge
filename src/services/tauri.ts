@@ -48,6 +48,7 @@ import type {
   ExitIpReport,
 } from "@/types/chain";
 import type { ConnectionsState } from "@/types/connections";
+import type { TrafficState } from "@/types/traffic";
 import type {
   AppResetResult,
   ConfigBackupCreateResult,
@@ -508,4 +509,11 @@ export function getConnectionsState(): Promise<ConnectionsState> {
 /** 关闭指定活跃连接（经核心 `DELETE /connections/{id}`，仅关闭该连接） */
 export async function closeConnection(id: string): Promise<void> {
   await call<null>("close_connection", { id });
+}
+
+/* ------------------------------ 流量统计（traffic，P4-005） ------------------------------ */
+
+/** 查询流量统计状态：实时上下行速率、本次核心累计、今日累计与最近 30 分钟汇总（只读） */
+export function getTrafficState(): Promise<TrafficState> {
+  return call<TrafficState>("get_traffic_state");
 }

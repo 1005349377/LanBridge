@@ -29,6 +29,8 @@ use crate::models::maintenance::{
     ConfigVersionEntry, DiagnosticsExport, MaintenanceState, RestoreConfigRequest,
 };
 use crate::system::proxy::SystemProxyManager;
+use crate::traffic::service as traffic_service;
+use crate::traffic::service::TrafficManager;
 use crate::tun::service::TunNoticeState;
 
 fn maintenance_paths(app: &AppHandle) -> AppResult<MaintenancePaths> {
@@ -104,8 +106,8 @@ pub fn restore_config_from_backup(
     Ok(outcome)
 }
 
-/// 分级重置应用数据（`config` 清空配置数据 / `all` 清空全部应用数据）；
-/// 先停止核心并恢复系统代理，成功后同步内存中的关闭行为。
+/// 分级重置应用数据（`config` 清空配置数据并保留流量统计 / `all` 清空全部应用数据含流量统计）；
+/// 先停止核心并恢复系统代理，成功后同步内存中的关闭行为与（`all`）流量采样内存态。
 #[tauri::command]
 pub fn reset_app_data(
     app: AppHandle,
@@ -120,6 +122,11 @@ pub fn reset_app_data(
     let proxy = app.state::<SystemProxyManager>();
     let notice = app.state::<TunNoticeState>();
     let result = reset::reset_app_data(&paths, &db, &manager, &proxy, &notice, parsed)?;
+    if parsed == ResetScope::All {
+        // 全部数据重置：清空流量统计内存采样态（数据库 traffic_stats 已在 reset 内清空）
+        let traffic = app.state::<TrafficManager>();
+        traffic_service::reset_runtime(&traffic);
+    }
     basic.set_close_behavior(basic_service::load_settings(&db).close_behavior);
     Ok(result)
 }

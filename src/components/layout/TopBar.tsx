@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
   CircleAlert,
   CircleCheck,
   LoaderCircle,
@@ -12,9 +15,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { findNavItem } from "@/components/layout/nav-items";
-import { useAppInfo } from "@/hooks/use-app-info";import { useTheme } from "@/hooks/use-theme";
+import { useAppInfo } from "@/hooks/use-app-info";
+import { useTheme } from "@/hooks/use-theme";
+import { useTrafficState } from "@/hooks/use-traffic";
 import { useAppStore } from "@/stores/app-store";
 import { cn } from "@/utils/cn";
+import { formatByteRate, formatTrafficBytes } from "@/utils/format";
 
 /** 顶部状态栏：当前页面标题、后端连接状态、主题切换与侧边栏折叠 */
 export function TopBar() {
@@ -63,6 +69,7 @@ export function TopBar() {
       </div>
 
       <div className="flex items-center gap-1.5">
+        <TrafficIndicator />
         <BackendStatus />
         <Button
           variant="ghost"
@@ -76,6 +83,53 @@ export function TopBar() {
         </Button>
       </div>
     </header>
+  );
+}
+
+/** 顶栏实时流量：速率来自核心 `/traffic`（经 Rust 后台采样），悬停显示本次核心与今日累计 */
+function TrafficIndicator() {
+  const traffic = useTrafficState();
+  const data = traffic.data;
+  if (!data) return null;
+
+  const active = data.running && data.ready;
+  const title = active
+    ? `实时速率：上行 ${formatByteRate(data.uploadRateBytesPerSec)} / 下行 ${formatByteRate(data.downloadRateBytesPerSec)}｜本次核心累计：↑ ${formatTrafficBytes(data.sessionUploadBytes)} ↓ ${formatTrafficBytes(data.sessionDownloadBytes)}｜今日累计：↑ ${formatTrafficBytes(data.todayUploadBytes)} ↓ ${formatTrafficBytes(data.todayDownloadBytes)}`
+    : `${data.message ?? (data.running ? "正在等待核心推送流量数据" : "Mihomo 核心未运行")}｜今日累计：↑ ${formatTrafficBytes(data.todayUploadBytes)} ↓ ${formatTrafficBytes(data.todayDownloadBytes)}`;
+
+  return (
+    <div
+      data-testid="topbar-traffic"
+      title={title}
+      className={cn(
+        "hidden h-7 items-center gap-2 rounded-full border border-border bg-card px-2.5 text-xs font-medium sm:inline-flex",
+        !active && "text-muted-foreground",
+      )}
+    >
+      {active ? (
+        <>
+          <span className="inline-flex items-center gap-0.5">
+            <ArrowUp className="size-3.5 text-status-info" aria-hidden />
+            <span className="sr-only">上行速率</span>
+            <span data-testid="topbar-upload-rate" className="font-mono text-foreground/90">
+              {formatByteRate(data.uploadRateBytesPerSec)}
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-0.5">
+            <ArrowDown className="size-3.5 text-status-success" aria-hidden />
+            <span className="sr-only">下行速率</span>
+            <span data-testid="topbar-download-rate" className="font-mono text-foreground/90">
+              {formatByteRate(data.downloadRateBytesPerSec)}
+            </span>
+          </span>
+        </>
+      ) : (
+        <span data-testid="topbar-traffic-idle" className="inline-flex items-center gap-1">
+          <Activity className="size-3.5" aria-hidden />
+          {data.running ? "流量采样中" : "流量未采样"}
+        </span>
+      )}
+    </div>
   );
 }
 

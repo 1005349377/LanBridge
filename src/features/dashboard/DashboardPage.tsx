@@ -33,14 +33,15 @@ import { CoreControlCard } from "./CoreControlCard";
 import { ExitIpCard } from "./ExitIpCard";
 import { RecentLogsCard } from "./RecentLogsCard";
 import { SystemProxyCard } from "./SystemProxyCard";
+import { TrafficCard } from "./TrafficCard";
 
 export function DashboardPage() {
   return (
     <>
       <PageHeader
         title="仪表盘"
-        description="LanBridge 运行总览：当前出口 IP 真实检测、后端与核心二进制的真实检测结果、Mihomo 进程启停、Controller 运行状态、系统代理状态与快捷开关、异常退出记录与最近核心日志。"
-        badge={<Badge variant="secondary">P2 ~ P4 · 核心、系统代理与链路诊断</Badge>}
+        description="LanBridge 运行总览：当前出口 IP 真实检测、实时流量统计（速率 / 累计 / 最近 30 分钟）、后端与核心二进制的真实检测结果、Mihomo 进程启停、Controller 运行状态、系统代理状态与快捷开关、异常退出记录与最近核心日志。"
+        badge={<Badge variant="secondary">P2 ~ P4 · 核心、系统代理、链路诊断与流量统计</Badge>}
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -50,6 +51,7 @@ export function DashboardPage() {
         <RecentLogsCard />
         <SystemProxyCard />
         <ExitIpCard />
+        <TrafficCard />
         <RoadmapCard />
       </div>
     </>
@@ -335,7 +337,7 @@ function RoadmapCard() {
       <CardHeader>
         <CardTitle className="text-base">模块路线</CardTitle>
         <CardDescription>
-          按开发阶段划分的功能模块。仪表盘、代理、配置、规则、链式代理、核心日志与设置（系统代理 / DNS / TUN / 数据与维护）已接入真实能力；连接等后续 P4 模块在对应阶段接入前仅提供页面占位。
+          按开发阶段划分的功能模块。仪表盘、代理、配置、规则、链式代理、连接、核心日志与设置（系统代理 / DNS / TUN / 数据与维护）已接入真实能力；流量统计（P4-005）已接入；日志等后续模块在对应阶段补齐前仅提供页面占位。
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">

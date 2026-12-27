@@ -979,7 +979,7 @@ rules:
         assert!(yaml.get("rules").and_then(Value::as_sequence).is_some());
 
         // 清空配置数据（config 重置底层）后链路配置一并清空
-        env.db.clear_config_data().expect("clear config data");
+        env.db.clear_data_for_reset(false).expect("clear config data");
         assert!(env.db.list_chain_configs().unwrap().is_empty());
         assert!(env.db.list_profiles().unwrap().is_empty());
     }

@@ -16,6 +16,9 @@
 //!   `rulePayload`、`upload`、`download`、`start` 与累计流量），其余字段（`providerChains`、GeoIP、`uid` 等）不读取；
 //!   端口字段兼容字符串与数字；`connections: null` 视为空列表；响应体上限 4 MiB；
 //! - `DELETE /connections/{id}` 关闭指定连接（实测 v1.19.35 恒返回 204，即使 id 不存在），路径段同样编码。
+//! - `GET /traffic` 为每秒推送的 chunked JSON 流（`{"up","down","upTotal","downTotal"}`，P4-005）：
+//!   由独立无总超时的流式客户端打开（`open_traffic_stream`），只校验状态码，不读取 / 缓存整段响应；
+//!   逐行解析与白名单字段读取由 `traffic::service` 完成，空闲超时由调用方控制。
 
 use std::time::Duration;
 
@@ -135,6 +138,8 @@ pub struct ConnectionsSnapshot {
 #[derive(Clone)]
 pub struct ControllerClient {
     http: reqwest::Client,
+    /// 长连接流专用客户端：无总超时（`/traffic` 每秒推送），其余约束与 `http` 相同
+    stream_http: reqwest::Client,
     base_url: String,
     secret: String,
 }
@@ -155,9 +160,16 @@ impl ControllerClient {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|err| ControllerError::ClientBuild(err.without_url().to_string()))?;
+        let stream_http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .map_err(|err| ControllerError::ClientBuild(err.without_url().to_string()))?;
 
         Ok(Self {
             http,
+            stream_http,
             base_url: format!("http://127.0.0.1:{controller_port}"),
             secret,
         })
@@ -402,6 +414,30 @@ impl ControllerClient {
             401 | 403 => ControllerError::Unauthorized(status.as_u16()),
             other => ControllerError::HttpStatus(other),
         })
+    }
+
+    /// `GET /traffic`：打开核心的实时流量推送流（chunked JSON 行，每秒一条）。
+    ///
+    /// 实测（Mihomo v1.19.35）：需要 Bearer（未授权 `401`）；成功 `200 application/json`、
+    /// `Transfer-Encoding: chunked`，持续推送 `{"up":…,"down":…,"upTotal":…,"downTotal":…}`。
+    /// 本方法只建立连接并检查状态码；不读取错误响应体，流的逐行解析与空闲超时由调用方负责。
+    pub async fn open_traffic_stream(&self) -> Result<reqwest::Response, ControllerError> {
+        let response = self
+            .stream_http
+            .get(format!("{}/traffic", self.base_url))
+            .bearer_auth(&self.secret)
+            .send()
+            .await
+            .map_err(map_transport_error)?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(ControllerError::Unauthorized(status.as_u16()));
+        }
+        if !status.is_success() {
+            return Err(ControllerError::HttpStatus(status.as_u16()));
+        }
+        Ok(response)
     }
 
     /// 发起 `/dns/query` 请求并做状态码分类 / 错误脱敏，返回 200 响应的 JSON。

@@ -2,7 +2,8 @@
 //!
 //! - [`Database::apply_config_state`]：单事务内全量替换配置（`profiles` / `routing_rules` /
 //!   `process_rules`）并按白名单写入 / 删除 `app_settings`；任一步失败回滚整个事务，旧数据保持不变；
-//! - [`Database::clear_config_data`]：单事务清空上述四张表（保留 `schema_migrations`，数据库结构不变）；
+//! - [`Database::clear_data_for_reset`]：单事务清空配置表（保留 `schema_migrations`；
+//!   `all` 重置时同时清空 `traffic_stats`）；
 //! - 所有 SQL 使用参数绑定，错误消息不包含绑定值。
 
 use rusqlite::params;
@@ -87,11 +88,12 @@ impl Database {
         Ok(())
     }
 
-    /// 在单个事务内清空配置数据表（`profiles` / `routing_rules` / `process_rules` /
-    /// `chain_configs` / `app_settings`）。
+    /// 单事务清空配置数据表（`profiles` / `routing_rules` / `process_rules` /
+    /// `chain_configs` / `app_settings`）；`include_traffic = true`（`all` 范围）时同时清空
+    /// `traffic_stats` 流量汇总，`false`（`config` 范围）时保留流量统计。
     ///
     /// `schema_migrations` 保留，数据库结构与版本号不变。
-    pub fn clear_config_data(&self) -> DbResult<()> {
+    pub fn clear_data_for_reset(&self, include_traffic: bool) -> DbResult<()> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM profiles", [])?;
@@ -99,6 +101,9 @@ impl Database {
         tx.execute("DELETE FROM process_rules", [])?;
         tx.execute("DELETE FROM chain_configs", [])?;
         tx.execute("DELETE FROM app_settings", [])?;
+        if include_traffic {
+            tx.execute("DELETE FROM traffic_stats", [])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -255,7 +260,7 @@ mod tests {
         })
         .expect("seed state");
 
-        db.clear_config_data().expect("clear");
+        db.clear_data_for_reset(true).expect("clear");
         assert!(db.list_profiles().unwrap().is_empty());
         assert!(db.list_routing_rules().unwrap().is_empty());
         assert!(db.list_process_rules().unwrap().is_empty());

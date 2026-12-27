@@ -11,5 +11,6 @@ pub mod process;
 pub mod profile;
 pub mod rule;
 pub mod system;
+pub mod traffic;
 pub mod tray;
 pub mod tun;

@@ -4,6 +4,17 @@
 
 ---
 
+## P4-005 · 2026-12-27 · 流量统计
+
+- **任务卡**：`.agent/tasks/P4-005-traffic-stats.md`
+- **范围**：
+  - 真实 Mihomo `/traffic` 前置实验（v1.19.35，`E:/WorkBuddy/2026-12-22-16-51-19/p4-005-experiment/`）：Bearer 鉴权、chunked 每秒一行 `{"up","down","upTotal","downTotal"}`、空闲仍推 0、多流并发、核心退出流断开。
+  - 后端：迁移 `0005_traffic_stats.sql`（schema 4 → 5，`traffic_stats` 仅分钟 / 日聚合字节 + 唯一索引）；`database/traffic.rs`（`add_traffic` 单事务两行 UPSERT、`day_totals`、`minute_rows_since`、`prune_minute_rows`）；`database/restore.rs::clear_data_for_reset(include_traffic)`（`config` 保留 / `all` 清空）；`models/traffic.rs`；`mihomo/controller.rs` `stream_http` + `open_traffic_stream()`；`traffic/service.rs`（`TrafficManager`、`parse_traffic_tick`、本地自然日 `local_day_start_ms`、`apply_tick`、`get_state`、`mark_*` / `reset_runtime`、`spawn_sampler` 500 ms 轮询 / 24 h 过期分钟清理 / 3 s 空闲超时 / 断流重连）；`commands/traffic.rs::get_traffic_state` + `lib.rs` 接入（命令 71 → 72）；`reset_app_data("all")` 后 `reset_runtime`。
+  - 前端：`types/traffic.ts`、`services/tauri.ts::getTrafficState`、`hooks/use-traffic.ts`（1 s 轮询）、`utils/format.ts`（`formatTrafficBytes` / `formatByteRate`）、`TopBar.tsx` 顶栏流量指示（就绪显示 ↑/↓ 速率、未运行「流量未采样」、悬停含本次核心 / 今日累计）、`features/dashboard/TrafficCard.tsx`（状态、消息、实时速率、本次核心累计、今日累计、最近 30 分钟上下行双柱、刷新、骨架 / 错误）+ `DashboardPage.tsx` 接入与文案更新。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **333 passed / 0 failed**（新增 7 项：`database::traffic` 2、`traffic::service` 5；并行 / 单线程全量期间既有回环桩偶发失败，单独复跑均通过，I-019）；`pnpm typecheck` / `pnpm build` 通过；桌面端 CDP + 真实 Mihomo v1.19.35 + 本地 HTTP 源站 `127.0.0.1:19210` 端到端 **22 / 22 通过、0 控制台错误**（`E:/WorkBuddy/2026-12-22-16-51-19/p4-005-e2e/`，`results.json`、`e2e.out`、`server.log`、截图 01–08）：未运行初始态 → 导入启用 → 预置 25 h 前分钟行 / 昨日日行 → 启动核心流连通并清理过期分钟行（保留日行）→ 空闲 0 tick 与采样时间推进 → 限速下载 3 MB（采样峰值 409600 B/s、顶栏 / 卡片 / 分钟柱实时非零、结束回落 0、今日 / 会话 / SQLite 日行与分钟行一致）→ 限速上传 2 MB（峰值上行 524288 B/s、源站收 2097152 字节、今日上行一致）→ 停止核心保留今日与历史、会话 / 速率清零 → 重启会话重新开始、今日继续累加（再下 1 MB：会话 1.00 MB / 今日 4.00 MB）→ `reset_app_data("config")` 保留流量 → `reset_app_data("all")` 清空并显示「最近 30 分钟暂无流量记录」。
+- **清理与恢复**：真实用户 AppData 16 / 16 逐文件 SHA-256 还原一致；系统代理与 `original-proxy.json` 一致、Run 无 `LanBridge`、`StartupApproved\Run` 无 `LanBridge`；无残留进程，1420 / 9222 / 7890 / 7891 / 7893 / 9090 / 19210 空闲；临时启动器已删除。
+- **遗留**：I-033（秒级快照增量、3 s 空闲超时重连、本地自然日、分钟 24 h / 日桶长期保留、仅聚合字节等已知边界）；下一步 P4 整体验收（P4-ACCEPT）。
+
 ## FIX-001 · 2026-12-27 · 修复 I-027 / I-025 / I-023
 
 - **任务卡**：`.agent/tasks/FIX-001-stale-labels-diagnostics-autostart.md`

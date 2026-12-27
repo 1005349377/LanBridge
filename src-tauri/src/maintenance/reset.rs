@@ -8,8 +8,9 @@
 //! 3. 生成并校验最小运行配置（`compose_candidate(None, None, secret)` → 真实 `mihomo -t`）：
 //!    `config` 复用当前 Controller Secret，`all` 生成全新 Secret；校验失败不改动数据；
 //! 4. `config` 重置前自动创建 `pre_reset` 快照（失败则中止且不改动数据）；`all` 不创建快照；
-//! 5. 单事务清空数据库四表（profiles / routing_rules / process_rules / app_settings，保留
-//!    `schema_migrations`）；删除 `profiles/`、`secrets/`、`custom/` 目录；`all` 额外删除
+//! 5. 单事务清空数据库配置表（profiles / routing_rules / process_rules / chain_configs /
+//!    app_settings，保留 `schema_migrations`；`all` 同时清空流量统计 `traffic_stats`）；删除
+//!    `profiles/`、`secrets/`、`custom/` 目录；`all` 额外删除
 //!    `backups/`、`mihomo/backups/`、`mihomo/logs/`（先释放日志句柄并清空内存日志）、缓存、
 //!    TUN helper 残留、系统代理状态文件与旧运行配置（保留内置 GeoData）；
 //! 6. 安装最小运行配置：`config` 走 `install_validated_candidate`（旧配置进入运行配置备份，5 份上限）；
@@ -183,8 +184,8 @@ pub fn reset_app_data(
         ResetScope::All => None,
     };
 
-    // ---- 5. 清空数据库（单事务，保留 schema_migrations）----
-    if let Err(err) = db.clear_config_data() {
+    // ---- 5. 清空数据库（单事务，保留 schema_migrations；`all` 同时清空 traffic_stats）----
+    if let Err(err) = db.clear_data_for_reset(matches!(scope, ResetScope::All)) {
         let _ = fs::remove_file(&candidate_path);
         return Err(maintenance_err(format!(
             "清空配置数据失败，未执行重置：{err}"
@@ -514,6 +515,9 @@ mod tests {
         let before_state = service::get_state(&seed.paths, &seed.db).expect("state before");
         assert_eq!(before_state.current_summary.profile_count, 2);
         assert!(before_state.current_summary.override_present);
+        let traffic_day = 1_798_300_800_000u64;
+        crate::database::traffic::add_traffic(&seed.db, traffic_day + 60_000, traffic_day, 12, 34)
+            .expect("seed traffic");
 
         let result = reset_app_data(
             &seed.paths,
@@ -553,7 +557,18 @@ mod tests {
             settings_store::get_setting(&seed.db, "other_setting").expect("other"),
             None
         );
-        assert_eq!(seed.db.schema_version().expect("schema"), 4);
+        assert_eq!(seed.db.schema_version().expect("schema"), 5);
+        // config 重置保留流量统计（与日志 / 缓存一致）
+        assert_eq!(
+            crate::database::traffic::day_totals(&seed.db, traffic_day).expect("traffic day"),
+            (12, 34)
+        );
+        assert_eq!(
+            crate::database::traffic::minute_rows_since(&seed.db, 0)
+                .expect("traffic minutes")
+                .len(),
+            1
+        );
 
         // 配置文件清理与保留
         assert!(!seed.dir.join("profiles").exists());
@@ -616,6 +631,9 @@ mod tests {
         let seed = seed("all");
         let working_dir = seed.profile_paths.working_dir();
         seed.notice.set("TUN 恢复提示".to_string());
+        let traffic_day = 1_798_300_800_000u64;
+        crate::database::traffic::add_traffic(&seed.db, traffic_day + 60_000, traffic_day, 56, 78)
+            .expect("seed traffic");
 
         let result = reset_app_data(
             &seed.paths,
@@ -651,7 +669,15 @@ mod tests {
             settings_store::get_setting(&seed.db, "other_setting").expect("other"),
             None
         );
-        assert_eq!(seed.db.schema_version().expect("schema"), 4);
+        assert_eq!(seed.db.schema_version().expect("schema"), 5);
+        // all 重置同时清空流量统计
+        assert_eq!(
+            crate::database::traffic::day_totals(&seed.db, traffic_day).expect("traffic day"),
+            (0, 0)
+        );
+        assert!(crate::database::traffic::minute_rows_since(&seed.db, 0)
+            .expect("traffic minutes")
+            .is_empty());
 
         // 全部数据目录 / 文件被清理
         assert!(!seed.dir.join("profiles").exists());

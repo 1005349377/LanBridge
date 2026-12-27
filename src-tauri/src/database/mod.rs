@@ -9,7 +9,8 @@
 //! 约定：
 //! - 所有 SQL 使用参数绑定，不把用户输入拼进 SQL；数据库错误消息不包含 SQL 参数值；
 //! - 敏感凭据不落库，仅保存 DPAPI 引用名（`credential_ref`），IPC 不返回该字段；
-//! - 不保存 Mihomo 实时连接数据，不长期保存实时流量明细。
+//! - 不保存 Mihomo 实时连接数据；流量仅保存按分钟 / 自然日聚合后的字节数（`traffic_stats`，P4-005），
+//!   不长期保存实时连接或流量明细。
 
 use std::fs;
 use std::path::Path;
@@ -25,6 +26,7 @@ pub mod profiles;
 pub mod restore;
 pub mod rules;
 pub mod settings;
+pub mod traffic;
 
 /// 数据库文件名（位于应用数据目录下）。
 pub const DB_FILE_NAME: &str = "lanbridge.db";
@@ -177,6 +179,7 @@ mod tests {
                 "routing_rules",
                 "process_rules",
                 "chain_configs",
+                "traffic_stats",
             ] {
                 let count: i64 = conn
                     .query_row(

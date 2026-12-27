@@ -41,6 +41,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "0004_chain_configs",
         sql: include_str!("../../migrations/0004_chain_configs.sql"),
     },
+    Migration {
+        version: 5,
+        name: "0005_traffic_stats",
+        sql: include_str!("../../migrations/0005_traffic_stats.sql"),
+    },
 ];
 
 const SCHEMA_MIGRATIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (

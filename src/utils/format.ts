@@ -22,6 +22,27 @@ export function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
+const TRAFFIC_UNITS = ["KB", "MB", "GB", "TB"] as const;
+
+/** 流量统计用字节格式化（B / KB / MB / GB / TB，自适应小数位） */
+export function formatTrafficBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  let value = bytes / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < TRAFFIC_UNITS.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  return `${value.toFixed(digits)} ${TRAFFIC_UNITS[unitIndex]}`;
+}
+
+/** 流量速率的可读文本（字节/秒 → `…/s`） */
+export function formatByteRate(bytesPerSec: number): string {
+  return `${formatTrafficBytes(bytesPerSec)}/s`;
+}
+
 /** 将 Unix 毫秒时间戳格式化为本地日期时间 `YYYY-MM-DD HH:mm:ss` */
 export function formatDateTime(ms: number): string {
   const date = new Date(ms);
