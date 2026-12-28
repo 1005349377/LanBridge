@@ -3,6 +3,7 @@ name = "lanbridge"
 version = "0.1.0"
 description = "LanBridge (岚桥) - Windows 专业级网络代理客户端"
 authors = ["LanBridge"]
+license = "MIT"
 edition = "2021"
 
 [lib]
