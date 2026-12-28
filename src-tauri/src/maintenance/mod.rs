@@ -45,6 +45,8 @@ pub const EXPORTED_SETTING_KEYS: &[&str] = &["basic_settings"];
 pub const DIAGNOSTIC_FORMAT_VERSION: u32 = 1;
 /// 诊断信息中最多输出的最近核心日志条数
 pub const DIAGNOSTIC_LOG_LIMIT: u32 = 100;
+/// 诊断信息中最多列出的最近崩溃记录条数（P5-004）
+pub const DIAGNOSTIC_CRASH_LIMIT: u32 = 10;
 /// 恢复前自动创建的当前配置快照来源标记
 pub const SNAPSHOT_SOURCE_PRE_RESTORE: &str = "pre_restore";
 /// 重置（清空配置数据）前自动创建的当前配置快照来源标记

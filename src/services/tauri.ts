@@ -51,6 +51,11 @@ import type { ConnectionsState } from "@/types/connections";
 import type { TrafficState } from "@/types/traffic";
 import type { UpdateSettings, UpdateState } from "@/types/update";
 import type {
+  CrashLogReport,
+  FrontendCrashAck,
+  FrontendCrashReport,
+} from "@/types/crash";
+import type {
   AppResetResult,
   ConfigBackupCreateResult,
   ConfigBackupExport,
@@ -549,4 +554,24 @@ export function installAppUpdate(): Promise<UpdateState> {
 /** 下载核心更新（镜像回退 + SHA-256 + 版本探测 + 替换 / 回滚） */
 export function downloadCoreUpdate(): Promise<UpdateState> {
   return call<UpdateState>("download_core_update");
+}
+
+/** 读取崩溃日志报告（只读；`limit` 默认 50，最大 200） */
+export function getCrashLogReport(limit?: number): Promise<CrashLogReport> {
+  return call<CrashLogReport>(
+    "get_crash_log_report",
+    limit == null ? undefined : { limit },
+  );
+}
+
+/** 上报 WebView 前端未捕获错误（脱敏、去重、会话限流后写入崩溃日志） */
+export function reportFrontendCrash(
+  report: FrontendCrashReport,
+): Promise<FrontendCrashAck> {
+  return call<FrontendCrashAck>("report_frontend_crash", { report });
+}
+
+/** 清空崩溃日志（当前文件与轮转备份），返回清空后的报告 */
+export function clearCrashLog(): Promise<CrashLogReport> {
+  return call<CrashLogReport>("clear_crash_log");
 }

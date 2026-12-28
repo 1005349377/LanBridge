@@ -17,11 +17,13 @@ use crate::basic::service::BasicSettingsManager;
 use crate::commands;
 use crate::core::error::{AppError, AppResult};
 use crate::core::time::now_ms;
+use crate::crash;
 use crate::database::Database;
 use crate::dns::diagnose::DnsDiagnosisStore;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::models::app_info::{AppInfo, BackendHealth};
 use crate::models::basic::{BasicSettingsState, CloseBehavior};
+use crate::models::crash::CrashLogReport;
 use crate::models::dns::{DnsDiagnosisReport, DnsDiagSource, DnsState};
 use crate::models::maintenance::DiagnosticsExport;
 use crate::models::mihomo::{
@@ -39,8 +41,8 @@ use crate::system::tray::TrayState;
 use crate::tun::service::TunNoticeState;
 
 use super::{
-    format_utc, format_utc_compact, DIAGNOSTIC_FORMAT_VERSION, DIAGNOSTIC_LOG_LIMIT,
-    MAX_CONFIG_VERSIONS,
+    format_utc, format_utc_compact, DIAGNOSTIC_CRASH_LIMIT, DIAGNOSTIC_FORMAT_VERSION,
+    DIAGNOSTIC_LOG_LIMIT, MAX_CONFIG_VERSIONS,
 };
 
 /// 渲染诊断报告所需的全部只读输入（不包含配置 / 规则原文、DNS 明细或凭据）。
@@ -67,6 +69,8 @@ pub struct DiagnosticsInput {
     pub profiles: Vec<ProfileSummary>,
     pub basic: BasicSettingsState,
     pub tray: TraySnapshot,
+    /// 崩溃与稳定性记录摘要（P5-004；只含脱敏摘要与最近若干条，见 `DIAGNOSTIC_CRASH_LIMIT`）
+    pub crash_log: CrashLogReport,
     pub generated_at_ms: u64,
 }
 
@@ -124,6 +128,7 @@ pub async fn export_diagnostics(app: &AppHandle) -> AppResult<DiagnosticsExport>
     )
     .await?;
     let tray = commands::tray::get_tray_state(app.clone()).await;
+    let crash_log = crash::read_report(&data_dir, DIAGNOSTIC_CRASH_LIMIT);
 
     let input = DiagnosticsInput {
         app_info,
@@ -146,6 +151,7 @@ pub async fn export_diagnostics(app: &AppHandle) -> AppResult<DiagnosticsExport>
         profiles,
         basic,
         tray,
+        crash_log,
         generated_at_ms: now_ms(),
     };
     let user_profile = std::env::var_os("USERPROFILE").map(|value| value.to_string_lossy().into_owned());
@@ -312,6 +318,30 @@ fn close_behavior_label(behavior: CloseBehavior) -> &'static str {
         CloseBehavior::Exit => "exit（退出应用）",
         CloseBehavior::Minimize => "minimize（最小化主窗口）",
         CloseBehavior::MinimizeToTray => "minimize_to_tray（最小化到系统托盘）",
+    }
+}
+
+/// 崩溃记录类型的中文标签（与前端 `crashKindLabel` 保持一致）。
+fn crash_kind_label(kind: &str) -> &'static str {
+    match kind {
+        crash::KIND_RUST_PANIC => "Rust 异常（panic）",
+        crash::KIND_STARTUP_FAILURE => "启动失败",
+        crash::KIND_CORE_UNEXPECTED_EXIT => "核心异常退出",
+        crash::KIND_FRONTEND_ERROR => "前端未捕获错误",
+        crash::KIND_FRONTEND_REJECTION => "未处理 Promise 拒绝",
+        crash::KIND_FRONTEND_RENDER_ERROR => "前端渲染错误",
+        crash::KIND_FRONTEND_BOOTSTRAP_ERROR => "前端启动失败",
+        _ => "其他记录",
+    }
+}
+
+/// 崩溃记录来源的中文标签。
+fn crash_source_label(source: &str) -> &'static str {
+    match source {
+        "rust" => "Rust 后端",
+        "core" => "Mihomo 核心",
+        "webview" => "WebView 前端",
+        _ => "其他来源",
     }
 }
 
@@ -902,7 +932,78 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
         safe_opt(input.basic.message.as_deref())
     ));
 
-    // 10. 最近核心日志（最多最近 100 条，输出前再次脱敏）
+    // 10. 崩溃与稳定性摘要（P5-004）：仅输出脱敏后的统计与最近记录摘要
+    lines.push(String::new());
+    lines.push("[崩溃与稳定性]".to_string());
+    lines.push(format!(
+        "崩溃日志文件：{}；当前文件={} 字节；轮转备份={} 字节（保留上限 {} 份）；单文件上限={} 字节",
+        safe_path_field(&input.crash_log.file_path, user_profile),
+        input.crash_log.file_size_bytes,
+        input.crash_log.backup_size_bytes,
+        input.crash_log.max_backups,
+        input.crash_log.max_file_bytes
+    ));
+    lines.push(format!(
+        "崩溃记录总数：{}；无法解析的行：{}；本次导出列出最近 {} 条",
+        input.crash_log.total_entries,
+        input.crash_log.invalid_lines,
+        input.crash_log.entries.len()
+    ));
+    if let Some(read_error) = &input.crash_log.read_error {
+        lines.push(format!(
+            "读取错误：{}",
+            safe_path_field(read_error, user_profile)
+        ));
+    }
+    match input.crash_log.entries.first() {
+        Some(latest) => lines.push(format!(
+            "最近崩溃：{}（Unix 毫秒：{}）；类型={}（{}）；来源={}",
+            format_utc(latest.timestamp_ms),
+            latest.timestamp_ms,
+            crash_kind_label(&latest.kind),
+            safe_field(&latest.kind),
+            crash_source_label(&latest.source)
+        )),
+        None => lines.push("最近崩溃：暂无".to_string()),
+    }
+    if input.crash_log.entries.is_empty() {
+        lines.push("最近记录：暂无（未记录到崩溃或未捕获错误）".to_string());
+    } else {
+        lines.push("最近记录（按时间倒序）：".to_string());
+        for record in &input.crash_log.entries {
+            let mut line = format!(
+                "- {}（Unix 毫秒：{}）；类型={}（{}）；来源={}；版本={}；摘要={}",
+                format_utc(record.timestamp_ms),
+                record.timestamp_ms,
+                crash_kind_label(&record.kind),
+                safe_field(&record.kind),
+                crash_source_label(&record.source),
+                safe_or_dash(&record.app_version),
+                redact::truncate_chars(&safe_field(&record.summary), 300)
+            );
+            if let Some(location) = &record.location {
+                line.push_str(&format!(
+                    "；位置={}",
+                    redact::truncate_chars(&safe_path_field(location, user_profile), 200)
+                ));
+            }
+            if let Some(detail) = &record.detail {
+                let flattened = single_line_log_message(detail);
+                let safe_detail = redact_user_path(&sanitize_log_line(&flattened, &[]), user_profile);
+                line.push_str(&format!(
+                    "；详情={}",
+                    redact::truncate_chars(&safe_detail, 300)
+                ));
+            }
+            lines.push(line);
+        }
+    }
+    lines.push(
+        "说明：崩溃记录已脱敏并截断，仅含类型、时间、摘要与位置摘要，不包含内存转储、完整堆栈或凭据。"
+            .to_string(),
+    );
+
+    // 11. 最近核心日志（最多最近 100 条，输出前再次脱敏）
     lines.push(String::new());
     lines.push("[最近核心日志]".to_string());
     let limit = DIAGNOSTIC_LOG_LIMIT as usize;
@@ -925,11 +1026,11 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
         }
     }
 
-    // 11. 页脚说明
+    // 12. 页脚说明
     lines.push(String::new());
     lines.push("[说明]".to_string());
     lines.push(
-        "本报告自动脱敏：不包含订阅 URL、节点凭据、Controller Secret、配置 / 规则原文与系统代理原始注册表值；仅包含本次会话最近的核心日志（应用日志模块尚未实现）。"
+        "本报告自动脱敏：不包含订阅 URL、节点凭据、Controller Secret、配置 / 规则原文与系统代理原始注册表值；包含本次会话最近的核心日志与崩溃记录摘要（崩溃记录为脱敏截断后的摘要，不是完整堆栈转储；应用操作日志尚未实现）。"
             .to_string(),
     );
 
@@ -942,6 +1043,7 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
 mod tests {
     use super::*;
     use crate::models::basic::{AutostartStatus, LaunchInfo};
+    use crate::models::crash::CrashRecord;
     use crate::models::dns::{
         DnsAnswerRecord, DnsDiagSource, DnsDiagnosisContext, DnsDiagnosisReport, DnsFakeIpInfo,
         DnsPolicyEntry, DnsPolicyHit, DnsSettings,
@@ -1002,6 +1104,34 @@ mod tests {
             summary: "解析成功：diag.example.test A → 10.0.0.1（NOERROR，18 ms，运行中的核心）"
                 .to_string(),
         }
+    }
+
+    fn sample_crash_records() -> Vec<CrashRecord> {
+        vec![
+            CrashRecord {
+                timestamp_ms: 1_700_000_000_500,
+                app_version: "0.1.0".to_string(),
+                kind: "frontend_error".to_string(),
+                source: "webview".to_string(),
+                summary: "未捕获错误 token=crashsecret".to_string(),
+                location: Some(
+                    "C:\\Users\\Alice\\app\\main.tsx:12:3 api_key=crashloc".to_string(),
+                ),
+                detail: Some(
+                    "TypeError: token=crashdetail\n  at fn (C:\\Users\\Alice\\app\\main.tsx:12:3) password: crashpw"
+                        .to_string(),
+                ),
+            },
+            CrashRecord {
+                timestamp_ms: 1_700_000_000_000,
+                app_version: "0.1.0".to_string(),
+                kind: "rust_panic".to_string(),
+                source: "rust".to_string(),
+                summary: "boom token=crashpanic".to_string(),
+                location: Some("C:\\Users\\Alice\\src\\main.rs:10:5".to_string()),
+                detail: Some("线程：main".to_string()),
+            },
+        ]
     }
 
     fn sample_input() -> DiagnosticsInput {
@@ -1280,6 +1410,21 @@ mod tests {
                 last_error: Some("上次操作失败：token=traysecret".to_string()),
                 updated_at_ms: 1_700_000_000_000,
             },
+            crash_log: CrashLogReport {
+                file_path:
+                    "C:\\Users\\Alice\\AppData\\Roaming\\com.lanbridge.desktop\\logs\\crash.log"
+                        .to_string(),
+                file_size_bytes: 2048,
+                backup_size_bytes: 512,
+                max_file_bytes: crash::MAX_CRASH_LOG_BYTES,
+                max_backups: crash::MAX_CRASH_BACKUPS,
+                total_entries: 2,
+                entries: sample_crash_records(),
+                truncated: false,
+                invalid_lines: 0,
+                read_error: None,
+                updated_at_ms: 1_700_000_000_000,
+            },
             generated_at_ms: 1_700_000_000_000,
         }
     }
@@ -1386,6 +1531,14 @@ mod tests {
             "托盘图标可用（基础设置）：是",
             "托盘快照：可用=是；tooltip=LanBridge · 核心：运行中（就绪） · 系统代理：已接管；核心状态=核心：运行中（就绪）；核心操作=停止核心；核心操作可用=是；系统代理状态=系统代理：已接管；系统代理操作=关闭系统代理；系统代理操作可用=是；最近错误=上次操作失败：token=***",
             "基础设置说明：基础设置提示 token=***",
+            "[崩溃与稳定性]",
+            "崩溃日志文件：%USERPROFILE%\\AppData\\Roaming\\com.lanbridge.desktop\\logs\\crash.log；当前文件=2048 字节；轮转备份=512 字节（保留上限 1 份）；单文件上限=524288 字节",
+            "崩溃记录总数：2；无法解析的行：0；本次导出列出最近 2 条",
+            "最近崩溃：2023-11-14 22:13:20 UTC（Unix 毫秒：1700000000500）；类型=前端未捕获错误（frontend_error）；来源=WebView 前端",
+            "最近记录（按时间倒序）：",
+            "- 2023-11-14 22:13:20 UTC（Unix 毫秒：1700000000500）；类型=前端未捕获错误（frontend_error）；来源=WebView 前端；版本=0.1.0；摘要=未捕获错误 token=***；位置=%USERPROFILE%\\app\\main.tsx:12:3 api_key=***",
+            "- 2023-11-14 22:13:20 UTC（Unix 毫秒：1700000000000）；类型=Rust 异常（panic）（rust_panic）；来源=Rust 后端；版本=0.1.0；摘要=boom token=***；位置=%USERPROFILE%\\src\\main.rs:10:5；详情=线程：main",
+            "说明：崩溃记录已脱敏并截断，仅含类型、时间、摘要与位置摘要，不包含内存转储、完整堆栈或凭据。",
             "[最近核心日志]",
             "token=***",
             "password: \"***\"",
@@ -1393,6 +1546,17 @@ mod tests {
         ] {
             assert!(output.contains(expected), "报告缺少预期内容：{expected}\n---报告---\n{output}");
         }
+        // 崩溃详情（异常栈）单行化、脱敏并替换用户目录前缀
+        let crash_detail_line = output
+            .lines()
+            .find(|line| line.contains("摘要=未捕获错误 token=***"))
+            .expect("崩溃详情行");
+        assert!(
+            crash_detail_line.contains(
+                "详情=TypeError: token=***   at fn (%USERPROFILE%\\app\\main.tsx:12:3) password: ***"
+            ),
+            "崩溃详情行：{crash_detail_line}"
+        );
     }
 
     #[test]
@@ -1436,6 +1600,11 @@ mod tests {
             "tunsecret",
             "basicsecret",
             "traysecret",
+            "crashsecret",
+            "crashloc",
+            "crashdetail",
+            "crashpw",
+            "crashpanic",
             "working\\mihomo",
             "wintun.sys",
             "\u{1b}",
@@ -1504,6 +1673,14 @@ mod tests {
         input.tun.message = None;
         input.system_proxy.message = None;
         input.basic.message = None;
+        input.crash_log.entries.clear();
+        input.crash_log.total_entries = 0;
+        input.crash_log.file_size_bytes = 0;
+        input.crash_log.backup_size_bytes = 0;
+        input.crash_log.truncated = false;
+        input.crash_log.invalid_lines = 0;
+        input.crash_log.read_error =
+            Some("读取当前日志失败：token=crashreaderr".to_string());
 
         let output = render_diagnostics(&input, Some(USER_PROFILE));
         for expected in [
@@ -1521,10 +1698,14 @@ mod tests {
             "进程规则：0 条（启用 0 条；上限 200 条）",
             "配置总数：0（本地 0 / 远程 0 / 合并 0）",
             "基础设置说明：—",
+            "崩溃记录总数：0；无法解析的行：0；本次导出列出最近 0 条",
+            "最近崩溃：暂无",
+            "最近记录：暂无（未记录到崩溃或未捕获错误）",
+            "读取错误：读取当前日志失败：token=***",
         ] {
             assert!(output.contains(expected), "缺少预期内容：{expected}\n---报告---\n{output}");
         }
-        assert!(!output.contains("logfileerr"));
+        assert!(!output.contains("crashreaderr"));
     }
 
     #[test]

@@ -4,6 +4,20 @@
 
 ---
 
+## P5-004 · 2026-12-28 · 崩溃日志与稳定诊断
+
+- **任务卡**：`.agent/tasks/P5-004-crash-diagnostics.md`
+- **范围**：
+  - 新增 `src-tauri/src/crash/mod.rs`：`<app_data>/logs/crash.log` JSON Lines（`CrashRecord`：`timestampMs/kind/source/appVersion/summary/location/detail`，camelCase）；512 KiB 轮转 `crash.log.1`（仅 1 份）、单条 ≤32 KiB、摘要 ≤400 / 位置 ≤240 / 详情 ≤3000 字符、读取上限 4 MiB；写入前 `sanitize_log_line`（去 ANSI + 凭据键值 / URL 凭据 / Bearer 脱敏）+ 截断，读取时 `normalize_record` 幂等脱敏；`read_report`（默认 50 / 上限 200、时间倒序、`truncated` / `invalidLines` / `readError`）；`clear_logs`（删除当前与备份 + 重置前端限流器）；`FrontendRateLimiter`（同 `kind|summary` 10 秒去重、会话 20 条上限、非法类型 / 空消息拒绝）；`install_panic_hook`（`PANIC_RECORDING` 重入保护、`WRITE_LOCK.try_lock()` 非阻塞、辅助模式不安装）；`set_runtime_base_dir`。
+  - 记录来源：`rust_panic`；`startup_failure`（`Database::open` 失败 `location = "启动阶段：open_database"`、数据目录解析失败继承默认路径）；`core_unexpected_exit`（`mihomo/process.rs::finish_process` 非用户主动停止时写入，含「退出码：」与退出前最近核心日志；手动 `stop_mihomo` 不写）；前端 `frontend_error` / `frontend_rejection` / `frontend_render_error` / `frontend_bootstrap_error`。
+  - 新增 `src-tauri/src/models/crash.rs`、`src-tauri/src/commands/crash.rs`（`get_crash_log_report` / `clear_crash_log` / `record_frontend_crash`，共 81 命令）；`lib.rs` 安装 panic hook、登记运行期数据目录、启动失败记录后以退出码 1 退出（不返回 `setup` Err，避免 Tauri setup panic 再记一条 `rust_panic`）；`maintenance/diagnostics.rs` 新增 `[崩溃与稳定性]` 段（第 10 段，路径 `%USERPROFILE%` 替换、计数、最近 10 条、详情单行 / 脱敏 / 截断 300 字）；`maintenance/reset.rs` `all` 删除 `logs/`（`config` 保留）。
+  - 前端：`types/crash.ts`、`services/tauri.ts` 3 函数、`utils/crash.ts`、`utils/crash-reporter.ts`（全局 `error` / `unhandledrejection`、渲染 / 启动失败上报，前端去重 10 s + 会话 30 条，发送失败静默）、`hooks/use-crash-log.ts`、`components/ErrorBoundary.tsx`（`ErrorFallback` + 全局错误边界「界面渲染出现异常」）、`components/RouteErrorBoundary.tsx`（路由 `errorElement`「页面渲染出现异常」+ 上报 `frontend_render_error`）、`app/router.tsx`、`main.tsx`（全局监听安装、`#root` 缺失 / 渲染抛错 → 上报 `bootstrap_error` 并在 `body` / 容器渲染静态回退页，不重抛）、`features/logs/CrashLogSection.tsx`（日志页「崩溃与稳定性」区块：条目 / 类型与来源徽章 / 版本 / 位置 / 可展开详情、空态、刷新、清空二次确认 8 秒自动收起、统计与限额说明）、`LogsPage.tsx`、`nav-items.ts`、`SettingsPage.tsx`、`DataMaintenanceSection.tsx`、`README.md`。
+- **验证**：真实端到端 **24 / 24 通过、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-004/results.json` / `logs/e2e.log`）：真实未捕获错误 / 未处理拒绝 / 页面渲染异常（路由错误边界）/ `#root` 缺失启动失败（静态回退页且仅 1 条记录）、IPC 校验与脱敏 / 截断、前端会话上限与清空重置、强杀核心记 `core_unexpected_exit` 而 `stop_mihomo` 不记、诊断导出 `[崩溃与稳定性]`、日志页展示 / 展开 / 刷新 / 清空二次确认、`config` 重置保留 / `all` 重置清空、辅助模式不写日志、损坏数据库启动失败仅记 `startup_failure` 且重启后保留。`pnpm check:version`（0.1.0）、`pnpm typecheck`、`pnpm build` 通过；`cargo check --lib` 0 warning；`cargo test --lib` **372 passed / 0 failed**（基线 363 + 新增 9：`crash::tests`）。
+- **端到端发现并修复**：`main.tsx` `#root` 缺失时重复抛出导致一次启动失败记两条且无回退页；`lib.rs` 数据库打开失败返回 `setup` Err 触发 panic 多记一条 `rust_panic`（改为记录后退出码 1）。修复后重建安装包并重跑通过。
+- **清理与还原**：`cleanup-report.json` `ok:true`（`hashes=true backupCopy=true proxy=true run=true startupApproved=true userProcs=true`）；真实 Roaming 16 / 16 文件 SHA-256 一致、Local 完整、系统代理 5 项回基线、无安装 / 注册表 / 进程 / 端口残留、用户 Clash 进程未受影响。
+- **产物**（`E:/WorkBuddy/2026-12-22-16-51-19/package/`，已替换 P5-003 旧构建）：`LanBridge_0.1.0_x64-setup.exe` 22,874,925 B SHA-256 `9f9a8e2d10b5b1c38e892ce246db692f73cfe2ffc67376c1615e450a8be3c261`；`LanBridge_0.1.0_x64_zh-CN.msi` 33,251,328 B SHA-256 `e162a8d24d9af200b00fe4070bae9f606fa2725a002cb8036a05f96f4b03ef63`。GitHub Release `v0.1.0` 未改动（仍为 P5-003 构建；README 下载表保留其校验值并注明后续版本发布）。
+- **遗留**：I-011 保留（应用操作日志未实现）；崩溃日志覆盖边界（无原生崩溃 Dump / 辅助模式不写 / 前端限流丢弃不落盘 / 崩溃区块不自动轮询）；下一步 P5-005 配置迁移与升级兼容。
+
 ## 公开发布 v0.1.0 · 2026-12-28 · 仓库公开、MIT 许可、README 与发布脚本、GitHub Release
 
 - **范围**：仓库 `1005349377/LanBridge` 由 private 转 public；新增 `LICENSE`（MIT，Copyright 2026 LanBridge Contributors），`package.json` / `src-tauri/Cargo.toml` 加 `license = "MIT"`；README 重写为面向用户 + 开发者（下载与安装 / 0.1.0 哈希 / SmartScreen 提示 / 快速上手 / 页面说明 / 自动更新 / 已知限制 / 数据与隐私 / 开发与发布 / 目录结构 / 许可与第三方 / 免责声明）；`release-notes/v0.1.0.md`；`scripts/publish-release.mjs`（版本校验、安装包与清单签名、key id 校验、`latest.json` / `latest.json.sig`、GitHub Release 创建与资产上传、线上链路下载校验、`--replace` / `--core` / `--proxy` / `--extra-asset`）；`.gitignore` 增加 `dist-release/`。

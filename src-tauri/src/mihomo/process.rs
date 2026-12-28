@@ -742,6 +742,10 @@ fn finish_process(
     inner.started_at_ms = None;
     inner.secret = None;
     inner.last_exit = Some(info.clone());
+    // 崩溃与稳定性（P5-004）：核心非用户停止导致的退出写入崩溃日志（运行期数据目录未登记时不写）
+    if unexpected {
+        crate::crash::record_core_unexpected_exit(&info);
+    }
     info
 }
 

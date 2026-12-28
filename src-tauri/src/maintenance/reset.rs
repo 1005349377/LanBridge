@@ -229,6 +229,8 @@ pub fn reset_app_data(
                 cleanup(remove_file_if_exists(&working_dir.join(name)));
             }
             cleanup(remove_file_if_exists(&data_dir.join(PROXY_STATE_FILE)));
+            // 崩溃与稳定性记录（P5-004）：`all` 一并清空 `<app_data>/logs/crash.log*`
+            cleanup(remove_dir_if_exists(&data_dir.join(crate::crash::CRASH_DIR_NAME)));
         }
     }
     warnings.extend(cleanup_warnings);
@@ -518,6 +520,12 @@ mod tests {
         let traffic_day = 1_798_300_800_000u64;
         crate::database::traffic::add_traffic(&seed.db, traffic_day + 60_000, traffic_day, 12, 34)
             .expect("seed traffic");
+        fs::create_dir_all(seed.dir.join(crate::crash::CRASH_DIR_NAME)).expect("seed crash dir");
+        fs::write(
+            seed.dir.join(crate::crash::CRASH_DIR_NAME).join(crate::crash::CRASH_FILE_NAME),
+            "crash-log-sentinel\n",
+        )
+        .expect("seed crash log");
 
         let result = reset_app_data(
             &seed.paths,
@@ -604,6 +612,13 @@ mod tests {
         assert!(working_dir.join(crate::geodata::GEOIP_METADB_FILE).is_file());
         assert!(working_dir.join(crate::geodata::GEOSITE_DAT_FILE).is_file());
         assert!(seed.dir.join(PROXY_STATE_FILE).is_file());
+        assert!(
+            seed.dir
+                .join(crate::crash::CRASH_DIR_NAME)
+                .join(crate::crash::CRASH_FILE_NAME)
+                .is_file(),
+            "config 重置保留崩溃日志（与日志 / 缓存一致）"
+        );
 
         // 最小运行配置已安装：复用原 Secret、不再包含原配置节点，旧配置进入运行配置备份
         let runtime_text =
@@ -634,6 +649,12 @@ mod tests {
         let traffic_day = 1_798_300_800_000u64;
         crate::database::traffic::add_traffic(&seed.db, traffic_day + 60_000, traffic_day, 56, 78)
             .expect("seed traffic");
+        fs::create_dir_all(seed.dir.join(crate::crash::CRASH_DIR_NAME)).expect("seed crash dir");
+        fs::write(
+            seed.dir.join(crate::crash::CRASH_DIR_NAME).join(crate::crash::CRASH_FILE_NAME),
+            "crash-log-sentinel\n",
+        )
+        .expect("seed crash log");
 
         let result = reset_app_data(
             &seed.paths,
@@ -696,6 +717,10 @@ mod tests {
         assert!(!working_dir.join(elevated::HELPER_SPEC_FILE).exists());
         assert!(!working_dir.join(elevated::HELPER_STATUS_FILE).exists());
         assert!(!seed.dir.join(PROXY_STATE_FILE).exists());
+        assert!(
+            !seed.dir.join(crate::crash::CRASH_DIR_NAME).exists(),
+            "all 重置清空崩溃日志目录"
+        );
         // 内置 GeoData 保留
         assert!(working_dir.join(crate::geodata::GEOIP_METADB_FILE).is_file());
         assert!(working_dir.join(crate::geodata::GEOSITE_DAT_FILE).is_file());

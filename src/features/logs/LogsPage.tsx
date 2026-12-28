@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/common/PageHeader";
+import { CrashLogSection } from "@/features/logs/CrashLogSection";
 import { useMihomoLogs } from "@/hooks/use-mihomo-logs";
 import { cn } from "@/utils/cn";
 import { getErrorMessage } from "@/utils/error";
@@ -51,8 +52,8 @@ export function LogsPage() {
     <>
       <PageHeader
         title="日志"
-        description="Mihomo 核心进程的 stdout / stderr 实时输出。日志在 Rust 侧完成脱敏后写入内存缓冲并落盘，前端仅通过 IPC 读取。"
-        badge={<Badge variant="secondary">P1 · 核心日志</Badge>}
+        description="Mihomo 核心进程的 stdout / stderr 实时输出，以及本地崩溃与稳定性记录。核心日志与崩溃日志均在 Rust 侧完成脱敏后落盘，前端仅通过 IPC 读取。"
+        badge={<Badge variant="secondary">P1 · 核心日志 / P5 · 崩溃与稳定性</Badge>}
         actions={
           <>
             <Button
@@ -218,10 +219,14 @@ export function LogsPage() {
 
           <p className="text-xs leading-relaxed text-muted-foreground">
             当前仅采集 Mihomo 核心日志：单次会话内存缓冲上限 500 条，落盘文件超过 2 MB 自动轮转并保留
-            1 份历史文件。应用日志、操作日志、级别筛选、清空与导出将在后续阶段接入。
+            1 份历史文件。应用操作日志与级别筛选尚未实现；崩溃与稳定性记录见下方区块。
           </p>
         </CardContent>
       </Card>
+
+      <div className="mt-4">
+        <CrashLogSection />
+      </div>
     </>
   );
 }

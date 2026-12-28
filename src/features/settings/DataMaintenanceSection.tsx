@@ -1456,7 +1456,7 @@ export function DataMaintenanceSection() {
                   诊断信息导出
                 </h3>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  只读汇总应用 / 核心 / 端口与运行时 / 系统代理 / TUN / DNS 摘要 / 规则与配置统计 / 基础设置与托盘状态，以及最近 100 条核心日志，生成纯文本诊断报告；自动脱敏（用户目录显示为 %USERPROFILE%），不包含订阅 URL、凭据、Controller Secret、配置与规则原文，也不落盘。
+                  只读汇总应用 / 核心 / 端口与运行时 / 系统代理 / TUN / DNS 摘要 / 规则与配置统计 / 基础设置与托盘状态，以及最近 100 条核心日志与最近 10 条崩溃 / 稳定性摘要，生成纯文本诊断报告；自动脱敏（用户目录显示为 %USERPROFILE%），不包含订阅 URL、凭据、Controller Secret、配置与规则原文，也不落盘。
                 </p>
               </div>
 

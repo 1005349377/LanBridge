@@ -25,6 +25,8 @@
 //! `--installer-cleanup` 参数进入安装 / 升级 / 卸载清理辅助模式（P5-002：通知运行中实例正常退出、
 //! 兜底结束残留实例与核心、恢复系统代理并可选清理开机启动项，在创建 Tauri 应用前处理）；
 //! `--autostart` / `--minimized` 启动参数在创建应用前解析，启动后最小化主窗口（P3-005）。
+//! 崩溃与稳定性记录（P5-004）：安装 Rust panic hook，启动失败、核心异常退出与 WebView 前端未捕获
+//! 错误经脱敏后写入 `<app_data>/logs/crash.log`（512 KiB 轮转保留 1 份备份），诊断导出包含其摘要。
 
 use tauri::Manager;
 
@@ -33,6 +35,7 @@ mod chain;
 mod commands;
 mod connections;
 mod core;
+mod crash;
 mod database;
 mod dns;
 mod geodata;
@@ -50,7 +53,6 @@ mod update;
 
 use crate::basic::launch::LaunchOptions;
 use crate::basic::service::{resolve_close_action, BasicSettingsManager, CloseAction};
-use crate::core::error::AppError;
 use crate::database::Database;
 use crate::dns::diagnose::DnsDiagnosisStore;
 use crate::mihomo::elevated;
@@ -103,6 +105,10 @@ pub fn run() {
         std::process::exit(code);
     }
 
+    // 崩溃与稳定性（P5-004）：在主应用启动前安装 Rust panic hook（辅助模式不安装，
+    // 避免卸载清理 / 提权 helper 在卸载 / 签名验证场景写入用户数据目录）。
+    crash::install_panic_hook();
+
     // 业务启动参数：--autostart（开机启动，隐式最小化）/ --minimized（最小化启动）
     let launch_options = LaunchOptions::from_args(args.iter().cloned());
 
@@ -112,12 +118,29 @@ pub fn run() {
         .manage(TrafficManager::new())
         .setup(move |app| {
             // 数据目录解析或数据库初始化失败时直接中止启动并给出可读错误，
-            // 不静默回退到临时目录（避免用户数据与配置“消失”）。
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|err| AppError::Internal(format!("无法解析应用数据目录：{err}")))?;
-            let database = Database::open(&data_dir)?;
+            // 不静默回退到临时目录（避免用户数据与配置“消失”）；失败时写入启动失败记录（P5-004）。
+            // 记录后以退出码 1 结束进程，而不是向 Tauri 返回 setup 错误（那会触发 setup panic，
+            // 被 panic hook 再记为一条 rust_panic，导致同一次启动失败写入两条记录）。
+            let data_dir = match app.path().app_data_dir() {
+                Ok(dir) => dir,
+                Err(err) => {
+                    let message = format!("无法解析应用数据目录：{err}");
+                    crash::record_startup_failure_default("resolve_data_dir", &message);
+                    eprintln!("[lanbridge] 启动失败：{message}");
+                    std::process::exit(1);
+                }
+            };
+            // 登记运行期数据目录，供 panic hook / 核心异常退出 / 前端上报写入崩溃日志使用
+            crash::set_runtime_base_dir(data_dir.clone());
+            let database = match Database::open(&data_dir) {
+                Ok(database) => database,
+                Err(err) => {
+                    let message = format!("数据库初始化失败：{err}");
+                    crash::record_startup_failure(&data_dir, "open_database", &message);
+                    eprintln!("[lanbridge] 启动失败：{message}");
+                    std::process::exit(1);
+                }
+            };
             let paths = ProfilePaths::new(data_dir.clone());
 
             // 基础设置（P3-005）：加载关闭行为并记录本次启动参数；窗口关闭事件实时读取关闭行为
@@ -294,7 +317,10 @@ pub fn run() {
             commands::update::check_updates,
             commands::update::download_app_update,
             commands::update::install_app_update,
-            commands::update::download_core_update
+            commands::update::download_core_update,
+            commands::crash::get_crash_log_report,
+            commands::crash::report_frontend_crash,
+            commands::crash::clear_crash_log
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");
