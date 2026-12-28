@@ -4,6 +4,18 @@
 
 ---
 
+## P5-006 · 2026-12-29 · 安全审查
+
+- **任务卡**：`.agent/tasks/P5-006-security-review.md`；**审查报告**：`.agent/security-review.md`（副本 `E:/WorkBuddy/2026-12-22-16-51-19/p5-006/security-review.md`）
+- **范围**：
+  - 修复：`src-tauri/capabilities/default.json` 由 `core:default` 收窄为 `["core:event:allow-listen", "core:event:allow-unlisten"]`；`src-tauri/src/update/manifest.rs` 新增 `redirect_policy()` / `validate_redirect_target`（≤5 次重定向，仅 HTTPS 或回环 HTTP）、`is_safe_version_text`（`[A-Za-z0-9.+-]`、≤64）并接入 `validate_version_string` 与 `CoreRelease::validate`；`src-tauri/tauri.conf.json` 生产 `csp` 增补 `object-src 'none'` / `base-uri 'self'` / `frame-ancestors 'none'`。
+  - 审计（只读）：81 IPC 命令与入参校验、无插件、`withGlobalTauri=false`、生产 CSP 响应头与脚本注入拦截、DPAPI 凭据与引用名白名单、`sanitize_log_line` 与崩溃 / 诊断脱敏、文件 / 路径校验、更新签名 / 哈希 / 密钥管理、系统代理与提权 helper、安装器清理、依赖审计（pnpm / Cargo.lock→OSV）、Git 工作树与历史密钥扫描。
+  - 文档：`.agent/security-review.md`（新增）、`README.md`「安全审查」小节、`architecture.md` 安全配置、`decisions.md` D-051、`issues.md` I-041 ~ I-043。
+- **验证**：真实运行冒烟 **8 / 8 通过、0 控制台错误、`restore.ok=true`**（`p5-006/smoke-report.json` / `logs/smoke-round3.log`）：全新数据启动、`plugin:event|listen` / `plugin:event|unlisten` 可用、`plugin:window|is_fullscreen` / `window|minimize` / `path|resolve_directory` / `app|version` 均 `not allowed by ACL`、自定义 IPC（`get_update_state` / `get_maintenance_state`）正常、CSP 响应头含 `default-src 'self'` / `script-src 'self' 'sha256-…'` / `object-src 'none'` / `base-uri 'self'` / `frame-ancestors 'none'` 且无 `unsafe-eval`、内联 / data: 脚本被拦截、标记 `dataVersion=1` / `schemaVersion=5` / `appVersion=0.1.0`、无 `crash.log`、系统代理不变；真实 AppData 备份 → 暂存 → 还原并核对（Roaming 15 / 15 哈希一致、Local 1036 文件数一致、无残留进程 / 端口 / 安装目录）。
+- **基线**：`pnpm audit` 全量 174 包 **0 漏洞**（生产 89 包 0）；Cargo.lock 442 包 → OSV **1 条 informational**（`RUSTSEC-2024-0449` `unsafe-libyaml 0.2.11` unmaintained，经 `serde_yaml_ng 0.10.0`）；`cargo check --lib` 0 warning；`cargo test --lib` **386 passed / 0 failed**（新增 2：`update::manifest::tests::rejects_version_tokens_with_path_or_unusual_characters`、`redirect_targets_must_stay_https_or_loopback`；首轮 384 passed / 2 failed 为既有偶发 I-019，重跑通过）；`pnpm check:version` / `typecheck` / `build` 通过；`pnpm tauri build` exit 0。
+- **产物**：新安装包 `LanBridge_0.1.0_x64-setup.exe` 22,897,827 B SHA-256 `6cb30a46342188214e0091909b85901eadab3b2d8d51d00bdd9ce777bc8576f0`；`LanBridge_0.1.0_x64_zh-CN.msi` 33,275,904 B SHA-256 `a567f5d0840db8004bf651b326030dabda072368d2b92bbf3418e05b4415f92b`；同步 `p5-006/install/` 与 `package/`；GitHub Release `v0.1.0` 未改动。
+- **遗留**：I-041（`unsafe-libyaml` 未维护公告，接受，后续评估替换）、I-042（订阅 `http://` 明文令牌边界，接受并文档化）、I-043（未做 Authenticode 签名）；未重新执行 P5-005 的 39 项安装级端到端（相关逻辑未改动）；下一步 P5 整体验收。
+
 ## P5-005 · 2026-12-28 · 配置迁移与升级兼容
 
 - **任务卡**：`.agent/tasks/P5-005-config-migration.md`

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "LanBridge 主窗口最小权限能力：仅允许核心 IPC 与事件监听，不开放 Shell / 文件系统 / HTTP 等插件权限。",
+  "description": "LanBridge 主窗口最小权限能力（P5-006）：仅开放前端实际使用的事件监听与取消监听（core:event:allow-listen / allow-unlisten）；不开放窗口 / WebView / 路径 / 菜单 / 托盘 / 资源 / 图片与任何插件权限。业务操作全部经应用自定义 IPC 命令完成，命令内部校验参数与路径。",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

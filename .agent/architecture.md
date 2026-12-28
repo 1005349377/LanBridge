@@ -328,8 +328,8 @@ src-tauri/
 
 ### 安全配置
 
-- `capabilities/default.json`：仅 `core:default`，不开放 shell / fs / http 等插件权限；无 `tauri-plugin-opener`。
-- `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；窗口 label `main`。
+- `capabilities/default.json`：仅 `["core:event:allow-listen", "core:event:allow-unlisten"]`（P5-006 前为 `core:default`）；不开放 window / webview / path / app / image / resources / menu / tray 等 core 权限与 shell / fs / http 等插件权限；无 `tauri-plugin-opener`、无任何 `tauri-plugin-*` 依赖；`withGlobalTauri` 未开启（`window.__TAURI__` 不暴露，前端只用 `@tauri-apps/api/core` 与 `event`）。
+- `tauri.conf.json`：`app.security.csp` 与 `devCsp` 均显式配置；生产 `csp` 为 `default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost`（Tauri 构建期注入 `script-src 'self' 'sha256-…'` 启动脚本哈希，无 `unsafe-eval`、脚本无 `unsafe-inline`）；窗口 label `main`。
 - 依赖：`tauri 2`（P3-006 启用 `tray-icon` / `image-png` features 以创建原生托盘与嵌入图标）、`serde`、`serde_json`、`thiserror 2`、`tokio 1`、`sha2 0.10`、`getrandom 0.2`、`reqwest 0.12`（`default-features = false`，`json` + `rustls-tls` + `system-proxy`，P1-004 起用于 Controller API / P2-002 用于订阅下载，见 D-006、D-011、D-021、D-024）、`rusqlite 0.44`（`bundled`，内置 SQLite，P2-001 起）、`uuid 1.30`（`v4`，P2-001 起）、`serde_yaml_ng 0.10`（有序 YAML 解析 / 输出，P2-002 起）、`windows-sys 0.101`（仅 Windows：DPAPI / LocalFree，P2-002 起；P2-004 增加 `Win32_System_Registry` / `Win32_Networking_WinInet`；P1-006 增加 `Win32_System_JobObjects` / `Win32_System_Threading`；P3-003 增加 `Win32_System_Diagnostics_ToolHelp`；P3-004 增加 `Win32_UI_Shell` / `Win32_NetworkManagement_IpHelper` / `Win32_NetworkManagement_Ndis` / `Win32_Networking_WinSock` / `Win32_UI_WindowsAndMessaging` 等）；未引入 `tauri-plugin-sql`。
 
 ## 4. 数据流（P0 示例：后端状态展示）

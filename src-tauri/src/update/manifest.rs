@@ -105,6 +105,9 @@ impl CoreRelease {
         if self.version.trim().is_empty() || self.version.chars().any(char::is_whitespace) {
             return Err("核心版本号无效".to_string());
         }
+        if !is_safe_version_text(&self.version) {
+            return Err("核心版本号包含不支持的字符或过长".to_string());
+        }
         if !is_sha256_hex(&self.sha256) {
             return Err("核心更新 SHA-256 格式无效".to_string());
         }
@@ -134,11 +137,27 @@ pub fn parse_manifest(raw: &[u8]) -> Result<UpdateManifest, String> {
     Ok(manifest)
 }
 
-/// 清单版本号必须是 `数字[.数字]*` 形式（允许可选的 `v` 前缀）。
+/// 版本号文本白名单：仅允许 ASCII 字母、数字与 `.` / `-` / `+`，长度不超过 64。
+///
+/// 版本号会被用于更新暂存文件名与界面展示，白名单可避免清单中的异常字符（如路径分隔符）
+/// 出现在本地路径中（纵深防御；清单本身已由 Minisign 签名校验）。
+pub fn is_safe_version_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 64
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '+'))
+}
+
+/// 清单版本号必须是 `数字[.数字]*` 形式（允许可选的 `v` 前缀），且只能包含白名单字符。
 fn validate_version_string(version: &str) -> Result<(), String> {
     let trimmed = version.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return Err("版本号为空或包含空白".to_string());
+    }
+    if !is_safe_version_text(trimmed) {
+        return Err(format!("版本号包含不支持的字符或过长：{trimmed}"));
     }
     if parse_version(trimmed).is_none() {
         return Err(format!("版本号无法解析：{trimmed}"));
@@ -227,11 +246,36 @@ pub fn asset_file_name(raw_url: &str, version: &str) -> String {
     }
 }
 
+/// 校验更新重定向目标：仅允许 HTTPS，或本机回环 HTTP（便于自建 / 测试）；
+/// 其它情况（HTTPS → 远程 HTTP 降级、file / ftp 等协议）一律拒绝（P5-006）。
+pub fn validate_redirect_target(url: &Url) -> Result<(), String> {
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if is_loopback_host(url) => Ok(()),
+        "http" => Err("更新地址重定向到非 HTTPS 地址，已拒绝".to_string()),
+        _ => Err("更新地址重定向到不支持的协议，已拒绝".to_string()),
+    }
+}
+
+/// 更新请求重定向策略：最多 [`MAX_REDIRECTS`] 次，且每次重定向目标必须通过
+/// [`validate_redirect_target`]（防止清单 / 安装包下载被重定向降级为明文 HTTP）。
+fn redirect_policy() -> Policy {
+    Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error("重定向次数超过上限");
+        }
+        if let Err(message) = validate_redirect_target(attempt.url()) {
+            return attempt.error(message);
+        }
+        attempt.follow()
+    })
+}
+
 /// 构造更新请求客户端：限制重定向与超时；本机回环地址强制直连（绕过系统 / 环境代理），
 /// 其它地址沿用系统代理设置，不关闭证书校验。
 pub fn build_client(url: &Url, total_timeout: Duration) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
-        .redirect(Policy::limited(MAX_REDIRECTS))
+        .redirect(redirect_policy())
         .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(total_timeout)
         .user_agent(format!("LanBridge/{}", env!("CARGO_PKG_VERSION")));
@@ -364,5 +408,55 @@ mod tests {
         assert!(build_client(&url, Duration::from_secs(5)).is_ok());
         let remote = validate_url("https://example.com/latest.json").unwrap();
         assert!(build_client(&remote, Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn rejects_version_tokens_with_path_or_unusual_characters() {
+        // 正常版本号（含 v 前缀、预发布 / 构建后缀）仍可解析
+        let ok = parse(
+            r#"{"version":"v0.1.1-rc.1+build.7","platforms":{}}"#,
+        )
+        .expect("合法版本号应解析成功");
+        assert_eq!(ok.version, "v0.1.1-rc.1+build.7");
+
+        // 路径分隔符 / 冒号 / 空格 / 过长版本号必须被拒绝（避免进入暂存文件名）
+        for bad in [
+            "0.1.1-../../evil",
+            "0.1.1\\\\..\\\\evil",
+            "0.1.1:stream",
+            "0.1.1 beta",
+            &format!("0.1.1-{}", "a".repeat(80)),
+        ] {
+            let raw = format!(r#"{{"version":"{bad}","platforms":{{}}}}"#);
+            assert!(
+                parse(&raw).is_err(),
+                "异常版本号应被拒绝：{bad}"
+            );
+        }
+
+        // 核心版本号同样走白名单
+        let core = CoreRelease {
+            version: "v1.19.36/../x".into(),
+            notes: None,
+            urls: vec!["https://example.com/core.exe".into()],
+            sha256: "c".repeat(64),
+            size: None,
+        };
+        assert!(core.validate().is_err(), "异常核心版本号应被拒绝");
+    }
+
+    #[test]
+    fn redirect_targets_must_stay_https_or_loopback() {
+        assert!(validate_redirect_target(&Url::parse("https://github.com/x").unwrap()).is_ok());
+        assert!(validate_redirect_target(&Url::parse("https://release-assets.example/x").unwrap()).is_ok());
+        assert!(validate_redirect_target(&Url::parse("http://127.0.0.1:18080/x").unwrap()).is_ok());
+        assert!(validate_redirect_target(&Url::parse("http://localhost:18080/x").unwrap()).is_ok());
+        assert!(validate_redirect_target(&Url::parse("http://[::1]:18080/x").unwrap()).is_ok());
+
+        let downgrade = validate_redirect_target(&Url::parse("http://example.com/x").unwrap()).unwrap_err();
+        assert!(downgrade.contains("HTTPS"), "应说明拒绝原因：{downgrade}");
+        assert!(validate_redirect_target(&Url::parse("ftp://example.com/x").unwrap()).is_err());
+        assert!(validate_redirect_target(&Url::parse("file:///C:/x.exe").unwrap()).is_err());
+        assert!(validate_redirect_target(&Url::parse("http://127.0.0.1.evil.com/x").unwrap()).is_err());
     }
 }
