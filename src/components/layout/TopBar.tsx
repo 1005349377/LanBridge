@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
   ArrowDown,
   ArrowUp,
   CircleAlert,
   CircleCheck,
+  Download,
   LoaderCircle,
   Moon,
   PanelLeftClose,
@@ -17,6 +18,7 @@ import { Separator } from "@/components/ui/separator";
 import { findNavItem } from "@/components/layout/nav-items";
 import { useAppInfo } from "@/hooks/use-app-info";
 import { useTheme } from "@/hooks/use-theme";
+import { useUpdateState } from "@/hooks/use-update";
 import { useTrafficState } from "@/hooks/use-traffic";
 import { useAppStore } from "@/stores/app-store";
 import { cn } from "@/utils/cn";
@@ -71,6 +73,7 @@ export function TopBar() {
       <div className="flex items-center gap-1.5">
         <TrafficIndicator />
         <BackendStatus />
+        <UpdateEntry />
         <Button
           variant="ghost"
           size="icon"
@@ -83,6 +86,48 @@ export function TopBar() {
         </Button>
       </div>
     </header>
+  );
+}
+
+/** 顶栏更新入口：轮询 / 订阅更新状态，发现可用更新时显示角标，点击进入设置页更新区块 */
+function UpdateEntry() {
+  const navigate = useNavigate();
+  const { data } = useUpdateState();
+  const app = data?.app;
+  const core = data?.core;
+  const hasUpdate = app
+    ? app.phase === "available" || app.phase === "ready" || core?.phase === "available"
+    : false;
+  const busy = app
+    ? ["checking", "downloading", "verifying", "installing"].includes(app.phase) ||
+      (core != null && ["downloading", "verifying", "installing"].includes(core.phase))
+    : false;
+  const title = hasUpdate
+    ? "发现可用更新，前往设置查看"
+    : "检查更新（设置 · 应用与核心更新）";
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="relative size-8 text-muted-foreground hover:text-foreground"
+      onClick={() => navigate("/settings")}
+      aria-label="关于与更新"
+      title={title}
+      data-testid="topbar-update-entry"
+    >
+      {busy ? (
+        <LoaderCircle className="size-4 animate-spin" aria-hidden />
+      ) : (
+        <Download className="size-4" aria-hidden />
+      )}
+      {hasUpdate && (
+        <span
+          data-testid="topbar-update-dot"
+          className="absolute top-1 right-1 size-2 rounded-full bg-status-warning"
+          aria-hidden
+        />
+      )}
+    </Button>
   );
 }
 

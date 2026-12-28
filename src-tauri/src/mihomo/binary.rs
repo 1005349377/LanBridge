@@ -1,15 +1,18 @@
 //! Mihomo 核心二进制定位、完整性校验与版本探测。
 //!
 //! 设计要点：
-//! - 版本与 SHA-256 在代码中固定，升级核心必须同步更新下方常量与 `.agent` 文档；
+//! - 版本与 SHA-256 在代码中固定（`EXPECTED_VERSION` / `EXPECTED_SHA256`），升级核心必须同步更新常量与 `.agent` 文档；
+//! - 通过在线核心更新（P5-003）替换核心后，经校验的 `版本 + SHA-256` 记录在应用数据目录的
+//!   `core_state.json`（带当前应用版本绑定，应用升级后自动失效并回到随包固定值）；
 //! - 校验不通过的二进制绝不执行（避免运行被篡改的核心）；
-//! - 探测结果在进程生命周期内缓存（二进制不会在运行时替换；后续核心更新任务需提供缓存失效入口）。
+//! - 探测结果在进程生命周期内缓存；核心文件被替换 / 回滚后由 `invalidate_core_cache` 失效。
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::RwLock;
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::models::mihomo::{MihomoCoreInfo, MihomoCoreStatus};
@@ -25,12 +28,94 @@ pub const RELEASE_URL: &str =
 pub const SIDECAR_FILE_NAME: &str = "mihomo-x86_64-pc-windows-msvc.exe";
 /// 打包后 Windows 侧 Tauri 会将 externalBin 重命名为不带 triple 的名称并与主程序同目录。
 pub const BUNDLED_FILE_NAME: &str = "mihomo.exe";
+/// 在线核心更新记录文件名（位于应用数据目录；仅记录经校验的期望版本与 SHA-256）。
+pub const CORE_STATE_FILE: &str = "core_state.json";
 
-static CORE_INFO: OnceLock<MihomoCoreInfo> = OnceLock::new();
+static CORE_INFO: RwLock<Option<MihomoCoreInfo>> = RwLock::new(None);
+
+/// 在线核心更新记录：记录已通过校验的核心版本与 SHA-256，并与当前应用版本绑定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreStateOverride {
+    pub version: String,
+    pub sha256: String,
+    /// 写入该记录时的应用版本；应用升级后记录自动失效（随包核心重新作为基准）
+    pub app_version: String,
+}
 
 /// 返回核心信息（进程内缓存）。
 pub fn inspect_core() -> MihomoCoreInfo {
-    CORE_INFO.get_or_init(inspect_core_inner).clone()
+    if let Ok(guard) = CORE_INFO.read() {
+        if let Some(info) = guard.as_ref() {
+            return info.clone();
+        }
+    }
+    let info = inspect_core_inner();
+    if let Ok(mut guard) = CORE_INFO.write() {
+        *guard = Some(info.clone());
+    }
+    info
+}
+
+/// 清空核心探测缓存（核心文件被在线更新 / 回滚后调用）。
+pub fn invalidate_core_cache() {
+    if let Ok(mut guard) = CORE_INFO.write() {
+        *guard = None;
+    }
+}
+
+fn is_valid_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// 计算生效的期望值：仅当记录绑定当前应用版本、版本号合法且 SHA-256 为 64 位十六进制时采用。
+fn effective_expectation(record: Option<&CoreStateOverride>) -> (String, String) {
+    match record {
+        Some(record)
+            if record.app_version == env!("CARGO_PKG_VERSION")
+                && !record.version.trim().is_empty()
+                && !record.version.chars().any(char::is_whitespace)
+                && is_valid_sha256(&record.sha256) =>
+        {
+            (record.version.clone(), record.sha256.to_ascii_lowercase())
+        }
+        _ => (EXPECTED_VERSION.to_string(), EXPECTED_SHA256.to_string()),
+    }
+}
+
+/// 读取并校验应用数据目录中的核心更新记录；文件缺失、损坏或绑定版本不匹配时返回 `None`。
+pub fn load_core_override(data_dir: &Path) -> Option<CoreStateOverride> {
+    let raw = std::fs::read_to_string(data_dir.join(CORE_STATE_FILE)).ok()?;
+    let record: CoreStateOverride = serde_json::from_str(&raw).ok()?;
+    let (version, sha256) = effective_expectation(Some(&record));
+    if version == record.version && sha256.eq_ignore_ascii_case(&record.sha256) {
+        Some(CoreStateOverride {
+            version,
+            sha256,
+            app_version: record.app_version,
+        })
+    } else {
+        None
+    }
+}
+
+/// 写入核心更新记录（原子替换）；调用方应先完成候选核心的 SHA-256 与版本校验。
+pub fn save_core_override(data_dir: &Path, version: &str, sha256: &str) -> std::io::Result<()> {
+    let record = CoreStateOverride {
+        version: version.to_string(),
+        sha256: sha256.to_ascii_lowercase(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+    };
+    std::fs::create_dir_all(data_dir)?;
+    let body = serde_json::to_vec_pretty(&record).map_err(std::io::Error::other)?;
+    let temp = data_dir.join(format!("{CORE_STATE_FILE}.tmp"));
+    std::fs::write(&temp, body)?;
+    std::fs::rename(&temp, data_dir.join(CORE_STATE_FILE))
+}
+
+/// 删除核心更新记录（回滚到随包核心时调用）。
+pub fn clear_core_override(data_dir: &Path) {
+    let _ = std::fs::remove_file(data_dir.join(CORE_STATE_FILE));
 }
 
 /// 按优先级定位 Sidecar 二进制：
@@ -86,10 +171,18 @@ pub(crate) fn hidden_command<S: AsRef<OsStr>>(program: S, args: &[&str]) -> Comm
 }
 
 fn inspect_core_inner() -> MihomoCoreInfo {
+    let override_record =
+        crate::core::paths::default_app_data_dir().and_then(|dir| load_core_override(&dir));
+    inspect_core_resolved(override_record.as_ref())
+}
+
+/// 按显式提供（或缺失）的核心更新记录执行探测；拆出便于单测覆盖期望值选择逻辑。
+fn inspect_core_resolved(override_record: Option<&CoreStateOverride>) -> MihomoCoreInfo {
+    let (expected_version, expected_sha256) = effective_expectation(override_record);
     let base = || MihomoCoreInfo {
         status: MihomoCoreStatus::Missing,
         available: false,
-        expected_version: EXPECTED_VERSION.to_string(),
+        expected_version: expected_version.clone(),
         version: None,
         version_line: None,
         tags: None,
@@ -124,16 +217,16 @@ fn inspect_core_inner() -> MihomoCoreInfo {
         }
     };
 
-    let checksum_ok = sha256.eq_ignore_ascii_case(EXPECTED_SHA256);
+    let checksum_ok = sha256.eq_ignore_ascii_case(&expected_sha256);
     if !checksum_ok {
         return MihomoCoreInfo {
             status: MihomoCoreStatus::ChecksumMismatch,
             path: Some(path_display),
             binary_size_bytes: Some(size),
             sha256: Some(sha256),
-            message: Some(
-                "核心文件 SHA-256 与项目固定值不一致，出于安全考虑未执行该文件；请重新获取官方二进制".into(),
-            ),
+            message: Some(format!(
+                "核心文件 SHA-256 与期望值（{expected_sha256}）不一致，出于安全考虑未执行该文件；请重新获取官方二进制"
+            )),
             ..base()
         };
     }
@@ -191,7 +284,7 @@ fn inspect_core_inner() -> MihomoCoreInfo {
         };
     };
 
-    if parsed.version != EXPECTED_VERSION {
+    if parsed.version != expected_version {
         return MihomoCoreInfo {
             status: MihomoCoreStatus::VersionMismatch,
             path: Some(path_display),
@@ -202,7 +295,7 @@ fn inspect_core_inner() -> MihomoCoreInfo {
             version_line: Some(parsed.version_line),
             tags: parsed.tags,
             message: Some(format!(
-                "核心版本与项目固定版本不一致（预期 {EXPECTED_VERSION}）"
+                "核心版本与期望版本不一致（预期 {expected_version}）"
             )),
             ..base()
         };
@@ -264,6 +357,32 @@ fn first_non_empty_line(text: &str) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(str::to_string)
+}
+
+/// 对候选核心文件执行 `-v` 版本探测并解析版本号（不修改任何状态；用于核心在线更新前校验）。
+///
+/// 失败返回可读原因（不含输出中的潜在敏感内容以外的信息；`mihomo -v` 输出仅含版本与平台）。
+pub fn probe_binary_version(path: &Path) -> Result<String, String> {
+    let output = hidden_command(path, &["-v"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|err| format!("无法执行版本探测：{err}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        let detail = first_non_empty_line(&stderr)
+            .or_else(|| first_non_empty_line(&stdout))
+            .unwrap_or_else(|| "无输出".to_string());
+        return Err(format!(
+            "版本探测失败（退出码 {}）：{detail}",
+            output.status.code().map_or_else(|| "未知".into(), |code| code.to_string())
+        ));
+    }
+    let parsed = parse_version_output(&stdout)
+        .or_else(|| parse_version_output(&stderr))
+        .ok_or_else(|| "无法从 `mihomo -v` 输出中解析版本号".to_string())?;
+    Ok(parsed.version)
 }
 
 /// 流式计算文件 SHA-256 并返回（十六进制摘要, 字节数）。
@@ -347,7 +466,8 @@ mod tests {
 
     #[test]
     fn bundled_sidecar_is_ready() {
-        let info = inspect_core();
+        // 显式传 None，避免受本机 AppData 中可能存在的核心更新记录影响
+        let info = inspect_core_resolved(None);
         assert_eq!(
             info.status,
             MihomoCoreStatus::Ready,
@@ -358,5 +478,68 @@ mod tests {
         assert_eq!(info.version.as_deref(), Some(EXPECTED_VERSION));
         assert!(info.checksum_ok);
         assert!(info.path.is_some());
+    }
+
+    #[test]
+    fn effective_expectation_only_accepts_valid_current_app_override() {
+        // 无记录 → 项目固定值
+        let (version, sha) = effective_expectation(None);
+        assert_eq!(version, EXPECTED_VERSION);
+        assert_eq!(sha, EXPECTED_SHA256);
+
+        // 合法记录（绑定当前应用版本）→ 采用记录
+        let valid_sha = "A".repeat(64);
+        let record = CoreStateOverride {
+            version: "v1.19.36".into(),
+            sha256: valid_sha.clone(),
+            app_version: env!("CARGO_PKG_VERSION").into(),
+        };
+        let (version, sha) = effective_expectation(Some(&record));
+        assert_eq!(version, "v1.19.36");
+        assert_eq!(sha, valid_sha.to_ascii_lowercase());
+
+        // 应用版本不匹配（应用升级后旧记录失效）→ 回到固定值
+        let stale = CoreStateOverride {
+            app_version: "0.0.1".into(),
+            ..record.clone()
+        };
+        assert_eq!(effective_expectation(Some(&stale)).0, EXPECTED_VERSION);
+
+        // SHA-256 非法 / 版本含空白 → 回到固定值
+        let bad_sha = CoreStateOverride {
+            sha256: "not-a-sha".into(),
+            ..record.clone()
+        };
+        assert_eq!(effective_expectation(Some(&bad_sha)).1, EXPECTED_SHA256);
+        let bad_version = CoreStateOverride {
+            version: "v1.19.36 beta".into(),
+            ..record
+        };
+        assert_eq!(effective_expectation(Some(&bad_version)).0, EXPECTED_VERSION);
+    }
+
+    #[test]
+    fn core_override_round_trips_and_is_scoped_to_data_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "lanbridge-core-override-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(load_core_override(&dir).is_none());
+
+        let sha = "b".repeat(64);
+        save_core_override(&dir, "v1.19.36", &sha).expect("写入核心更新记录失败");
+        let loaded = load_core_override(&dir).expect("应读取到核心更新记录");
+        assert_eq!(loaded.version, "v1.19.36");
+        assert_eq!(loaded.sha256, sha);
+        assert_eq!(loaded.app_version, env!("CARGO_PKG_VERSION"));
+
+        // 损坏文件视为无记录，不阻断核心探测
+        std::fs::write(dir.join(CORE_STATE_FILE), b"{broken").expect("写入损坏记录失败");
+        assert!(load_core_override(&dir).is_none());
+
+        clear_core_override(&dir);
+        assert!(!dir.join(CORE_STATE_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -49,6 +49,7 @@ import type {
 } from "@/types/chain";
 import type { ConnectionsState } from "@/types/connections";
 import type { TrafficState } from "@/types/traffic";
+import type { UpdateSettings, UpdateState } from "@/types/update";
 import type {
   AppResetResult,
   ConfigBackupCreateResult,
@@ -516,4 +517,36 @@ export async function closeConnection(id: string): Promise<void> {
 /** 查询流量统计状态：实时上下行速率、本次核心累计、今日累计与最近 30 分钟汇总（只读） */
 export function getTrafficState(): Promise<TrafficState> {
   return call<TrafficState>("get_traffic_state");
+}
+
+/* ------------------------------ 自动更新（update，P5-003） ------------------------------ */
+
+/** 查询应用与核心更新状态（只读） */
+export function getUpdateState(): Promise<UpdateState> {
+  return call<UpdateState>("get_update_state");
+}
+
+/** 保存更新设置（更新端点与启动自动检查） */
+export function saveUpdateSettings(settings: UpdateSettings): Promise<UpdateState> {
+  return call<UpdateState>("save_update_settings", { settings });
+}
+
+/** 检查应用与核心更新（获取并验证签名清单） */
+export function checkUpdates(): Promise<UpdateState> {
+  return call<UpdateState>("check_updates");
+}
+
+/** 下载应用更新包并校验（大小 / SHA-256 / 签名） */
+export function downloadAppUpdate(): Promise<UpdateState> {
+  return call<UpdateState>("download_app_update");
+}
+
+/** 安装已校验的应用更新（启动安装程序并退出重启） */
+export function installAppUpdate(): Promise<UpdateState> {
+  return call<UpdateState>("install_app_update");
+}
+
+/** 下载核心更新（镜像回退 + SHA-256 + 版本探测 + 替换 / 回滚） */
+export function downloadCoreUpdate(): Promise<UpdateState> {
+  return call<UpdateState>("download_core_update");
 }

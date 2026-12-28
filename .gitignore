@@ -25,3 +25,7 @@ dist-ssr
 
 # Mihomo sidecar 二进制不入库，使用 scripts/fetch-mihomo.ps1 下载
 src-tauri/binaries/*.exe
+
+# 更新签名私钥不入库（仅公钥 src-tauri/keys/updater.pubkey 入库）
+src-tauri/keys/*.key
+*.key.sig

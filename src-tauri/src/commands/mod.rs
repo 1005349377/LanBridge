@@ -19,3 +19,4 @@ pub mod system;
 pub mod traffic;
 pub mod tray;
 pub mod tun;
+pub mod update;

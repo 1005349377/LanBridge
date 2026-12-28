@@ -4,6 +4,20 @@
 
 ---
 
+## P5-003 · 2026-12-28 · 自动更新（应用 + 核心）与完整性校验
+
+- **任务卡**：`.agent/tasks/P5-003-auto-update.md`
+- **范围**：
+  - 新增 `src-tauri/src/update/{mod.rs,manifest.rs,verify.rs,core_update.rs}`：Minisign 验签（公钥 `src-tauri/keys/updater.pubkey` 入库，私钥离线不入库）；签名清单 `latest.json` + 同址 `.sig`（仅 HTTPS、回环允许 HTTP 且 `no_proxy`，`{version, notes?, pubDate?, platforms: {"windows-x86_64": {url, signature, sha256?, size?}}, core?: {version, notes?, urls[], sha256, size?}}`）；设置持久化 `update_settings`（`endpoint` 默认 GitHub Releases `latest.json`、`autoCheck` 默认 false，启动延迟约 6 s 自动检查）；`check_updates`（验签 / 解析 / 比较，失败时核心阶段置 Error）；`download_app_update`（`updates\app\*.part` → rename、进度事件 `update://state`、上限 1 GiB、大小 + SHA-256 + 签名校验、失败清理暂存、同文件幂等）；`install_app_update`（再次校验后 `spawn <file> /S /UPDATE /R`、等待退出码、成功延时退出、非 0 → Error）；`download_core_update`（`core.urls` 镜像回退并汇总逐镜像原因、大小 + SHA-256 + `probe_binary_version`、替换前清 TUN / 恢复代理 / 停核心、`.p5-003.new` / `.p5-003.bak` 原子替换、`core_state.json {version, sha256, appVersion}`、重检不通过则回滚并清 override、成功重启核心）；启动清理遗留 `updates/`（`cleanup_stale_staging`）。
+  - `mihomo/binary.rs`：核心 override（`core_state.json`）仅当 `appVersion == CARGO_PKG_VERSION` 生效；哈希不符时 `inspect_core_resolved` 早退为 `checksum_mismatch`（`checksumOk=false`、`available=false`、`version=null`、不执行该文件）；`probe_binary_version`；新增 2 项单测。
+  - `models/update.rs`、`commands/update.rs`（6 命令，共 78 命令）、`core/paths.rs`、`AppError::Update`（「更新错误：…」）、`lib.rs`（设置加载、启动清理、`UpdateManager`、自动检查、命令注册）、`src-tauri/keys/updater.pubkey`、`src-tauri/tests/fixtures/update/*`、`.gitignore`（忽略 `src-tauri/keys/*.key`、`*.key.sig`）。
+  - 前端：`types/update.ts`、`services/tauri.ts`（6 函数）、`hooks/use-update.ts`、`features/settings/AppUpdateSection.tsx`（更新源 / 自动检查、应用更新卡片、核心更新卡片、进度、错误提示、守卫按钮）、`SettingsPage.tsx`、`TopBar.tsx`（更新入口与提示点）。
+  - 决策 D-047；问题 I-006 关闭，新增 I-036。
+- **验证**：真实端到端 **49 / 49 通过、0 控制台错误、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-003/results.json`、`logs/e2e.log`）：签名清单拒绝（错密钥 / 篡改签名 / 畸形 JSON / 缺平台 / 无核心）、应用更新（SHA / 签名 / 大小不符、进度、幂等、下载后篡改 / 删除被拒）、真实 NSIS 升级 0.1.0 → 0.1.1（代理恢复、配置与 DB 保留、新版本清理暂存）、核心镜像回退（404 / 坏哈希 / 截断）、版本探测不符放弃、正常核心更新落盘 + override + 核心重启、跨重启持久、`appVersion` 变更后 `checksum_mismatch` 不执行、自动检查。`pnpm check:version`（0.1.0）、`pnpm typecheck`、`pnpm build` 通过；`cargo check --lib` 0 warning；`cargo test --lib` **363 passed / 0 failed**（基线 342 + 新增 21）。
+- **清理与还原**：`cleanup-report.json` `ok:true`；真实 Roaming 16 / 16 文件 SHA-256 与清单一致、Local 完整、备份副本完整；系统代理 5 项回基线、Run / StartupApproved / 卸载项 / `Software\LanBridge` / 快捷方式 / 安装目录无残留；无 `lanbridge` / `mihomo` 进程与测试端口占用；用户 Clash 进程未受影响。
+- **产物**（`E:/WorkBuddy/2026-12-22-16-51-19/package/`，已替换 P5-002 旧构建）：`LanBridge_0.1.0_x64-setup.exe` 22,866,767 B SHA-256 `3ee8cbbb5b05056e45b952fb27d0c62eb4a3a9e67015f016bef637853ddb19b4`；`LanBridge_0.1.0_x64_zh-CN.msi` 33,222,656 B SHA-256 `eb1e5383a269c17ce6d1f564353badd7ddef36b03a0a4cd1062c3322f739220f`；0.1.1 测试包仅留验收目录 `p5-003/pkgs/011/`。
+- **遗留**：I-036（核心在线更新 override 绑定应用版本，应用升级后需再次执行核心更新或随包收录该核心）；无 Authenticode 代码签名（承 P5-001 边界，P5-006 审查）；下一步 P5-004 崩溃日志与稳定诊断。
+
 ## P5-002 · 2026-12-28 · 安装 / 升级 / 卸载生命周期
 
 - **任务卡**：`.agent/tasks/P5-002-install-lifecycle.md`

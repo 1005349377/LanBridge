@@ -72,6 +72,10 @@ pub enum AppError {
     #[error("系统错误：{0}")]
     System(String),
 
+    /// 应用 / 核心在线更新失败（消息不含凭据、Secret 或签名私钥）
+    #[error("更新错误：{0}")]
+    Update(String),
+
     /// 本地数据层错误（消息由数据层生成，不包含 SQL 参数值或凭据）
     #[error("数据错误：{0}")]
     Database(String),

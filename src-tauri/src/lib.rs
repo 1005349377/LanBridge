@@ -46,6 +46,7 @@ mod security;
 mod system;
 mod traffic;
 mod tun;
+mod update;
 
 use crate::basic::launch::LaunchOptions;
 use crate::basic::service::{resolve_close_action, BasicSettingsManager, CloseAction};
@@ -134,6 +135,10 @@ pub fn run() {
 
             // 启动时尽力让运行配置与当前启用配置一致（失败不阻断启动，保留原配置）
             profile_service::reconcile_startup_config(&paths, &database);
+            // 自动更新设置（P5-003）：在数据库托管前读取，供 UpdateManager 初始化
+            let update_settings = update::load_settings(&database);
+            // 清理上次会话遗留的更新暂存（已下载更新包 / 核心候选不跨进程保留）
+            update::cleanup_stale_staging();
             app.manage(database);
 
             // 系统代理崩溃兜底恢复：仅当存在上次异常退出残留的状态文件且注册表仍等于本应用
@@ -146,6 +151,11 @@ pub fn run() {
 
             // 安装 / 升级 / 卸载生命周期（P5-002）：监听安装器退出事件，收到后走正常退出清理
             installer::spawn_shutdown_listener(app.handle().clone());
+
+            // 自动更新（P5-003）：托管更新状态；按设置延迟自动检查一次
+            let update_manager = update::UpdateManager::new(update_settings);
+            let auto_check_update = update_manager.auto_check_enabled();
+            app.manage(update_manager);
 
             // 系统托盘（P3-006）：托管状态后创建托盘图标与原生菜单；失败不阻断启动，
             // 仅记录日志并保持 trayAvailable=false（关闭行为 minimize_to_tray 回退为最小化到任务栏）。
@@ -163,6 +173,11 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 profile_service::auto_update_loop(handle).await;
             });
+
+            // 应用自动更新（P5-003）：仅在设置开启时延迟检查一次（不阻断启动）
+            if auto_check_update {
+                update::spawn_auto_check(app.handle().clone());
+            }
 
             // 启动参数要求最小化（--autostart / --minimized）：窗口就绪后最小化主窗口
             if startup_minimized {
@@ -273,7 +288,13 @@ pub fn run() {
             commands::chain::detect_exit_ip,
             commands::connections::get_connections_state,
             commands::connections::close_connection,
-            commands::traffic::get_traffic_state
+            commands::traffic::get_traffic_state,
+            commands::update::get_update_state,
+            commands::update::save_update_settings,
+            commands::update::check_updates,
+            commands::update::download_app_update,
+            commands::update::install_app_update,
+            commands::update::download_core_update
         ])
         .build(tauri::generate_context!())
         .expect("LanBridge 桌面应用启动失败");
