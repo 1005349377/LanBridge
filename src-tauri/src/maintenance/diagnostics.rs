@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::basic::service::BasicSettingsManager;
 use crate::commands;
+use crate::compat::{self, CURRENT_DATA_VERSION, MAX_MIGRATION_BACKUPS};
 use crate::core::error::{AppError, AppResult};
 use crate::core::time::now_ms;
 use crate::crash;
@@ -52,6 +53,10 @@ pub struct DiagnosticsInput {
     pub backend_health: BackendHealth,
     pub data_dir: PathBuf,
     pub schema_version: i64,
+    /// 数据版本标记中的 `dataVersion`（P5-005；标记缺失 / 无法读取时为 0）
+    pub data_version: u32,
+    /// 当前保留的迁移前备份数量（P5-005）
+    pub migration_backup_count: usize,
     pub config_version_count: usize,
     pub max_config_versions: usize,
     pub runtime_backup_count: usize,
@@ -117,6 +122,11 @@ pub async fn export_diagnostics(app: &AppHandle) -> AppResult<DiagnosticsExport>
     let dns_diagnosis = app.state::<DnsDiagnosisStore>().latest();
     let runtime_backup_count = commands::profiles::list_config_backups(app.clone())?.len();
     let schema_version = app.state::<Database>().schema_version()?;
+    let data_version = match compat::read_marker(&data_dir) {
+        compat::MarkerState::Valid(marker) => marker.data_version,
+        _ => 0,
+    };
+    let migration_backup_count = compat::count_migration_backups(&data_dir);
     let config_version_count = super::service::list_versions(&paths.config_versions_dir()).len();
 
     let runtime = commands::mihomo::get_mihomo_runtime_status(app.clone()).await;
@@ -135,6 +145,8 @@ pub async fn export_diagnostics(app: &AppHandle) -> AppResult<DiagnosticsExport>
         backend_health,
         data_dir,
         schema_version,
+        data_version,
+        migration_backup_count,
         config_version_count,
         max_config_versions: MAX_CONFIG_VERSIONS,
         runtime_backup_count,
@@ -498,6 +510,14 @@ pub fn render_diagnostics(input: &DiagnosticsInput, user_profile: Option<&str>) 
         safe_path_field(&input.data_dir.to_string_lossy(), user_profile)
     ));
     lines.push(format!("数据库 schema 版本：{}", input.schema_version));
+    lines.push(format!(
+        "数据版本：{}（本版本支持最高 {CURRENT_DATA_VERSION}）",
+        input.data_version
+    ));
+    lines.push(format!(
+        "迁移前备份：{} 份（最多保留 {MAX_MIGRATION_BACKUPS} 份）",
+        input.migration_backup_count
+    ));
     lines.push(format!(
         "配置备份版本：{} / {}",
         input.config_version_count, input.max_config_versions
@@ -1157,6 +1177,8 @@ mod tests {
             },
             data_dir: PathBuf::from("C:\\Users\\Alice\\AppData\\Roaming\\com.lanbridge.desktop"),
             schema_version: 3,
+            data_version: 1,
+            migration_backup_count: 1,
             config_version_count: 2,
             max_config_versions: 10,
             runtime_backup_count: 1,
@@ -1445,6 +1467,8 @@ mod tests {
             "[应用数据]",
             "应用数据目录：%USERPROFILE%\\AppData\\Roaming\\com.lanbridge.desktop",
             "数据库 schema 版本：3",
+            "数据版本：1（本版本支持最高 1）",
+            "迁移前备份：1 份（最多保留 3 份）",
             "配置备份版本：2 / 10",
             "运行配置备份：1 份（上限 5 份）",
             "[核心]",

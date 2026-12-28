@@ -1330,6 +1330,23 @@ mod tests {
         let broken = load_settings(&db);
         assert_eq!(broken, UpdateSettings::default());
 
+        // 兼容层（P5-005）：更高版本写入的未知字段被忽略，已知字段照常读取
+        settings_db::set_setting(
+            &db,
+            UPDATE_SETTINGS_KEY,
+            r#"{"endpoint":"http://127.0.0.1:18080/latest.json","autoCheck":true,"futurePolicy":"notify"}"#,
+        )
+        .expect("seed future settings");
+        let future = load_settings(&db);
+        assert_eq!(future.endpoint, "http://127.0.0.1:18080/latest.json");
+        assert!(future.auto_check);
+
+        // 缺失字段使用默认值（endpoint 缺失 → 默认端点；autoCheck 缺失 → false）
+        settings_db::set_setting(&db, UPDATE_SETTINGS_KEY, r#"{"futurePolicy":"notify"}"#)
+            .expect("seed missing fields");
+        let missing = load_settings(&db);
+        assert_eq!(missing, UpdateSettings::default());
+
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

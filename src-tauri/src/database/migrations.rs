@@ -6,6 +6,7 @@
 //! - 发现数据库版本高于当前应用支持的版本时直接报错，避免旧应用继续读写新结构。
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use rusqlite::{params, Connection};
 
@@ -17,6 +18,46 @@ pub(super) struct Migration {
     pub(super) version: i64,
     pub(super) name: &'static str,
     pub(super) sql: &'static str,
+}
+
+/// 当前应用支持的最大数据库 schema 迁移版本。
+pub fn latest_supported_version() -> i64 {
+    MIGRATIONS
+        .iter()
+        .map(|migration| migration.version)
+        .max()
+        .unwrap_or(0)
+}
+
+/// 读取现有数据库文件已应用的迁移版本（不执行任何迁移、不创建数据库）。
+///
+/// - 数据库文件不存在返回 `None`；
+/// - 文件存在但无法读取 / 不是有效数据库（或缺少 `schema_migrations` 表）按 `0` 处理，
+///   使调用方把全部迁移视为待应用（仍会先生成迁移前备份，真正错误由 `Database::open` 报告）。
+pub fn applied_schema_version(db_path: &Path) -> Option<i64> {
+    if !db_path.is_file() {
+        return None;
+    }
+    let Ok(conn) = Connection::open(db_path) else {
+        return Some(0);
+    };
+    let version: Option<i64> = conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+        .ok()
+        .flatten();
+    Some(version.unwrap_or(0))
+}
+
+/// 尚未应用的迁移版本（按升序）；数据库文件不存在时返回空列表。
+pub fn pending_versions(db_path: &Path) -> Vec<i64> {
+    let Some(applied) = applied_schema_version(db_path) else {
+        return Vec::new();
+    };
+    MIGRATIONS
+        .iter()
+        .filter(|migration| migration.version > applied)
+        .map(|migration| migration.version)
+        .collect()
 }
 
 /// 内嵌迁移列表：按 `version` 严格升序追加，已发布版本不可修改。
@@ -68,11 +109,7 @@ pub(super) fn run(conn: &mut Connection) -> DbResult<()> {
         versions
     };
 
-    let latest_supported = MIGRATIONS
-        .iter()
-        .map(|migration| migration.version)
-        .max()
-        .unwrap_or(0);
+    let latest_supported = latest_supported_version();
     if let Some(&max_applied) = applied.iter().max() {
         if max_applied > latest_supported {
             return Err(DatabaseError::SchemaTooNew {

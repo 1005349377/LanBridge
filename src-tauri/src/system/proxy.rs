@@ -201,6 +201,13 @@ struct ProxyStateFile {
     snapshot_at_ms: u64,
 }
 
+/// 从原始状态文件 JSON 中读取 `version` 字段（仅用于识别更高版本写入的状态文件）。
+fn raw_state_version(text: &str) -> Option<u32> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let version = value.get("version")?.as_u64()?;
+    u32::try_from(version).ok()
+}
+
 impl ProxyStateFile {
     fn is_valid(&self) -> bool {
         self.version == STATE_VERSION
@@ -442,6 +449,8 @@ enum StateLoad {
     None,
     Managed(Box<ProxyStateFile>),
     Corrupt,
+    /// 状态文件声明的 `version` 高于当前应用支持的版本（P5-005 兼容层：保留文件、不改写系统设置）
+    UnsupportedVersion(u32),
 }
 
 /// 停止核心 / 退出时的恢复结果（供记录与测试断言）。
@@ -452,6 +461,8 @@ pub enum RestoreOutcome {
     AlreadyOriginal,
     ConflictPreserved,
     CorruptState,
+    /// 状态文件由更新版本创建：未改写系统设置，文件保留
+    UnsupportedVersion(u32),
     Failed(String),
 }
 
@@ -472,6 +483,9 @@ impl RestoreOutcome {
             Self::CorruptState => {
                 Some("系统代理状态文件损坏，未改写系统设置，接管状态已保留。".to_string())
             }
+            Self::UnsupportedVersion(version) => Some(format!(
+                "系统代理状态文件由更新版本的 LanBridge 创建（版本 {version}，当前仅支持版本 {STATE_VERSION}），未改写系统设置，状态文件已保留。"
+            )),
             Self::Failed(err) => Some(format!("恢复系统代理失败：{err}")),
         }
     }
@@ -484,6 +498,8 @@ pub enum RecoveryOutcome {
     Restored,
     ReleasedModified,
     ReleasedCorrupt,
+    /// 状态文件由更新版本创建：未改写系统设置，文件保留
+    UnsupportedVersion(u32),
     Failed(String),
 }
 
@@ -503,6 +519,9 @@ impl RecoveryOutcome {
             Self::ReleasedCorrupt => {
                 Some("系统代理状态文件损坏，已清理残留状态文件且未改写当前设置。".to_string())
             }
+            Self::UnsupportedVersion(version) => Some(format!(
+                "检测到由更新版本创建的系统代理状态文件（版本 {version}，当前仅支持版本 {STATE_VERSION}）：未改写当前设置、未处理该文件，请升级 LanBridge。"
+            )),
             Self::Failed(err) => Some(format!("启动恢复系统代理失败：{err}")),
         }
     }
@@ -599,6 +618,14 @@ impl SystemProxyManager {
                         .to_string(),
                 );
             }
+            StateLoad::UnsupportedVersion(version) => {
+                // 更新版本写入的状态文件：保留文件、不改写系统设置，仅允许用户显式「放弃接管」
+                status.managed_by_app = true;
+                status.conflict = true;
+                status.message = Some(format!(
+                    "系统代理状态文件由更新版本的 LanBridge 创建（版本 {version}，当前仅支持版本 {STATE_VERSION}）；本应用未改写任何系统设置，请升级 LanBridge 后再管理系统代理，或选择“放弃接管”清除状态文件。"
+                ));
+            }
             StateLoad::Managed(state) => {
                 status.managed_by_app = true;
                 status.applied_address = Some(state.applied.proxy_server.clone());
@@ -666,6 +693,9 @@ impl SystemProxyManager {
             StateLoad::Corrupt => Err(sys_err(
                 "系统代理状态文件损坏，无法确认原始设置；请在设置页选择“放弃接管”后重试",
             )),
+            StateLoad::UnsupportedVersion(version) => Err(sys_err(format!(
+                "系统代理状态文件由更新版本的 LanBridge 创建（版本 {version}，当前仅支持版本 {STATE_VERSION}）；请升级 LanBridge，或在设置页选择“放弃接管”后重试"
+            ))),
             StateLoad::None => {
                 let now = now_ms();
                 let backup = ProxyBackup::from_current(&current);
@@ -726,6 +756,9 @@ impl SystemProxyManager {
             StateLoad::Corrupt => Err(sys_err(
                 "系统代理状态文件损坏，无法按原始值恢复；请在设置页选择“放弃接管”",
             )),
+            StateLoad::UnsupportedVersion(version) => Err(sys_err(format!(
+                "系统代理状态文件由更新版本的 LanBridge 创建（版本 {version}，当前仅支持版本 {STATE_VERSION}），当前版本无法按原始快照恢复系统代理；请升级 LanBridge，或在设置页选择“放弃接管”"
+            ))),
             StateLoad::Managed(state) => {
                 let current = read_snapshot(self.backend.as_ref())
                     .map_err(|err| sys_err(format!("读取系统代理设置失败：{err}")))?;
@@ -791,6 +824,10 @@ impl SystemProxyManager {
                 Ok(()) => RecoveryOutcome::ReleasedCorrupt,
                 Err(err) => RecoveryOutcome::Failed(err),
             },
+            StateLoad::UnsupportedVersion(version) => {
+                // 由更新版本写入：保留文件、不改写注册表
+                RecoveryOutcome::UnsupportedVersion(version)
+            }
             StateLoad::Managed(state) => {
                 let current = match read_snapshot(self.backend.as_ref()) {
                     Ok(current) => current,
@@ -828,6 +865,7 @@ impl SystemProxyManager {
         match loaded {
             StateLoad::None => RestoreOutcome::NotManaged,
             StateLoad::Corrupt => RestoreOutcome::CorruptState,
+            StateLoad::UnsupportedVersion(version) => RestoreOutcome::UnsupportedVersion(version),
             StateLoad::Managed(state) => {
                 let current = match read_snapshot(self.backend.as_ref()) {
                     Ok(current) => current,
@@ -881,10 +919,19 @@ impl SystemProxyManager {
 
     fn load_state(&self) -> Result<StateLoad, String> {
         match fs::read_to_string(&self.state_path) {
-            Ok(text) => match serde_json::from_str::<ProxyStateFile>(&text) {
-                Ok(state) if state.is_valid() => Ok(StateLoad::Managed(Box::new(state))),
-                _ => Ok(StateLoad::Corrupt),
-            },
+            Ok(text) => {
+                // 先判断文件声明的版本：高于当前支持的版本单独识别（P5-005 降级保护），
+                // 不按“损坏”处理，也不改写 / 删除该文件。
+                if let Some(version) = raw_state_version(&text) {
+                    if version > STATE_VERSION {
+                        return Ok(StateLoad::UnsupportedVersion(version));
+                    }
+                }
+                match serde_json::from_str::<ProxyStateFile>(&text) {
+                    Ok(state) if state.is_valid() => Ok(StateLoad::Managed(Box::new(state))),
+                    _ => Ok(StateLoad::Corrupt),
+                }
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StateLoad::None),
             Err(err) => Err(format!("读取状态文件失败：{err}")),
         }
@@ -1835,6 +1882,61 @@ mod tests {
         assert_eq!(
             handle.all(),
             BTreeMap::from([(ProxySettingKey::ProxyServer, sz("127.0.0.1:7897"))])
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newer_state_version_is_preserved_and_blocks_management() {
+        let dir = temp_dir("newer-state");
+        let (backend, handle) = FakeBackend::seeded(&[(
+            ProxySettingKey::ProxyServer,
+            sz("127.0.0.1:7897"),
+        )]);
+        let content = r#"{"version":2,"futureField":true,"backup":{},"applied":{}}"#;
+        fs::write(dir.join(STATE_FILE_NAME), content).unwrap();
+        let mgr = manager(&dir, backend);
+
+        let status = mgr.status(ready());
+        assert!(status.managed_by_app);
+        assert!(status.conflict);
+        let message = status.message.clone().unwrap_or_default();
+        assert!(message.contains("更新版本"), "{message}");
+        assert!(message.contains("版本 2"), "{message}");
+        assert!(!message.contains("损坏"), "高版本不应混作损坏：{message}");
+        assert!(!status.can_enable);
+        assert!(!status.can_disable);
+        assert!(status.applied_address.is_none());
+
+        // 启用 / 关闭 / 启动恢复 / 停止与退出恢复：均不改写注册表与状态文件
+        let enable_err = mgr.enable("127.0.0.1:7893", ready()).unwrap_err();
+        assert!(enable_err.to_string().contains("更新版本"), "{enable_err}");
+        let disable_err = mgr.disable(ready()).unwrap_err();
+        assert!(disable_err.to_string().contains("更新版本"), "{disable_err}");
+        assert_eq!(
+            mgr.restore_before_core_stop(),
+            RestoreOutcome::UnsupportedVersion(2)
+        );
+        assert_eq!(mgr.restore_on_exit(), RestoreOutcome::UnsupportedVersion(2));
+        assert_eq!(
+            mgr.startup_recovery(),
+            RecoveryOutcome::UnsupportedVersion(2)
+        );
+        assert!(handle.writes().is_empty());
+        assert_eq!(
+            fs::read_to_string(dir.join(STATE_FILE_NAME)).unwrap(),
+            content,
+            "高版本状态文件必须原样保留"
+        );
+
+        // 显式「放弃接管」才清除文件，且仍不改写注册表
+        let forgotten = mgr.forget(ready()).expect("放弃接管应清除状态文件");
+        assert!(!forgotten.managed_by_app);
+        assert!(!dir.join(STATE_FILE_NAME).exists());
+        assert!(handle.writes().is_empty());
+        assert_eq!(
+            handle.get(ProxySettingKey::ProxyServer),
+            Some(sz("127.0.0.1:7897"))
         );
         let _ = fs::remove_dir_all(&dir);
     }

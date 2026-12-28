@@ -341,6 +341,27 @@ function StatusCard({
             </Button>
           </div>
         )}
+        {state.unsupportedChains.length > 0 && (
+          <div
+            role="status"
+            data-testid="chain-unsupported-warning"
+            className="flex items-start gap-2 rounded-md border border-status-warning/40 bg-status-warning/10 px-3 py-2.5 text-sm text-status-warning"
+          >
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <div className="min-w-0 space-y-1">
+              <p className="font-medium">
+                检测到 {state.unsupportedChains.length} 条由更新版本写入的链路，当前版本已跳过并保留原数据（不参与运行配置）。
+              </p>
+              <ul className="space-y-0.5 text-xs">
+                {state.unsupportedChains.map((item) => (
+                  <li key={item.id} className="break-words">
+                    {item.name}：{item.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

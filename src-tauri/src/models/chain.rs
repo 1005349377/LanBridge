@@ -79,11 +79,25 @@ pub struct ChainView {
     pub updated_at: u64,
 }
 
+/// 当前版本无法解析、已跳过并保留原数据的链路（P5-005 兼容层：由更新版本写入或定义版本不受支持）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsupportedChainView {
+    pub id: String,
+    pub name: String,
+    /// 原始 `config_json` 中声明的定义版本（无法读取时为 None）
+    pub version: Option<u32>,
+    /// 面向界面的说明（不含原始 JSON 或节点名称）
+    pub reason: String,
+}
+
 /// 链式代理页完整状态。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChainState {
     pub chains: Vec<ChainView>,
+    /// 当前版本无法解析、已跳过并保留原数据的链路（P5-005；正常为空列表）
+    pub unsupported_chains: Vec<UnsupportedChainView>,
     /// 当前启用配置中可选的节点（`proxies` 名称 + 协议类型）
     pub available_proxies: Vec<ChainProxyOption>,
     pub active_profile_name: Option<String>,

@@ -4,6 +4,21 @@
 
 ---
 
+## P5-005 · 2026-12-28 · 配置迁移与升级兼容
+
+- **任务卡**：`.agent/tasks/P5-005-config-migration.md`
+- **范围**：
+  - 新增 `src-tauri/src/compat/mod.rs`：`<app_data>/data_version.json` 数据版本标记（`DataVersionMarker { dataVersion, schemaVersion, appVersion, updatedAtMs }`，`CURRENT_DATA_VERSION = 1`，不拒绝未知字段）；`read_marker` / `MarkerState { Missing, Valid, Corrupt }`；`prepare_startup(data_dir)`（`Database::open` 之前）：更高数据版本 / 损坏标记 → 直接中止且不写任何数据 / 不写崩溃日志；全新安装不备份；需迁移时先创建 `<app_data>/backups/migrations/pre-migration-<毫秒>/`（复制 `lanbridge.db`[+-wal/-shm] 与 `custom/override.yaml`，写 `manifest.json`，保留最近 3 份，失败清半成品并中止）；`DATA_MIGRATIONS` 步骤表（`0001_base` 空操作占位）与 `run_data_migrations_until`（失败即停）；`finalize_startup(data_dir, schema_version)` 仅在需要变化时原子写回标记（重启不重写）。
+  - `lib.rs`：`setup` 在 `crash::set_runtime_base_dir` 后、`Database::open` 前调用 `compat::prepare_startup`；`NewerData | InvalidMarker` 打印 `[lanbridge] 启动中止：{err}` 并以退出码 1 退出；备份 / 迁移失败记录 `startup_failure`（阶段 `"data_migration"`）并退出；`Database::open` 成功后调用 `finalize_startup`（失败仅打印）。
+  - `database/migrations.rs`：新增 `latest_supported_version` / `applied_schema_version` / `pending_versions`；`basic/service.rs`：`parse_stored_settings` 宽容解析（未知字段忽略、缺失 / null → 默认、原始记录不改写；`load_settings` 与恢复校验共用）；`database/chains.rs`：`UnsupportedChain`、`list_chain_configs_with_unsupported`、高版本行跳过上报（原因不含原始 JSON / 节点名 / 未知字段）且 `replace_chain_configs` 原样保留；`models/chain.rs` `UnsupportedChainView` / `ChainState.unsupportedChains`；`chain/service.rs` 填充并保持运行配置只用可解析链路；`system/proxy.rs`：`UnsupportedVersion(u32)`（`status` conflict + 不可启停；`enable` / `disable` / 恢复 / 启动恢复返回对应结果且不改注册表、不删文件；仅 `forget` 清除）；`maintenance/restore.rs`：备份包先按原始 JSON 校验 `formatVersion`（`>1` 升级提示 / `<1` / 缺失分别报错）再解析结构，`basic_settings` 改用宽容解析；`maintenance/reset.rs`：代理恢复 warning 纳入 `UnsupportedVersion`，`all` 删除整个 `backups/`；`maintenance/diagnostics.rs`：`[应用数据]` 新增「数据版本」「迁移前备份」两行；`update/mod.rs` 补未知字段忽略 / 缺失默认回归断言。
+  - 前端：`src/types/chain.ts` 新增 `UnsupportedChainView` 与 `ChainState.unsupportedChains`；`src/features/chains/ChainsPage.tsx` 概览卡片新增高版本链路警告块（`data-testid="chain-unsupported-warning"`，`role="status"`）。
+- **验证**：真实端到端 **39 / 39 通过、0 控制台错误、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-005/results.json` / `logs/e2e-round2.log`）：全新数据写标记 / 不备份 / 重启不重写；无标记 v5 数据升级备份 + 保留；旧 schema v2 → v5（备份 manifest、`r-proc` 迁入 `process_rules`、旧设置键保留）；三种降级保护（`dataVersion=2` / 损坏 JSON / 字段非法）零写入退出码 1；高版本链路跳过保留 + 链路页警告块 + 编辑其他链路后原行字节不变；`basic_settings` / `update_settings` 未知字段兼容与原文保留；高版本代理状态不可启停、可放弃接管且注册表不变；备份包 `formatVersion` 2 / 0 / 缺失 / v1 带未知字段恢复；迁移前备份保留 3 份、`reset all` 清空 `backups/` 保留标记、辅助模式不写标记不备份；诊断导出新增两行且脱敏。`pnpm check:version`（0.1.0）、`pnpm typecheck`、`pnpm build`、`cargo check --lib` 0 warning、`cargo test --lib` **384 passed / 0 failed**（基线 372 + 新增 12：`compat::tests` 8、`basic::service` 1、`database::chains` 1、`system::proxy` 1、`maintenance::restore` 1）、`pnpm tauri build` exit 0。
+- **端到端发现并修复**：首轮 37 / 39，`F2` / `F3` 失败——`lib.rs` `InvalidMarker` 分支只打印内部原因，缺少「无法识别应用数据版本标记（…）…」上下文；合并 `NewerData | InvalidMarker` 分支统一使用 `StartupError` 的 `Display` 打印，重建安装包后二轮 39 / 39。
+- **真实安装隔离保护**：本机存在用户自行安装的 `E:\LanBridge`（旧 0.1.0）；验收前备份 `E:\LanBridge` 整目录 + 注册表递归 JSON + 移出快捷方式，`e2e.mjs` 安装使用 `/S /D=...AppData\Local\LanBridge` 独立目录，不触碰 `E:\LanBridge`；收尾 `cleanup.mjs` 后由 `restore-real-install.ps1` 还原注册表与快捷方式并核对（`real-install-restore-report.json` `ok:true`）。`prep.mjs` 的 `clean.ok=false` 仅因真实安装预先存在。
+- **清理与还原**：`cleanup-report.json` `ok:true`（`hashes=true backupCopy=true proxy=true run=true startupApproved=true userProcs=true`）；真实 Roaming 15 / 15 文件 SHA-256 一致、Local 完整、系统代理 5 项回基线、无测试安装 / 注册表 / 进程 / 端口残留、用户 Clash 进程未受影响；首轮结束后 `restash.mjs` 再次暂存后二轮。
+- **产物**（`E:/WorkBuddy/2026-12-22-16-51-19/package/`，已替换 P5-004 旧构建）：`LanBridge_0.1.0_x64-setup.exe` 22,900,422 B SHA-256 `e7c5882816069ba1a5e69d30865f976c3b424f37355c23476e83e78ec4cf81cf`；`LanBridge_0.1.0_x64_zh-CN.msi` 33,280,000 B SHA-256 `5e09de23690a8dc7d28e8ac636a1dd9e5959c641d3e82fc4f356ab918057f5d0`。GitHub Release `v0.1.0` 未改动（仍为 P5-003 构建；README 下载表保留其校验值并注明）。
+- **遗留**：I-039（高版本数据在旧版本的可用性边界）、I-040（`DATA_MIGRATIONS` 仅 `0001_base` 占位；迁移前备份无界面恢复入口；导入的 v1 备份包不执行数据迁移）；下一步 P5-006 安全审查。
+
 ## P5-004 · 2026-12-28 · 崩溃日志与稳定诊断
 
 - **任务卡**：`.agent/tasks/P5-004-crash-diagnostics.md`

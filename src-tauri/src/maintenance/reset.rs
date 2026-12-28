@@ -93,6 +93,7 @@ fn proxy_restore_warning(outcome: &RestoreOutcome) -> Option<String> {
     match outcome {
         RestoreOutcome::ConflictPreserved
         | RestoreOutcome::CorruptState
+        | RestoreOutcome::UnsupportedVersion(_)
         | RestoreOutcome::Failed(_) => outcome.message(),
         RestoreOutcome::NotManaged | RestoreOutcome::Restored | RestoreOutcome::AlreadyOriginal => {
             None

@@ -28,7 +28,6 @@ use crate::database::restore::ConfigDbState;
 use crate::database::settings::{self as settings_repo, SettingRow};
 use crate::database::Database;
 use crate::mihomo::process::MihomoProcessManager;
-use crate::models::basic::BasicSettings;
 use crate::models::maintenance::{ConfigRestoreOutcome, RestoreConfigRequest};
 use crate::models::process::ProcessRule;
 use crate::models::profile::{ProfileRecord, ProfileSourceType};
@@ -208,11 +207,50 @@ fn validate_bundle_content(
     if trimmed.trim().is_empty() {
         return Err(maintenance_err("备份文件内容为空，未执行恢复"));
     }
-    let bundle: ConfigBackupBundle = serde_json::from_str(trimmed).map_err(|err| {
+    // 先按原始 JSON 检查 format / formatVersion，再按当前格式版本反序列化（P5-005 兼容层）：
+    // 由更新版本写入的备份包（formatVersion 更高，或结构已变化导致当前结构解析失败）给出明确的
+    // 「请升级应用」提示，而不是笼统的 JSON 格式错误。
+    let raw_value: serde_json::Value = serde_json::from_str(trimmed).map_err(|err| {
         maintenance_err(format!(
             "备份文件格式无效：不是有效的配置备份 JSON（第 {} 行第 {} 列解析失败）",
             err.line(),
             err.column()
+        ))
+    })?;
+    let raw_format = raw_value.get("format").and_then(|value| value.as_str());
+    if raw_format != Some(BUNDLE_FORMAT) {
+        let actual = raw_format
+            .map(str::to_string)
+            .unwrap_or_else(|| "缺失".to_string());
+        return Err(maintenance_err(format!(
+            "备份文件格式无效：format 应为 {BUNDLE_FORMAT}，实际为「{}」",
+            safe_label(&actual, 40)
+        )));
+    }
+    let raw_format_version = raw_value
+        .get("formatVersion")
+        .and_then(|value| value.as_u64());
+    match raw_format_version {
+        Some(version) if version == u64::from(BUNDLE_FORMAT_VERSION) => {}
+        Some(version) if version > u64::from(BUNDLE_FORMAT_VERSION) => {
+            return Err(maintenance_err(format!(
+                "不支持的配置备份格式版本：{version}（由更新版本的 LanBridge 创建，请升级应用后再恢复；当前仅支持格式版本 {BUNDLE_FORMAT_VERSION}）"
+            )));
+        }
+        Some(version) => {
+            return Err(maintenance_err(format!(
+                "不支持的配置备份格式版本：{version}（当前仅支持格式版本 {BUNDLE_FORMAT_VERSION}）"
+            )));
+        }
+        None => {
+            return Err(maintenance_err(
+                "备份文件格式无效：缺少有效的格式版本（formatVersion）",
+            ));
+        }
+    }
+    let bundle: ConfigBackupBundle = serde_json::from_value(raw_value).map_err(|_| {
+        maintenance_err(format!(
+            "备份文件格式无效：内容结构与格式版本 {BUNDLE_FORMAT_VERSION} 不符"
         ))
     })?;
     if bundle.format != BUNDLE_FORMAT {
@@ -266,8 +304,11 @@ fn validate_bundle_content(
             )));
         }
         if setting.key == "basic_settings" {
-            serde_json::from_str::<BasicSettings>(&setting.value_json)
-                .map_err(|_| maintenance_err("备份文件校验失败：基础设置内容无效"))?;
+            // 兼容层（P5-005）：与运行时读取相同的宽容解析（忽略未知字段、缺失用默认），
+            // 避免更高版本写入的新字段导致旧版本拒绝恢复。
+            if crate::basic::service::parse_stored_settings(&setting.value_json).is_none() {
+                return Err(maintenance_err("备份文件校验失败：基础设置内容无效"));
+            }
         } else {
             serde_json::from_str::<serde_json::Value>(&setting.value_json).map_err(|_| {
                 maintenance_err(format!(
@@ -1787,6 +1828,62 @@ mod tests {
             assert_eq!(fingerprint(&seed), before, "失败不得改动数据：{expected}");
             assert_eq!(version_names(&seed), versions_before, "失败不得新增版本：{expected}");
         }
+    }
+
+    #[test]
+    fn newer_bundle_format_is_rejected_with_upgrade_hint_and_future_settings_are_accepted() {
+        let _serial = test_serial_lock();
+        let seed = seed("newer-format");
+        let version = create_version(&seed, 1_700_000_000_000);
+        let before = fingerprint(&seed);
+        let versions_before = version_names(&seed);
+
+        // 更高版本写入的备份包：formatVersion = 2，且结构已变化（旧版结构无法解析）——
+        // 应给出「由更新版本创建，请升级应用」提示，而不是笼统的 JSON 解析失败
+        let mut newer = bundle_json(&seed, &version.file_name);
+        newer["formatVersion"] = serde_json::json!(2);
+        newer["newSection"] = serde_json::json!({"anything": true});
+        newer.as_object_mut().unwrap().remove("profiles");
+        let err = restore_config(
+            &seed.paths,
+            &seed.db,
+            &seed.manager,
+            &file_request(
+                "config-version-newer.json",
+                serde_json::to_string(&newer).unwrap(),
+                "replace",
+            ),
+        )
+        .expect_err("newer format must be rejected");
+        let message = err.to_string();
+        assert!(message.contains("不支持的配置备份格式版本：2"), "{message}");
+        assert!(message.contains("由更新版本的 LanBridge 创建"), "{message}");
+        assert!(message.contains("请升级应用"), "{message}");
+        assert_eq!(fingerprint(&seed), before, "拒绝时不得改动数据");
+        assert_eq!(version_names(&seed), versions_before, "拒绝时不得新增版本");
+
+        // 兼容层（P5-005）：formatVersion 1 的 basic_settings 带未知字段（更高版本写入）仍可恢复，
+        // 且原始 JSON 原样入库（运行时读取按宽容解析处理）
+        let future_value = r#"{"closeBehavior":"minimize","futureSetting":true}"#;
+        let mut future = bundle_json(&seed, &version.file_name);
+        future["settings"][0]["valueJson"] = serde_json::json!(future_value);
+        restore_config(
+            &seed.paths,
+            &seed.db,
+            &seed.manager,
+            &file_request(
+                "future-settings.json",
+                serde_json::to_string(&future).unwrap(),
+                "replace",
+            ),
+        )
+        .expect("future basic_settings should be accepted by compatible validator");
+        assert_eq!(
+            settings_store::get_setting(&seed.db, "basic_settings")
+                .expect("read basic")
+                .as_deref(),
+            Some(future_value)
+        );
     }
 
     #[test]

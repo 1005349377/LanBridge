@@ -27,12 +27,16 @@
 //! `--autostart` / `--minimized` 启动参数在创建应用前解析，启动后最小化主窗口（P3-005）。
 //! 崩溃与稳定性记录（P5-004）：安装 Rust panic hook，启动失败、核心异常退出与 WebView 前端未捕获
 //! 错误经脱敏后写入 `<app_data>/logs/crash.log`（512 KiB 轮转保留 1 份备份），诊断导出包含其摘要。
+//! 配置迁移与升级兼容（P5-005）：`<app_data>/data_version.json` 数据版本标记；启动时（打开数据库前）
+//! 检测到由更新版本创建的数据则拒绝启动且不写任何数据；需要迁移时先备份数据库与 `custom/override.yaml`
+//! 到 `<app_data>/backups/migrations/pre-migration-<毫秒>/`，再按版本执行数据迁移；数据库打开成功后写回标记。
 
 use tauri::Manager;
 
 mod basic;
 mod chain;
 mod commands;
+mod compat;
 mod connections;
 mod core;
 mod crash;
@@ -132,6 +136,35 @@ pub fn run() {
             };
             // 登记运行期数据目录，供 panic hook / 核心异常退出 / 前端上报写入崩溃日志使用
             crash::set_runtime_base_dir(data_dir.clone());
+            // 配置迁移与升级兼容（P5-005）：在打开数据库前检查数据版本标记。
+            // - 数据由更新版本创建 / 标记无法识别：拒绝启动且不写任何数据（不迁移、不备份、不写崩溃日志）；
+            // - 需要迁移：先创建迁移前备份（失败则中止启动），再执行数据迁移步骤；
+            // - 数据库 schema 迁移仍由 Database::open 在事务中完成，成功后写回版本标记。
+            match compat::prepare_startup(&data_dir) {
+                Ok(report) => {
+                    if let Some(backup) = &report.pre_migration_backup {
+                        eprintln!(
+                            "[lanbridge] 已创建数据迁移前备份：{}（数据版本 {} → {}，schema {} → {}）",
+                            backup.path.display(),
+                            report.data_version_before,
+                            compat::CURRENT_DATA_VERSION,
+                            report.schema_version_before,
+                            crate::database::migrations::latest_supported_version()
+                        );
+                    }
+                }
+                Err(err @ (compat::StartupError::NewerData { .. } | compat::StartupError::InvalidMarker(_))) => {
+                    // 不写任何数据（包括崩溃日志），避免旧版本改写较新版本的数据目录
+                    eprintln!("[lanbridge] 启动中止：{err}");
+                    std::process::exit(1);
+                }
+                Err(err) => {
+                    let message = format!("数据迁移准备失败：{err}");
+                    crash::record_startup_failure(&data_dir, "data_migration", &message);
+                    eprintln!("[lanbridge] 启动失败：{message}");
+                    std::process::exit(1);
+                }
+            }
             let database = match Database::open(&data_dir) {
                 Ok(database) => database,
                 Err(err) => {
@@ -141,6 +174,13 @@ pub fn run() {
                     std::process::exit(1);
                 }
             };
+            // 数据迁移完成：写回数据版本标记（内容未变化时不重写；失败仅告警，不阻断启动）
+            let schema_version = database
+                .schema_version()
+                .unwrap_or_else(|_| crate::database::migrations::latest_supported_version());
+            if let Err(err) = compat::finalize_startup(&data_dir, schema_version) {
+                eprintln!("[lanbridge] 写入数据版本标记失败：{err}");
+            }
             let paths = ProfilePaths::new(data_dir.clone());
 
             // 基础设置（P3-005）：加载关闭行为并记录本次启动参数；窗口关闭事件实时读取关闭行为

@@ -92,12 +92,27 @@ impl BasicSettingsManager {
     }
 }
 
+/// 宽容解析持久化的基础设置（P5-005 兼容层）。
+///
+/// - 忽略未知字段：更高版本写入的新字段不会导致旧版本整套回退默认值（也不改写原始记录）；
+/// - 缺失字段使用默认值（`closeBehavior` 缺失 → `exit`）；
+/// - 顶层不是对象，或 `closeBehavior` 存在但取值非法时返回 `None`（调用方回退默认并记录提示）。
+pub fn parse_stored_settings(raw: &str) -> Option<BasicSettings> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let object = value.as_object()?;
+    let close_behavior = match object.get("closeBehavior") {
+        None | Some(serde_json::Value::Null) => CloseBehavior::default(),
+        Some(value) => serde_json::from_value::<CloseBehavior>(value.clone()).ok()?,
+    };
+    Some(BasicSettings { close_behavior })
+}
+
 /// 从数据库读取基础设置；记录缺失或内容损坏时回退默认值。
 pub fn load_settings(db: &Database) -> BasicSettings {
     match settings_db::get_setting(db, BASIC_SETTINGS_KEY) {
-        Ok(Some(raw)) => match serde_json::from_str::<BasicSettings>(&raw) {
-            Ok(settings) => settings,
-            Err(_) => {
+        Ok(Some(raw)) => match parse_stored_settings(&raw) {
+            Some(settings) => settings,
+            None => {
                 eprintln!("[lanbridge] 基础设置存储内容无效，已回退默认关闭行为（退出应用）");
                 BasicSettings::default()
             }
@@ -324,12 +339,12 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_or_unknown_stored_settings_fall_back_to_exit() {
+    fn corrupt_stored_settings_fall_back_to_exit() {
         for raw in [
             "not json",
             r#"{"closeBehavior":"tray"}"#,
-            r#"{"closeBehavior":"minimize","unexpected":1}"#,
-            "[]",
+            r#"{"closeBehavior":123}"#,
+            r#"[]"#,
         ] {
             let (dir, db) = temp_db("basic-corrupt");
             settings_db::set_setting(&db, BASIC_SETTINGS_KEY, raw).expect("seed corrupt");
@@ -339,10 +354,54 @@ mod tests {
                 CloseBehavior::Exit,
                 "损坏内容应回退默认 exit：{raw}"
             );
+            assert!(parse_stored_settings(raw).is_none(), "应判定为无效：{raw}");
             drop(manager);
             drop(db);
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn compatible_reader_ignores_unknown_fields_and_fills_missing_with_defaults() {
+        // 未知字段（更高版本写入）被忽略：有效取值保留，不因字段增加回退默认（P5-005）
+        let parsed = parse_stored_settings(
+            r#"{"closeBehavior":"minimize_to_tray","futureSetting":true,"nested":{"a":1}}"#,
+        )
+        .expect("unknown fields must be ignored");
+        assert_eq!(parsed.close_behavior, CloseBehavior::MinimizeToTray);
+
+        // 缺失 closeBehavior 使用默认 exit；null 同样按默认处理
+        assert_eq!(
+            parse_stored_settings(r#"{"futureSetting":true}"#)
+                .expect("missing field uses default")
+                .close_behavior,
+            CloseBehavior::Exit
+        );
+        assert_eq!(
+            parse_stored_settings(r#"{"closeBehavior":null}"#)
+                .expect("null uses default")
+                .close_behavior,
+            CloseBehavior::Exit
+        );
+        // 未知字段 + 非法取值仍判无效（不能把非法值当作默认）
+        assert!(parse_stored_settings(r#"{"closeBehavior":"tray","futureSetting":true}"#).is_none());
+
+        // 通过数据库读取：未知字段与缺失字段都按兼容规则处理，且不主动改写原始记录
+        let (dir, db) = temp_db("basic-compat");
+        let raw = r#"{"closeBehavior":"minimize","futureSetting":"x"}"#;
+        settings_db::set_setting(&db, BASIC_SETTINGS_KEY, raw).expect("seed future");
+        let manager = BasicSettingsManager::load(&db, LaunchOptions::default());
+        assert_eq!(manager.close_behavior(), CloseBehavior::Minimize);
+        assert_eq!(
+            settings_db::get_setting(&db, BASIC_SETTINGS_KEY)
+                .expect("read raw")
+                .as_deref(),
+            Some(raw),
+            "读取不应改写更高版本写入的原始记录"
+        );
+        drop(manager);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

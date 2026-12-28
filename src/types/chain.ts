@@ -28,8 +28,20 @@ export interface ChainView {
   updatedAt: number;
 }
 
+/** 当前版本无法解析、已跳过并保留原数据的链路（P5-005 兼容层：由更新版本写入） */
+export interface UnsupportedChainView {
+  id: string;
+  name: string;
+  /** 原始 config_json 中声明的定义版本（无法读取时为 null） */
+  version: number | null;
+  /** 面向界面的说明（不含原始 JSON 或节点名称） */
+  reason: string;
+}
+
 export interface ChainState {
   chains: ChainView[];
+  /** 当前版本无法解析、已跳过并保留原数据的链路（正常为空数组） */
+  unsupportedChains: UnsupportedChainView[];
   /** 当前启用配置中可选的节点（名称 + 协议类型） */
   availableProxies: ChainProxyOption[];
   activeProfileName: string | null;

@@ -18,12 +18,13 @@ use uuid::Uuid;
 
 use crate::core::error::{AppError, AppResult};
 use crate::core::time::now_ms;
+use crate::database::chains::UnsupportedChain;
 use crate::database::Database;
 use crate::mihomo::config;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::models::chain::{
     ChainChangeResult, ChainConfig, ChainDefinition, ChainProxyOption, ChainState, ChainView,
-    CHAIN_DEFINITION_VERSION, MAX_CHAIN_HOPS, MAX_CHAINS,
+    UnsupportedChainView, CHAIN_DEFINITION_VERSION, MAX_CHAIN_HOPS, MAX_CHAINS,
 };
 use crate::profiles::service as profile_service;
 use crate::profiles::{self, ProfilePaths};
@@ -184,6 +185,7 @@ fn build_state(
     statuses: &[ChainStatus],
     core_running: bool,
     restart_required: bool,
+    unsupported: &[UnsupportedChain],
 ) -> ChainState {
     let by_id: HashMap<&str, &ChainStatus> =
         statuses.iter().map(|status| (status.id.as_str(), status)).collect();
@@ -213,6 +215,15 @@ fn build_state(
         .collect();
     ChainState {
         chains: views,
+        unsupported_chains: unsupported
+            .iter()
+            .map(|item| UnsupportedChainView {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                version: item.version,
+                reason: item.reason.clone(),
+            })
+            .collect(),
         available_proxies: base.proxies.clone(),
         active_profile_name: base.active_profile_name.clone(),
         core_running,
@@ -230,7 +241,9 @@ pub fn get_chains_state(
     manager: &MihomoProcessManager,
 ) -> AppResult<ChainState> {
     let _guard = profile_service::override_lock();
-    let chains = db.list_chain_configs().map_err(AppError::from)?;
+    let (chains, unsupported) = db
+        .list_chain_configs_with_unsupported()
+        .map_err(AppError::from)?;
     let base = load_base(paths, db)?;
     let plan = plan_chains(&base.base_candidate, &chains).map_err(chain_err)?;
     let working_dir = paths.working_dir();
@@ -248,6 +261,7 @@ pub fn get_chains_state(
         &plan.statuses,
         core_running,
         restart_required,
+        &unsupported,
     ))
 }
 
@@ -349,7 +363,9 @@ where
     F: FnOnce(&mut Vec<ChainConfig>) -> AppResult<HashSet<String>>,
 {
     let _guard = profile_service::override_lock();
-    let old_chains = db.list_chain_configs().map_err(AppError::from)?;
+    let (old_chains, unsupported) = db
+        .list_chain_configs_with_unsupported()
+        .map_err(AppError::from)?;
     let base = load_base(paths, db)?;
 
     let mut chains = old_chains.clone();
@@ -404,6 +420,7 @@ where
         &plan.statuses,
         core_running,
         restart_required,
+        &unsupported,
     );
     Ok(ChainChangeResult {
         state,
