@@ -65,6 +65,7 @@
 - **应用更新**：下载到 `%APPDATA%\com.lanbridge.desktop\updates\app\`，依次校验清单签名、安装包大小、SHA-256 与安装包签名（均由内置公钥验证），全部通过后才允许安装；安装时再次校验后以 `/S /UPDATE /R` 静默升级并自动重启。校验失败或中断不会执行安装包，暂存文件会被清理；新版本首次启动时会清理遗留暂存目录。
 - **核心更新**：按清单提供的镜像地址依次尝试下载，要求同时通过大小、官方 SHA-256 与 `-v` 版本探测（必须与清单版本一致），才会替换核心；替换前会清理 TUN 配置、恢复系统代理并停止核心，失败自动回滚并保持原核心。核心更新记录保存在 `core_state.json` 并绑定当前应用版本。
 - **安全承诺**：任何未通过完整性校验或版本探测的二进制都不会被执行。
+- **网络提示**：更新检查与下载通过 Windows 系统代理访问 GitHub Release；如网络受限导致检查失败，设置页会显示错误提示（不影响代理等其它功能），可稍后重试或换用可访问的官方清单镜像（清单与 `.sig` 必须与内置公钥匹配）。
 
 ## 已知限制
 
@@ -108,6 +109,23 @@ cd src-tauri && cargo test --lib # 运行 Rust 单元测试
 - 仓库**不包含** Mihomo 核心二进制，请先执行 `pnpm fetch:mihomo`。
 - 更新验签公钥位于 `src-tauri/keys/updater.pubkey` 并编译进二进制；对应的签名私钥不随仓库分发，贡献者无法签发自更新清单（本地测试可修改更新源与测试夹具）。
 - 端到端验收记录与本机测试脚本不在仓库内，进展、决策与验收结果见 `.agent/`：`current-task.md`、`completed.md`、`decisions.md`、`issues.md`、`architecture.md`。
+
+### 发布版本
+
+发布由 `scripts/publish-release.mjs` 完成（需先 `pnpm install`，并持有离线保管的更新签名私钥；私钥与口令不入库）：
+
+```bash
+# 1) 更新 package.json / src-tauri/tauri.conf.json / src-tauri/Cargo.toml 三处版本号并构建安装包
+# 2) 编写 Release 正文 release-notes/v<版本>.md
+# 3) 生成签名清单并发布到 GitHub Release
+LANBRIDGE_UPDATER_KEY=<私钥路径> LANBRIDGE_UPDATER_KEY_PASSWORD=<口令> \
+  node scripts/publish-release.mjs --notes "简短版本说明" \
+  --extra-asset <MSI 路径> --publish --proxy <HTTP(S) 代理，可选>
+```
+
+脚本会：校验三处版本一致 → 拷贝安装包并签名 → 校验签名 key id 与内置公钥 `src-tauri/keys/updater.pubkey` 一致 → 生成 `latest.json` / `latest.json.sig` 到 `dist-release/<tag>/`（已被 `.gitignore` 忽略）→ 创建 GitHub Release（非 draft、非 prerelease、自动设为 latest）并上传安装包、附加资产、清单与签名 → 从 `releases/latest/download/` 下载清单并完整下载安装包比对 SHA-256 与大小。已存在的 Release 可加 `--replace` 更新正文并替换同名资产；核心在线更新可用 `--core <json>` 将 `{version, notes?, urls[], sha256, size?}` 并入清单 `core` 字段；`--help` 查看全部选项。**签名私钥丢失后将无法再签发自更新清单，请离线备份；私钥泄露等同于被任意推送更新的能力。**
+
+> 首次公开发布（v0.1.0）时使用的私钥未入库；贡献者无法为默认更新源签发自更新清单，本地测试请使用自己的密钥并修改更新源 / 测试夹具。
 
 ### 目录结构
 

@@ -4,6 +4,13 @@
 
 ---
 
+## 公开发布 v0.1.0 · 2026-12-28 · 仓库公开、MIT 许可、README 与发布脚本、GitHub Release
+
+- **范围**：仓库 `1005349377/LanBridge` 由 private 转 public；新增 `LICENSE`（MIT，Copyright 2026 LanBridge Contributors），`package.json` / `src-tauri/Cargo.toml` 加 `license = "MIT"`；README 重写为面向用户 + 开发者（下载与安装 / 0.1.0 哈希 / SmartScreen 提示 / 快速上手 / 页面说明 / 自动更新 / 已知限制 / 数据与隐私 / 开发与发布 / 目录结构 / 许可与第三方 / 免责声明）；`release-notes/v0.1.0.md`；`scripts/publish-release.mjs`（版本校验、安装包与清单签名、key id 校验、`latest.json` / `latest.json.sig`、GitHub Release 创建与资产上传、线上链路下载校验、`--replace` / `--core` / `--proxy` / `--extra-asset`）；`.gitignore` 增加 `dist-release/`。
+- **验证**：发布前用应用真实代码（临时单测，已还原）校验生成的 `latest.json` 签名、安装包签名与清单解析通过；`publish-release.mjs --publish` 创建 Release `v0.1.0`（4 资产 `uploaded`），自动校验 `releases/latest/download/latest.json(.sig)` 与本地字节一致、安装包完整下载 SHA-256 与大小一致；匿名 API / 网页 / 下载 200 校验通过；0.1.0 安装版经 Windows 系统代理与默认 GitHub 端点真实检查更新 **7/7 通过、0 控制台错误、4,541 ms**（应用 up_to_date「当前已是最新版本（v0.1.0）」、核心「更新源未提供核心更新信息」、设置页展示正常、无横向溢出）；`cleanup.mjs` `CLEANUP OK hashes=true backupCopy=true proxy=true run=true startupApproved=true userProcs=true` 还原真实数据。
+- **产物**：`https://github.com/1005349377/LanBridge/releases/tag/v0.1.0`：`LanBridge_0.1.0_x64-setup.exe` 22,866,767 B `3ee8cbbb5b05056e45b952fb27d0c62eb4a3a9e67015f016bef637853ddb19b4`、`LanBridge_0.1.0_x64_zh-CN.msi` 33,222,656 B `eb1e5383a269c17ce6d1f564353badd7ddef36b03a0a4cd1062c3322f739220f`、`latest.json` 1,001 B、`latest.json.sig` 396 B。
+- **决策 / 问题**：D-048；新增 I-037（默认更新源位于 GitHub，检查更新依赖系统代理，网络受限时可能失败，低）。下一步 P5-004 崩溃日志与稳定诊断。
+
 ## P5-003 · 2026-12-28 · 自动更新（应用 + 核心）与完整性校验
 
 - **任务卡**：`.agent/tasks/P5-003-auto-update.md`
