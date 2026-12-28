@@ -29,3 +29,6 @@ src-tauri/binaries/*.exe
 # 更新签名私钥不入库（仅公钥 src-tauri/keys/updater.pubkey 入库）
 src-tauri/keys/*.key
 *.key.sig
+
+# 发布脚本本地产物（由 scripts/publish-release.mjs 生成，不纳入版本库）
+dist-release/
