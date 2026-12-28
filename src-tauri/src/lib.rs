@@ -4,7 +4,8 @@
 //! - 前端只通过本层注册的 Tauri Commands 获取数据与触发操作；
 //! - 本层统一封装 Mihomo 生命周期、配置生成、Controller API、系统代理、TUN、SQLite、安全与日志。
 //!
-//! 当前阶段：P5 发布与稳定性进行中（P5-001 品牌图标 / 版本信息 / 安装包基础配置；P1 ~ P4 全部完成并验收）。
+//! 当前阶段：P5 发布与稳定性进行中（P5-001 品牌图标 / 版本信息 / 安装包基础配置；
+//! P5-002 安装 / 升级 / 卸载生命周期辅助；P1 ~ P4 全部完成并验收）。
 //! 已提供应用信息 / 健康检查、核心二进制信息查询、运行配置准备、端口检查、进程启动 / 停止 / 状态查询、
 //! Controller API 运行状态查询、核心日志查询（脱敏后缓冲与落盘）、代理组 / 节点查询 / 延迟测试 / 切换，
 //! 配置元数据与订阅导入 / 启用 / 备份恢复命令（列表、重命名、删除、本地 / 远程导入、启用 / 停用、
@@ -21,6 +22,8 @@
 //! Windows 托盘图标 / 右键菜单（显示主窗口、核心与系统代理启停、退出）在
 //! `setup` 中创建，失败不阻断启动（`trayAvailable=false`）。
 //! `--lanbridge-tun-helper` 参数进入提权 helper 模式（在创建 Tauri 应用前处理）；
+//! `--installer-cleanup` 参数进入安装 / 升级 / 卸载清理辅助模式（P5-002：通知运行中实例正常退出、
+//! 兜底结束残留实例与核心、恢复系统代理并可选清理开机启动项，在创建 Tauri 应用前处理）；
 //! `--autostart` / `--minimized` 启动参数在创建应用前解析，启动后最小化主窗口（P3-005）。
 
 use tauri::Manager;
@@ -53,6 +56,7 @@ use crate::mihomo::elevated;
 use crate::mihomo::process::MihomoProcessManager;
 use crate::profiles::service as profile_service;
 use crate::profiles::ProfilePaths;
+use crate::system::installer;
 use crate::system::proxy::SystemProxyManager;
 use crate::system::tray::{self, TrayState};
 use crate::traffic::service::TrafficManager;
@@ -85,6 +89,16 @@ pub fn run() {
         .unwrap_or(false)
     {
         let code = elevated::run_helper_from_args(&args[2..]);
+        std::process::exit(code);
+    }
+
+    // 安装 / 升级 / 卸载清理辅助模式（P5-002）：不启动 Tauri / WebView，完成清理后退出
+    if args
+        .get(1)
+        .map(|arg| arg.as_os_str() == std::ffi::OsStr::new(installer::INSTALLER_CLEANUP_FLAG))
+        .unwrap_or(false)
+    {
+        let code = installer::run_cleanup_from_args(&args[1..]);
         std::process::exit(code);
     }
 
@@ -129,6 +143,9 @@ pub fn run() {
                 eprintln!("[lanbridge] 启动系统代理恢复：{message}");
             }
             app.manage(proxy_manager);
+
+            // 安装 / 升级 / 卸载生命周期（P5-002）：监听安装器退出事件，收到后走正常退出清理
+            installer::spawn_shutdown_listener(app.handle().clone());
 
             // 系统托盘（P3-006）：托管状态后创建托盘图标与原生菜单；失败不阻断启动，
             // 仅记录日志并保持 trayAvailable=false（关闭行为 minimize_to_tray 回退为最小化到任务栏）。

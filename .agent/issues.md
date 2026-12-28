@@ -256,6 +256,12 @@
 - **影响**：数据真实、与 `/connections` 一致，不影响关闭指定连接 / 筛选 / 计数；仅对普通用户可能造成理解成本。
 - **后续**：如需可在后续任务评估将 `Inner` 行折叠到「显示链内部连接」开关或加注说明（本阶段不改动产品代码）。
 
+### I-035 · OPEN（低）· MSI（perMachine）卸载不清理开机启动项，且无「删除应用数据」选项
+
+- **现象**：P5-002 实测（`E:/WorkBuddy/2026-12-22-16-51-19/p5-002/msi-residuals.json`）：用 `LanBridge_0.1.0_x64_zh-CN.msi` 安装到 `C:\Program Files\LanBridge` 后启用开机启动（写入 `Run\LanBridge = "C:\Program Files\LanBridge\lanbridge.exe" --autostart` 与 `StartupApproved\Run\LanBridge`），应用经辅助模式正常退出（系统代理已恢复基线），再 `msiexec /x PKG /qn` 卸载：安装目录、HKLM 卸载项、公共桌面 / 公共开始菜单快捷方式、`HKLM\Software\LanBridge` 均清理完整，用户数据保留；但 `Run\LanBridge` 与 `StartupApproved\Run\LanBridge` 残留。Tauri 生成的 WiX 模板无自定义生命周期钩子：卸载不会停止正在运行的实例、不会清理开机启动，也没有删除应用数据的选项。
+- **影响**：仅影响以 MSI 安装的用户（NSIS 为推荐分发格式，已通过钩子完整清理 Run / StartupApproved / 安装器注册表项并支持 `/DELETEAPPDATA`）；残留为一个指向已删除 exe 的登录启动项（Windows 登录时静默失败，无 UI 报错），不遗留核心进程或错误代理状态（前提：卸载前应用已正常退出；实测经辅助模式退出后代理已恢复）。
+- **后续**：如需 MSI 下同样处理，可在后续任务通过 WiX `fragmentPaths` + 自定义动作（卸载时执行 `--installer-cleanup --purge-autostart` 并清理 Run 值）实现，或在发布说明中注明「推荐 NSIS 安装包；MSI 卸载前请先退出应用并关闭开机启动」。当前作为已知边界记录，测试残留已由收尾脚本清理。
+
 ## 已关闭
 
 | 编号 | 问题 | 处理 | 关闭日期 |

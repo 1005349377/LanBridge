@@ -556,3 +556,17 @@
 - **理由**：当前用户安装符合「不以管理员权限长期运行 UI」且普通用户可直接安装；中文优先语言与 zh-CN MSI 匹配产品定位；图标 SVG 入库让后续改版可重复生成且无需手工维护 16 份位图；版本一致性校验避免三处漂移导致安装包与界面版本不符。
 - **影响 / 边界**：安装包未做代码签名（`certificateThumbprint` / `signCommand` 未配置，SmartScreen 可能提示未知发布者）；安装 / 升级 / 卸载时的代理恢复、核心停止、开机启动清理等生命周期行为尚未接入（P5-002）；MSI 默认按机器安装（需管理员）并沿用 Tauri 默认目录，与 NSIS 的 currentUser 行为不同（P5-002 记录并核对）；未生成 updater 产物（P5-003 设置 `createUpdaterArtifacts` 与签名密钥）。
 - **验证**：`pnpm check:version`（一致 0 / 不一致 1）；`pnpm typecheck` / `pnpm build` / `cargo check --lib`（0 warning）/ `cargo test --lib` 333 passed（首轮 I-019 偶发失败，单独与全量复跑通过）；`pnpm tauri build` exit 0；`.exe` 版本资源与生成的 `installer.nsi` / `main.wxs` 核验一致；交付产物 `LanBridge_0.1.0_x64-setup.exe`（22,770,154 B，`f1ea25e2…7546ac`）与 `LanBridge_0.1.0_x64_zh-CN.msi`（33,091,584 B，`7d2ce167…19671d`）。
+
+## D-046 · 2026-12-28 · P5-002 安装 / 升级 / 卸载生命周期：`--installer-cleanup` 辅助模式 + 命名事件正常退出 + NSIS 钩子 + 核心定位优先级修正
+
+- **背景**：安装 / 升级 / 卸载发生时应用可能正在运行且已接管系统代理、启动了核心并写入开机启动项。需要安装器在不依赖 UI 交互的前提下让运行中实例走正常退出路径、恢复系统代理、停止核心，并在卸载时清理开机启动项；升级必须保留用户配置与开机启动设置；Tauri MSI 模板无自定义钩子。
+- **决策**：
+  - **辅助模式**：`lanbridge.exe --installer-cleanup [--purge-autostart] [--log-file <path>]`，在 `lib.rs::run` 创建 Tauri 前同步执行并退出（0 成功 / 1 失败），未知参数忽略；日志逐行追加到 `--log-file` 指定文件。
+  - **退出通道**：主实例 `setup` 中 `installer::spawn_shutdown_listener` 创建手动重置命名事件 `Local\LanBridge.ShutdownRequest` 并 `WaitForSingleObject(INFINITE)`，被触发后 `app.exit(0)` 走既有 `RunEvent::Exit`（`restore_on_exit` + `clear_tun_on_exit` + `mihomo.shutdown()`）；事件名限定 `Local\` 当前会话。
+  - **兜底与顺序**：辅助模式先触发事件 → 轮询等待其它 `lanbridge.exe`（排除自身 PID，≤10 s）→ 超时逐个 `TerminateProcess`；再等待路径等于 `<自身目录>\mihomo.exe` 的进程（≤4 s）→ 超时终止（只按安装目录路径匹配，不误伤 Clash 等其它 mihomo 进程）；随后若 `%APPDATA%\com.lanbridge.desktop` 存在则 `SystemProxyManager::startup_recovery()`（仅注册表仍等于本应用接管值时还原，不覆盖外部修改）+ `tun::service::clear_tun_on_exit`；`--purge-autostart` 时 `autostart::purge_entry`（删除 `Run\LanBridge` 与 `StartupApproved\Run\LanBridge` 并回读确认，后者由 `delete_approved_state` 删除）。
+  - **NSIS 钩子**（`src-tauri/nsis/installer-hooks.nsh`，`tauri.conf.json` → `bundle.windows.nsis.installerHooks`）：`PREINSTALL` 在旧 exe 存在时调用 `--installer-cleanup`（不带 `--purge-autostart` → 升级 / 覆盖安装保留开机启动）；`PREUNINSTALL` 调用 `--installer-cleanup --purge-autostart` 并以原生 `DeleteRegValue` 兜底删除 Run / StartupApproved 两项、清理空的 `StartupApproved\Run` 键；`POSTUNINSTALL` 在 `$UpdateMode <> 1` 时清理 `HKCU\Software\LanBridge\LanBridge` 的安装位置默认值与 `Installer Language` 及空键。数据目录仍由模板处理：默认保留，`/DELETEAPPDATA` 删除。
+  - **MSI**：不修改 Tauri 生成的 WiX 模板（无生命周期钩子）；实测边界登记 I-035；NSIS 为推荐分发格式。
+  - **核心定位优先级修正（P5-002 端到端发现并修复）**：`mihomo/binary.rs::resolve_binary_path` 候选顺序改为「当前可执行文件同目录 `mihomo.exe` → 同目录带 triple 名 → 编译期源码目录 `binaries/`」；确保安装版始终加载随包核心、核心进程路径与安装目录一致（`--installer-cleanup` 与清理逻辑按安装目录识别核心）。
+- **理由**：复用应用既有退出清理路径避免两套代理恢复逻辑；「先事件 → 再等待 → 后强杀」兼顾正常退出与超时兜底；核心按安装目录路径精确匹配避免误伤用户其它 mihomo 系进程；钩子只做编排与兜底，业务逻辑留在 Rust 侧便于单测；升级不带 `--purge-autostart`、卸载带 `--purge-autostart` 区分「保留用户设置」与「卸载清理」。
+- **影响 / 边界**：NSIS 钩子把日志写到 `%TEMP%\LanBridge-installer-cleanup.log`；辅助模式失败时退出码 1 但安装器按模板继续；卸载清理 Run / StartupApproved 仅 NSIS 生效（MSI 残留见 I-035）；核心在线更新不在本次范围（P5-003）；安装包仍无代码签名（P5-003 / 后续）。
+- **验证**：`cargo check --lib` 0 warning；`cargo test --lib` **342 passed / 0 failed**（新增 9：`system::installer` 5、`system::autostart` 2、`mihomo::binary` 2）；真实端到端 **28 / 28 通过、0 控制台错误、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-002/`）；收尾 `cleanup-report.json` `ok:true`；交付包 `LanBridge_0.1.0_x64-setup.exe` 22,774,917 B `111df53b…4e1856`、`LanBridge_0.1.0_x64_zh-CN.msi` 33,095,680 B `1fc9cac1…887875`。

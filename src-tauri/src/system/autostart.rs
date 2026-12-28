@@ -58,6 +58,11 @@ pub trait AutostartBackend: Send + Sync {
     fn write_approved_state(&self, _name: &str, _state: &[u8]) -> Result<(), String> {
         Ok(())
     }
+
+    /// 删除任务管理器「启动应用」开关记录（`StartupApproved\Run` 同名值）；默认实现忽略。
+    fn delete_approved_state(&self, _name: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// 生成期望的开机启动命令：`"<exe 完整路径>" --autostart`。
@@ -194,6 +199,34 @@ pub fn set_enabled(
         return Err(AppError::Basic(format!("读取开机启动状态失败：{err}")));
     }
     Ok(latest)
+}
+
+/// 卸载清理：删除开机启动 `Run` 值、任务管理器「启动应用」开关记录（`StartupApproved\Run`）
+/// 并回读校验；不存在的值视为成功（重复执行幂等）。
+///
+/// 与关闭开机启动的差异：关闭只删除 `Run` 值（保留任务管理器里的启用状态供下次启用沿用），
+/// 卸载时两项一并删除，避免残留指向已卸载程序的开关记录。
+pub fn purge_entry(backend: &dyn AutostartBackend) -> Result<(), String> {
+    backend
+        .delete_value(VALUE_NAME)
+        .map_err(|err| format!("删除开机启动项失败：{err}"))?;
+    backend
+        .delete_approved_state(VALUE_NAME)
+        .map_err(|err| format!("删除「启动应用」记录失败：{err}"))?;
+
+    let remaining_value = backend
+        .read_value(VALUE_NAME)
+        .map_err(|err| format!("校验开机启动项失败：{err}"))?;
+    if remaining_value.is_some() {
+        return Err("清理开机启动项后校验失败：注册表值仍然存在".to_string());
+    }
+    let remaining_approved = backend
+        .read_approved_state(VALUE_NAME)
+        .map_err(|err| format!("校验「启动应用」记录失败：{err}"))?;
+    if remaining_approved.is_some() {
+        return Err("清理「启动应用」记录后校验失败：注册表值仍然存在".to_string());
+    }
+    Ok(())
 }
 
 /// 默认系统后端（Windows：真实当前用户 Run 键；其他平台：不支持占位）。
@@ -441,22 +474,31 @@ mod registry_impl {
         Ok(())
     }
 
-    /// 删除指定 HKCU 子键下的值（仅测试清理用；键或值不存在视为成功）。
-    #[cfg(test)]
-    pub(super) fn delete_binary_value(subkey: &[u16], name: &str) {
+    /// 删除指定 HKCU 子键下的二进制值（键或值不存在视为成功）。
+    pub(super) fn delete_binary_value(subkey: &[u16], name: &str) -> Result<(), String> {
         let mut key: HKEY = ptr::null_mut();
         // SAFETY: subkey 以 NUL 结尾；key 指向有效可写句柄存储。
         let rc = unsafe {
             RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_SET_VALUE, &mut key)
         };
+        if rc == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
         if rc != ERROR_SUCCESS {
-            return;
+            return Err(format!(
+                "无法打开「启动应用」注册表项（Windows 错误码 {rc}）"
+            ));
         }
         let hkey = RegKey(key);
         let wide_name = wide(name);
         // SAFETY: wide_name 以 NUL 结尾，句柄有效且具有写权限。
-        unsafe {
-            RegDeleteValueW(hkey.0, wide_name.as_ptr());
+        let rc = unsafe { RegDeleteValueW(hkey.0, wide_name.as_ptr()) };
+        if rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(format!(
+                "删除「启动应用」注册表值 {name} 失败（Windows 错误码 {rc}）"
+            ))
         }
     }
 
@@ -568,6 +610,10 @@ mod registry_impl {
         fn write_approved_state(&self, name: &str, state: &[u8]) -> Result<(), String> {
             write_binary_value(&self.approved_subkey, name, state)
         }
+
+        fn delete_approved_state(&self, name: &str) -> Result<(), String> {
+            delete_binary_value(&self.approved_subkey, name)
+        }
     }
 }
 
@@ -592,7 +638,7 @@ impl WindowsRunBackend {
     #[cfg(test)]
     pub(crate) fn cleanup_test_values(&self) {
         let _ = self.delete_value(VALUE_NAME);
-        registry_impl::delete_binary_value(&self.approved_subkey, VALUE_NAME);
+        let _ = registry_impl::delete_binary_value(&self.approved_subkey, VALUE_NAME);
     }
 }
 
@@ -635,6 +681,7 @@ mod tests {
         fail_read: bool,
         fail_write: bool,
         fail_delete: bool,
+        fail_approved_delete: bool,
         fail_approved_read: bool,
         fail_approved_write: bool,
         write_count: Mutex<u32>,
@@ -708,6 +755,14 @@ mod tests {
             }
             *self.approved_write_count.lock().unwrap() += 1;
             *self.approved.lock().unwrap() = Some(state.to_vec());
+            Ok(())
+        }
+
+        fn delete_approved_state(&self, _name: &str) -> Result<(), String> {
+            if self.fail_approved_delete {
+                return Err("模拟启动应用删除失败".to_string());
+            }
+            *self.approved.lock().unwrap() = None;
             Ok(())
         }
     }
@@ -1064,5 +1119,56 @@ mod tests {
         assert!(!disabled.enabled);
         assert!(!disabled.startup_approved_disabled);
         assert_eq!(backend.read_value(VALUE_NAME).expect("read after disable"), None);
+
+        // 卸载清理：真实注册表后端同时删除临时 Run 值与 StartupApproved 值
+        backend
+            .write_value(VALUE_NAME, "\"C:\\Old\\lanbridge.exe\" --autostart")
+            .expect("write value for purge");
+        backend
+            .write_approved_state(VALUE_NAME, &[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .expect("write approved for purge");
+        purge_entry(&backend).expect("purge under temp key");
+        assert_eq!(backend.read_value(VALUE_NAME).expect("read after purge"), None);
+        assert_eq!(
+            backend.read_approved_state(VALUE_NAME).expect("read approved after purge"),
+            None
+        );
+    }
+
+    #[test]
+    fn purge_entry_removes_run_and_approved_and_is_idempotent() {
+        let backend = FakeBackend::with_value(Some(
+            "\"C:\\Program Files\\LanBridge\\lanbridge.exe\" --autostart",
+        ));
+        backend.set_approved(Some(vec![0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        purge_entry(&backend).expect("purge");
+        assert!(backend.current().is_none());
+        assert!(backend.approved().is_none());
+
+        // 已不存在时重复清理也成功
+        purge_entry(&backend).expect("purge again");
+        assert!(backend.current().is_none());
+        assert!(backend.approved().is_none());
+    }
+
+    #[test]
+    fn purge_entry_reports_delete_failures() {
+        let fail_run = FakeBackend {
+            value: Mutex::new(Some("\"C:\\Old\\lanbridge.exe\" --autostart".to_string())),
+            fail_delete: true,
+            ..FakeBackend::default()
+        };
+        let err = purge_entry(&fail_run).expect_err("delete Run value should fail");
+        assert!(err.contains("删除开机启动项失败"));
+
+        let fail_approved = FakeBackend {
+            value: Mutex::new(Some("\"C:\\Old\\lanbridge.exe\" --autostart".to_string())),
+            approved: Mutex::new(Some(vec![0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+            fail_approved_delete: true,
+            ..FakeBackend::default()
+        };
+        let err = purge_entry(&fail_approved).expect_err("delete StartupApproved should fail");
+        assert!(err.contains("删除「启动应用」记录失败"));
+        assert!(fail_approved.approved().is_some());
     }
 }

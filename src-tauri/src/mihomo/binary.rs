@@ -34,24 +34,40 @@ pub fn inspect_core() -> MihomoCoreInfo {
 }
 
 /// 按优先级定位 Sidecar 二进制：
-/// 1. 源码目录 `src-tauri/binaries/mihomo-<target>.exe`（开发与本地构建）；
-/// 2. 当前可执行文件同目录下的 `mihomo.exe`（Tauri 打包后的 externalBin 位置）；
-/// 3. 当前可执行文件同目录下带 triple 的文件名（开发二进制被直接拷贝的场景）。
+/// 1. 当前可执行文件同目录下的 `mihomo.exe`（Tauri 打包后的 externalBin 位置，安装版必须自带核心）；
+/// 2. 当前可执行文件同目录下带 triple 的文件名（开发二进制被直接拷贝的场景）；
+/// 3. 源码目录 `src-tauri/binaries/mihomo-<target>.exe`（`cargo test` / 未打包的 `cargo run` 回退）。
+///
+/// 注意：必须让「当前可执行文件同目录」优先于编译期源码目录。否则在构建机上安装后的应用
+/// 会优先加载源码目录里的核心，而不是安装目录随包附带的核心（核心进程路径与安装目录不一致，
+/// 卸载/清理钩子按安装目录查找核心进程也会落空）。
 pub fn resolve_binary_path() -> Option<PathBuf> {
-    let mut candidates = vec![
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    resolve_binary_path_in(exe_dir.as_deref())
+}
+
+/// 候选路径顺序：可执行文件同目录（安装版 = 安装目录 / 开发版 = 目标目录）优先，源码目录兜底。
+fn candidate_binary_paths(exe_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = exe_dir {
+        candidates.push(dir.join(BUNDLED_FILE_NAME));
+        candidates.push(dir.join(SIDECAR_FILE_NAME));
+    }
+    candidates.push(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("binaries")
             .join(SIDECAR_FILE_NAME),
-    ];
+    );
+    candidates
+}
 
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(BUNDLED_FILE_NAME));
-            candidates.push(dir.join(SIDECAR_FILE_NAME));
-        }
-    }
-
-    candidates.into_iter().find(|path| path.is_file())
+/// 在给定可执行文件目录下解析核心路径（拆出便于单测验证优先级）。
+fn resolve_binary_path_in(exe_dir: Option<&Path>) -> Option<PathBuf> {
+    candidate_binary_paths(exe_dir)
+        .into_iter()
+        .find(|path| path.is_file())
 }
 
 /// 构造以隐藏控制台窗口方式运行核心进程的 `Command`。
@@ -301,6 +317,32 @@ mod tests {
             digest,
             "9cc115993a0342748f1b888fe07d61bc2064c5a82dffddbefc48582cb0aec89a"
         );
+    }
+
+    #[test]
+    fn executable_directory_takes_priority_over_source_tree() {
+        let dir = std::env::temp_dir().join(format!("lanbridge-binary-priority-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("创建临时目录失败");
+        let bundled = dir.join(BUNDLED_FILE_NAME);
+        std::fs::write(&bundled, b"fake-core").expect("写入临时核心失败");
+        let resolved = resolve_binary_path_in(Some(&dir)).expect("应命中可执行文件同目录");
+        assert_eq!(resolved, bundled, "安装目录的核心必须优先于源码目录");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn falls_back_to_source_tree_when_executable_directory_has_no_core() {
+        let dir = std::env::temp_dir().join(format!("lanbridge-binary-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("创建临时目录失败");
+        let resolved = resolve_binary_path_in(Some(&dir)).expect("应回退到源码目录 sidecar");
+        assert!(
+            resolved.ends_with(Path::new("binaries").join(SIDECAR_FILE_NAME)),
+            "回退路径异常: {}",
+            resolved.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

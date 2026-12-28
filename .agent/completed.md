@@ -4,6 +4,20 @@
 
 ---
 
+## P5-002 · 2026-12-28 · 安装 / 升级 / 卸载生命周期
+
+- **任务卡**：`.agent/tasks/P5-002-install-lifecycle.md`
+- **范围**：
+  - 新增 `src-tauri/src/system/installer.rs`：无界面辅助模式 `lanbridge.exe --installer-cleanup [--purge-autostart] [--log-file <path>]`（触发命名事件 `Local\LanBridge.ShutdownRequest` → 等待其它 `lanbridge.exe` ≤10 s 与 `<自身目录>\mihomo.exe` ≤4 s，超时强杀兜底 → `startup_recovery()` 仅按 `system_proxy_state.json` 还原仍等于接管值的代理 + `clear_tun_on_exit` → 可选 `autostart::purge_entry` 删除 Run / StartupApproved 并回读 → 逐行日志、退出码 0/1）；`lib.rs` 在创建 Tauri 前处理该参数并在 `setup` 注册 `spawn_shutdown_listener`（收到事件后 `app.exit(0)` 走正常退出）。
+  - `system/autostart.rs`：`AutostartBackend::delete_approved_state`、`purge_entry`（Run + StartupApproved 删除并回读校验）；`registry_impl::delete_binary_value` 转正式实现。
+  - 新增 `src-tauri/nsis/installer-hooks.nsh` 并在 `tauri.conf.json` 配置 `bundle.windows.nsis.installerHooks`：`NSIS_HOOK_PREINSTALL`（停止实例 + 恢复代理，保留开机启动）；`NSIS_HOOK_PREUNINSTALL`（停止实例 + 恢复代理 + 清理 Run / StartupApproved 及空键 + 原生 `DeleteRegValue` 兜底）；`NSIS_HOOK_POSTUNINSTALL`（非更新卸载清理 `HKCU\Software\LanBridge\LanBridge` 与空键）；卸载默认保留 AppData，`/DELETEAPPDATA` 删除。
+  - 修复 `mihomo/binary.rs::resolve_binary_path` 优先级缺陷：改为「当前可执行文件同目录 `mihomo.exe` → 同目录 triple 名 → 源码目录」，并新增 2 项单测（原实现使构建机上安装版加载源码目录核心、核心进程名与安装目录不一致）。
+  - 决策 D-046；问题 I-035（MSI 卸载边界）。
+- **验证**：真实安装端到端 **28 / 28 通过、0 控制台错误、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-002/e2e-run2.log` / `results.json`）：NSIS 全新静默安装、启动（真实安装目录 exe + CDP）、写入配置 / 开机启动 / 系统代理、运行中静默升级 0.1.0 → 0.1.1（代理恢复基线、配置与开机启动保留）、辅助模式幂等、静默降级被拒、运行中静默卸载（恢复代理、清理安装产物 / 快捷方式 / 卸载项 / 软件键 / Run / StartupApproved 空键、数据保留）、重装复用数据、`/S /DELETEAPPDATA` 删除两处 AppData；MSI perMachine 安装 / 运行 / 正常退出 / 卸载实测（快捷方式为公共桌面 / 公共开始菜单）。`pnpm check:version`（0.1.0）、`pnpm typecheck`、`pnpm build` 通过；`cargo check --lib` 0 warning；`cargo test --lib` **342 passed / 0 failed**（基线 333 + 新增 9）。
+- **清理与还原**：`cleanup-report.json` `ok:true`；真实 Roaming 16/16 文件 SHA-256 与清单一致、Local `EBWebView` 完整、备份副本完整、系统代理 5 项回到 10:12 基线、无残留进程 / 端口 / 注册表项 / 快捷方式 / 安装目录、用户 Clash 进程未受影响（备注：Roaming 暂存目录收尾期间缺失，由 prep 校验过的备份副本还原）。
+- **产物**（`E:/WorkBuddy/2026-12-22-16-51-19/package/`，已替换）：`LanBridge_0.1.0_x64-setup.exe` 22,774,917 B SHA-256 `111df53b5e26d03bf4a409773f5be533b30d28e45024ca3213cf001b1a4e1856`；`LanBridge_0.1.0_x64_zh-CN.msi` 33,095,680 B SHA-256 `1fc9cac1aeff2d3324fbf352d3fa56fb84dcf31faedc62e19fb2cb91aa887875`；0.1.1 测试包仅留验收目录 `pkgs/011/`。
+- **遗留**：I-035（MSI 模板无钩子：卸载残留 `Run\LanBridge` / `StartupApproved\Run\LanBridge`，无删除应用数据选项；NSIS 已完整处理）；下一步 P5-003 自动更新（应用 + 核心）与完整性校验（含 I-006）。
+
 ## P5-001 · 2026-12-27 · 品牌图标、版本信息与安装包基础配置
 
 - **任务卡**：`.agent/tasks/P5-001-icon-version-bundle.md`
