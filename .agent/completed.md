@@ -4,6 +4,15 @@
 
 ---
 
+## 版本发布 v0.1.1 · 2026-12-29 · 发布构建（崩溃诊断 / 配置迁移 / 安全加固 + 侧边栏版本号修正）
+
+- **任务卡**：`.agent/tasks/RELEASE-v0.1.1.md`；**发布说明**：`release-notes/v0.1.1.md`；**决策**：D-053。
+- **范围**：三处版本号 `0.1.0 → 0.1.1`（`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml`，`src-tauri/Cargo.lock` 同步）；`src/components/layout/Sidebar.tsx` 底部版本号由硬编码 `v0.1.0` 改为读取 `get_app_info` 的真实 `version`（无版本数据时显示 `—`）；新增 `release-notes/v0.1.1.md`；`README.md` 当前版本 / 下载表 / 发布说明链接更新为 `v0.1.1`；重新构建 NSIS + MSI 并替换 `package/` 与 `SHA256SUMS.txt`；`scripts/publish-release.mjs --publish` 发布 GitHub Release `v0.1.1`。相对 `v0.1.0` Release（`a185fd1`）的内容：P5-004 崩溃日志与稳定诊断、P5-005 配置迁移与升级兼容、P5-006 安全审查与加固、P5-ACCEPT 验收文档，加本次 Sidebar 版本号修正。
+- **验证**：`pnpm check:version`（0.1.1 三处一致）、`pnpm typecheck`、`pnpm build`、`cargo check --lib`（0 warning）通过；`cargo test --lib` **386 passed / 0 failed**（前两轮出现 I-019 偶发 `mihomo::proxies::tests::stub_batch_limits_concurrency_and_isolates_failures` 及一次 `crash::tests::installed_panic_hook_records_a_sanitized_panic` 并发锁竞争，单独运行通过、第三轮全量通过）；`pnpm tauri build` exit 0（release 4m 37s，NSIS + MSI）；`FileVersion 0.1.1` / `ProductVersion 0.1.1` / `ProductName LanBridge`（安装器与 `lanbridge.exe`）。真实运行冒烟 **8 / 8 通过、0 控制台错误、`restoreOk=true`**（`release-0.1.1/logs/smoke.log`：真实 AppData Roaming 15 文件 + Local 1,036 文件备份 / 暂存 / 还原，全新数据标记 `appVersion=0.1.1`，最小 capabilities、CSP 拦截、自定义 IPC、系统代理不变）。
+- **产物**：`LanBridge_0.1.1_x64-setup.exe` 22,904,355 B SHA-256 `a0b8b59364d3bccad265b65e2f906ff4e96644dd9a3920e7fd196127555db9c9`；`LanBridge_0.1.1_x64_zh-CN.msi` 33,275,904 B SHA-256 `bc9c4b22fb68f19a60f483573fb5ccac28db2f02d0c1403c3242aa98259cbd0b`；`latest.json` 902 B、`latest.json.sig` 396 B（Minisign key id `ce7a9ee38596fe70`）；`package/` 与 `SHA256SUMS.txt` 已替换。
+- **发布**：GitHub Release [`v0.1.1`](https://github.com/1005349377/LanBridge/releases/tag/v0.1.1)（非草稿、非预发布、latest，tag 指向 `06ef50e`）。首轮上传 MSI 时遇 HTTP 408（上传正文超时，setup 已上传），`--replace` 重试成功（删除并重传 4 资产；`latest.json` / `.sig` 与线上一致、线上安装包完整下载 SHA-256 与大小一致，`release-0.1.1/logs/publish.log` / `publish-round2.log`）。独立匿名校验 **6 / 6**（`release-0.1.1/verify-release.json` / `logs/verify-release.log`：`releases/latest` 为 `v0.1.1`、4 资产 `state=uploaded` 且大小一致、tag 指向发布提交、匿名下载 `latest.json` / `.sig` 字节一致、Release 正文与 `release-notes/v0.1.1.md` 一致；首次校验 `latest.json` 偶发不一致，立即重跑一致且直接 curl 对比一致）。发布后 0.1.0 用户默认更新端点将发现应用更新 `v0.1.1`。
+- **遗留**：I-035、I-039 ~ I-044 不变（I-043 仍未做 Authenticode 签名，v0.1.1 安装包同样未签名）；构建稳定性观察：`crash` panic hook 单测在高并发下偶发（与 I-019 同类的测试环境时序问题，未改产品代码），后续可选评估测试串行化。
+
 ## P5 验收（P5-ACCEPT）· 2026-12-29 · 发布与稳定性整体验收
 
 - **任务卡**：`.agent/tasks/P5-acceptance.md`

@@ -651,3 +651,17 @@
 - **理由**：用最终交付包而非重构建验收，才能覆盖用户实际拿到的二进制；不重新打包 / 不重新发布避免在无代码变更时产生与 Release 资产不一致的新校验值；把 Windows 11 明确定位为说明性兼容并登记问题，比不说明更诚实且符合 `PROJECT_SPEC.md` §12 口径。
 - **影响 / 边界**：本轮无代码变更、无新命令 / schema 变更（81 命令、schema 5、数据版本 1 不变）；遗留 I-044 与既有 I-035、I-039 ~ I-043 均为已记录边界 / 接受项；GitHub Release `v0.1.0` 仍为 P5-003 构建；后续发版时交付包内容与 Release 需同步更新。
 - **验证**：`pnpm check:version` / `typecheck` / `build` 通过；`cargo check --lib` 0 warning；`cargo test --lib` **386 passed / 0 failed**（31.30 s）；端到端 **21 / 21 通过、0 控制台错误、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-accept/results.json`、`logs/e2e-round2.log`、截图 `01-ui-dashboard-fresh.png` / `02-ui-settings-configured.png`；2 轮，首轮失败均为脚本自身问题）；发布验收清单 **15 / 15**（任务卡对照表）；`cleanup-report.json` `ok:true`（`CLEANUP OK hashes=true backupCopy=true proxy=true run=true startupApproved=true userProcs=true`；真实 Roaming 15 / 15 哈希一致、Local 1,036 文件一致、代理 / 注册表 / 快捷方式 / 进程 / 端口无残留、Clash 进程完好）。
+
+## D-053 · 2026-12-29 · 发布 v0.1.1：以 P5 最终代码发布新版本、侧边栏版本号改为读取后端、README 下载表切到 v0.1.1、MSI 上传超时用 `--replace` 重试
+
+- **背景**：P5 整体验收完成且交付包已验证；GitHub Release `v0.1.0` 仍停留在 P5-003 构建，缺少 P5-004（崩溃日志与稳定诊断）、P5-005（配置迁移与升级兼容）、P5-006（安全加固）。需要按验收结论发布 `v0.1.1`。
+- **决策**：
+  - **版本**：三处版本号 `0.1.0 → 0.1.1`（`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml`，`src-tauri/Cargo.lock` 同步），tag `v0.1.1`。
+  - **发布前修正**：`Sidebar.tsx` 底部版本号为硬编码 `v0.1.0`，升级后展示会滞后 → 改为读取 `useAppInfo()` 的 `version`（未加载时显示 `—`）。这是 v0.1.1 唯一产品代码改动（4 行），不改变 IPC、schema、数据版本。
+  - **发布内容**：`release-notes/v0.1.1.md` 作为 Release 正文（本版本更新、下载与 SHA-256、已知限制）；`README.md` 当前版本 / 下载表 / 说明切到 `v0.1.1`；`latest.json` 的 `notes` 为「v0.1.1：崩溃日志与稳定诊断、配置迁移与升级兼容、安全加固与侧边栏版本号修正」；不包含核心在线更新清单（`--core` 未提供，核心保持随包 Mihomo v1.19.35）。
+  - **发布流程**：`pnpm tauri build`（NSIS + MSI）→ 更新 `package/` 与 `SHA256SUMS.txt` → 真实运行冒烟（`release-0.1.1/smoke.mjs`，8/8）→ 提交并推送（发布脚本要求工作区干净且 `HEAD == origin/main`）→ `node scripts/publish-release.mjs --notes … --notes-file release-notes/v0.1.1.md --extra-asset <MSI> --publish --proxy http://127.0.0.1:7897`。
+  - **上传重试**：首轮上传 MSI（33.3 MB）经代理时 GitHub 返回 HTTP 408「Upload body timed out due to inactivity」，Release 已创建且 setup 已上传 → 使用 `--replace` 重跑（更新正文、删除并重传 4 资产）成功；脚本本身未改。
+  - **不做**：不改功能 / IPC 命令数（81）/ schema（5）/ 数据版本（1）；不做 Authenticode 签名（I-043 仍开放）；不删除 `v0.1.0` Release 与其资产（保留历史版本）；未重跑安装级端到端（产品改动仅 Sidebar 展示 + 版本号，以冒烟 8/8 与构建版本资源核验覆盖）。
+- **理由**：用户实际拿到的是 Release 资产，v0.1.1 必须由当前 main（含 P5 全部改进）构建；发布前修掉可见的版本号硬编码，避免新版本界面显示旧版本号；保留 v0.1.0 便于回退与对照。
+- **影响 / 边界**：发布后默认更新端点 `releases/latest/download/latest.json` 指向 v0.1.1，0.1.0 应用「检查更新」将发现 `v0.1.1` 并可按既有流程下载 / 验签 / 安装；核心更新仍为「更新源未提供核心更新信息」。因签名私钥仍为本机离线 `p5-003/keys/updater.key`（与内置公钥 key id `ce7a9ee38596fe70` 匹配），后续发版沿用同一密钥。
+- **验证**：`pnpm check:version` 0.1.1 / `typecheck` / `build` / `cargo check --lib` 0 warning / `cargo test --lib` **386 passed**（前两轮 I-019 与 panic hook 并发锁偶发，第三轮全量通过；日志 `release-0.1.1/logs/`）；`pnpm tauri build` exit 0；`FileVersion 0.1.1` / `ProductVersion 0.1.1`；冒烟 **8 / 8**（`restoreOk=true`）；发布脚本 `--replace` 成功（`PUBLISH_EXIT=0`，4 资产 + 线上校验通过）；独立匿名校验 **6 / 6**（`verify-release.json`）；发布提交 `06ef50e`，工作区干净。
