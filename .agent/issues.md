@@ -313,6 +313,13 @@
 - **现状**：NSIS / MSI 与 `lanbridge.exe` 未签名，SmartScreen 显示未知发布者；TUN helper 经 `ShellExecuteExW("runas")` 触发 UAC 时同样显示未知发布者。来源与完整性当前由 GitHub HTTPS + 内置公钥验证 Minisign 清单 + 安装包 / 核心 SHA-256 与签名保障（见 README）。
 - **处置**：接受并文档化；建议后续购买并配置 Authenticode 代码签名证书（同时提升 SmartScreen 与 UAC 提示可信度）；在此之前提醒用户仅从官方 Release 下载并核对 SHA-256。
 
+### I-044 · OPEN（提示）· Windows 11 未在本机端到端实测（仅 Windows 10 10.0.19045 实测）
+
+- **来源**：P5 整体验收（`PROJECT_SPEC.md` §12 发布验收口径为「Windows 10 实测，Windows 11 说明」）。
+- **现状**：P5 整体验收的 21 项端到端（安装 / 首次运行 / 安全探测 / 配置 / 核心与系统代理 / 退出恢复 / 覆盖升级 / 旧数据迁移 / 崩溃诊断 / 更新验签 / 卸载 / 重装 / 删除数据卸载）全部在 Windows 10 专业版 10.0.19045 x64 完成；未在 Windows 11 本机或虚拟机复跑。项目依赖的 Tauri 2、WebView2 Runtime（Windows 11 自带）与 NSIS / MSI 安装器均在 Windows 11 上受支持，且代码不含 Windows 10 独有 API 分支。
+- **风险边界**：Windows 11 上可能存在的差异主要在安装器 UI / 权限提示、WebView2 版本、托盘与开机启动（`StartupApproved` / `Run`）行为细节；核心功能路径（Mihomo 核心、系统代理注册表、Job Object）与 Windows 10 共用同一实现。
+- **处置**：以说明性兼容记录，不阻断发布；建议后续在 Windows 11 机器上补跑一次 P5-ACCEPT 等价端到端（`p5-accept/e2e.mjs` 可直接复用，仅需确认安装目录与系统代理基线），或按真实用户反馈跟进。
+
 ## 已关闭
 
 | 编号 | 问题 | 处理 | 关闭日期 |

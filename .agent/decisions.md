@@ -637,3 +637,17 @@
 - **理由**：审查确认当前架构（无插件 + 81 条校验命令 + 内置公钥验签）无远程可利用的高危 / 中危问题；上述 4 项以极小代码面进一步缩小 WebView 权限面、关闭更新链路唯一的协议降级缺口、消除版本号进入本地路径的可能、补齐 CSP 防御指令；其余风险要么依赖系统级信任根（代码签名）或较大依赖迁移，记录为已知边界更合适。
 - **影响 / 边界**：前端若后续新增 `getCurrentWindow()` 等 core API 调用需同步在 `capabilities/default.json` 增补对应权限（当前无）；更新若改用本地 HTTP 测试需使用回环地址；高版本 / 旧版数据兼容不受影响；已知边界见 I-041 ~ I-043、I-010、I-030、I-035。
 - **验证**：`cargo test --lib` **386 passed / 0 failed**（新增 2：`update::manifest::tests::rejects_version_tokens_with_path_or_unusual_characters`、`redirect_targets_must_stay_https_or_loopback`；首轮 384 passed / 2 failed 为 I-019 既有偶发，重跑通过）；`cargo check --lib` 0 warning；`pnpm check:version` / `typecheck` / `build` 通过；`pnpm tauri build` exit 0；`pnpm audit` 0 漏洞（174 包）；OSV 442 包 1 条 informational；真实运行冒烟 **8 / 8 通过、0 控制台错误、`restore.ok=true`**（`p5-006/smoke-report.json`：全新数据启动、listen / unlisten 可用、4 个未授权 core 命令被 ACL 拒绝、自定义 IPC 正常、CSP 响应头四条关键指令且内联 / data: 脚本被拦截、数据标记正确、无 `crash.log`、系统代理不变；真实 AppData 15 / 15 哈希一致、Local 1036 文件一致）。
+
+## D-052 · 2026-12-29 · P5 整体验收：以交付包最终构建做跨阶段端到端验收，发布验收清单 15/15，Windows 10 实测 / Windows 11 说明，不重新打包与不重新发布 Release
+
+- **背景**：P5-001 ~ P5-006 均已完成，需要在发布前做一次跨六张任务卡的整体验收：确认文档 / 任务卡 / 审查报告一致，确认自动化基线，并用**交付目录中的最终安装包**在真实桌面会话跑通「安装 → 运行 → 配置 → 代理接管 → 退出恢复 → 升级 → 旧数据迁移 → 崩溃诊断 → 更新验签 → 卸载 / 重装 / 删除数据卸载」，同时逐项核对 `PROJECT_SPEC.md` §12 发布验收清单。
+- **决策**：
+  - **验收对象**：直接使用 `package/` 中 P5-006 最终构建（setup 22,897,827 B `6cb30a46…c8576f0`、MSI 33,275,904 B `a567f5d0…415f92b`），**不重新打包**；验收期间不改业务代码（本轮未发现业务缺陷）。
+  - **不重新发布 Release**：GitHub Release `v0.1.0` 保持 P5-003 构建（README 已注明 main 含未发布改进与最终构建哈希去向）；后续发版按 `README.md`「发布版本」重新生成资产并更新校验值。
+  - **验收环境与隔离**：Windows 10 专业版 10.0.19045；NSIS `currentUser` 静默安装到 `C:\Users\Administrator\AppData\Local\LanBridge`（`/S /D=`）；真实用户数据逐文件 SHA-256 备份并原名暂存（Roaming 15 文件 / Local 1,036 文件），测试后还原并核对；真实安装基线为「`E:\LanBridge` 不存在」，验收后核对保持不存在；用户 Clash 进程不触碰。
+  - **端到端范围**：21 项（A 基线、B 安装、C 首次运行与安全探测 / 配置 / 核心与系统代理、D 运行中退出、E 覆盖安装与旧库 v2→v5 迁移、F 崩溃记录 / 诊断导出 / 清空、G 更新清单验签拒绝与发现、H 运行中卸载 / 重装复用 / 删除数据卸载、Z 最终基线与 0 控制台错误）。不重跑 MSI 端到端与 P5-003 应用 / 核心下载替换全链路（由 P5-002 / P5-003 任务卡证据覆盖，相关代码自 P5-006 后未变更）。
+  - **平台口径**：Windows 10 实测，Windows 11 依 Tauri 2 / WebView2 / NSIS 同源框架与未变更的公开接口作**说明性兼容**，登记 I-044（OPEN 提示），建议后续在 Windows 11 补测，不阻断发布。
+  - **验收判定**：P5-001 ~ P5-006 任务卡 / 审查报告 / 实际结果 / `.agent` 文档一致；自动化基线通过；端到端 21/21、0 控制台错误、无 FATAL；§12 清单 15/15；PL 清理还原 `CLEANUP OK`。
+- **理由**：用最终交付包而非重构建验收，才能覆盖用户实际拿到的二进制；不重新打包 / 不重新发布避免在无代码变更时产生与 Release 资产不一致的新校验值；把 Windows 11 明确定位为说明性兼容并登记问题，比不说明更诚实且符合 `PROJECT_SPEC.md` §12 口径。
+- **影响 / 边界**：本轮无代码变更、无新命令 / schema 变更（81 命令、schema 5、数据版本 1 不变）；遗留 I-044 与既有 I-035、I-039 ~ I-043 均为已记录边界 / 接受项；GitHub Release `v0.1.0` 仍为 P5-003 构建；后续发版时交付包内容与 Release 需同步更新。
+- **验证**：`pnpm check:version` / `typecheck` / `build` 通过；`cargo check --lib` 0 warning；`cargo test --lib` **386 passed / 0 failed**（31.30 s）；端到端 **21 / 21 通过、0 控制台错误、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-accept/results.json`、`logs/e2e-round2.log`、截图 `01-ui-dashboard-fresh.png` / `02-ui-settings-configured.png`；2 轮，首轮失败均为脚本自身问题）；发布验收清单 **15 / 15**（任务卡对照表）；`cleanup-report.json` `ok:true`（`CLEANUP OK hashes=true backupCopy=true proxy=true run=true startupApproved=true userProcs=true`；真实 Roaming 15 / 15 哈希一致、Local 1,036 文件一致、代理 / 注册表 / 快捷方式 / 进程 / 端口无残留、Clash 进程完好）。

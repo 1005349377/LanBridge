@@ -30,7 +30,7 @@
 | `LanBridge_0.1.0_x64-setup.exe`（NSIS，当前用户安装，推荐） | 22,866,767 B | `3ee8cbbb5b05056e45b952fb27d0c62eb4a3a9e67015f016bef637853ddb19b4` |
 | `LanBridge_0.1.0_x64_zh-CN.msi`（MSI，简体中文） | 33,222,656 B | `eb1e5383a269c17ce6d1f564353badd7ddef36b03a0a4cd1062c3322f739220f` |
 
-> 上表为当前已发布 Release（`v0.1.0`）安装包的校验值；仓库 `main` 分支可能包含尚未发布的改进（例如 P5-004 崩溃日志与稳定诊断、P5-005 配置迁移与升级兼容），将在后续版本随安装包发布。
+> 上表为当前已发布 Release（`v0.1.0`）安装包的校验值；仓库 `main` 分支的最终构建已完成 P5 整体验收（P5-006 安全审查构建，SHA-256 见 `.agent/tasks/P5-acceptance.md`），包含 P5-004 崩溃日志与稳定诊断、P5-005 配置迁移与升级兼容、P5-006 安全加固等尚未随 GitHub Release 发布的改进，将在后续版本随安装包发布。
 
 - **系统要求**：Windows 10 / 11 x64；WebView2 Runtime（Windows 11 自带；Windows 10 通常已随 Edge 安装，缺失时安装器会尝试联网安装）。
 - **安装位置**：NSIS 安装包安装到 `%LOCALAPPDATA%\LanBridge`（无需管理员权限）；MSI 为系统级安装。
@@ -105,9 +105,15 @@
 - **更新**：清单与安装包 / 核心均由内置公钥做 Minisign 验签并校验 SHA-256；更新地址仅允许 HTTPS（本机回环地址可用 HTTP），重定向同样限制为 HTTPS 或回环，阻断协议降级。
 - **依赖**：前端依赖 `pnpm audit` 0 漏洞；Rust 依赖经 OSV 查询无已知漏洞（1 条 `unsafe-libyaml` 未维护公告，见「已知限制」）。
 
+## 验收与测试
+
+- 2026-12-29 完成 **P5 整体验收**（任务卡 [`.agent/tasks/P5-acceptance.md`](.agent/tasks/P5-acceptance.md)）：使用交付安装包（P5-006 构建）在 Windows 10 10.0.19045 上实测「全新安装 → 首次启动与安全探测 → 配置 / 规则 / 关闭行为 / 开机启动 → 核心与系统代理接管 → 退出恢复 → 覆盖安装升级 → 旧版数据迁移 → 崩溃记录与诊断导出 → 更新清单验签 → 运行中卸载 → 重装复用 → 删除数据卸载」，端到端 21 / 21 通过、0 控制台错误；`PROJECT_SPEC.md` §12 发布验收清单 15 / 15 通过；真实用户数据与系统状态已原样恢复。
+- 自动化：`cargo test --lib` 386 passed；`pnpm check:version`、`pnpm typecheck`、`pnpm build`、`cargo check --lib`（0 warning）通过；`pnpm audit` 0 漏洞。
+- **平台实测说明**：全部端到端验收在 Windows 10 x64 上完成；Windows 11 未在本机单独实测（基于相同的 Tauri 2 / WebView2 / NSIS 框架依赖与未变更的公开接口，按说明性兼容记录，见 `.agent/issues.md` I-044）。
+
 ## 已知限制
 
-- **平台**：仅支持 Windows 10 / 11 x64；不支持 macOS、Linux、ARM64。
+- **平台**：仅支持 Windows 10 / 11 x64；不支持 macOS、Linux、ARM64。当前版本的端到端实测在 Windows 10 10.0.19045 完成，Windows 11 为说明性兼容（I-044）。
 - **安装包签名**：未做 Authenticode 代码签名（见「下载与安装」）。
 - **MSI 与 NSIS 差异**：MSI 卸载后可能残留开机启动登记项（NSIS 安装包已完整清理）；应用内自动更新按 NSIS 安装包设计，**MSI 用户建议手工下载新版安装包覆盖安装**，不建议依赖应用内自更新。日常使用推荐 NSIS 安装包。
 - **核心更新与版本绑定**：核心在线更新记录绑定当前应用版本。应用升级后若新版本随包核心与已更新核心哈希不同，会按随包核心重新判定基准；此时旧的在线更新记录不再生效，需重新执行「检查更新 → 核心更新」或使用新版本随包核心。

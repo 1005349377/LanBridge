@@ -4,6 +4,14 @@
 
 ---
 
+## P5 验收（P5-ACCEPT）· 2026-12-29 · 发布与稳定性整体验收
+
+- **任务卡**：`.agent/tasks/P5-acceptance.md`
+- **范围**：复核 P5-001 ~ P5-006 任务卡、`.agent/security-review.md` 与 `.agent` 文档一致；自动化基线检查；使用交付目录最终构建（P5-006 的 `LanBridge_0.1.0_x64-setup.exe` / `.msi`，未重新打包）在真实 Windows 10 10.0.19045 桌面上跑通跨阶段端到端（全新安装 → 首次启动与安全探测 → 配置 / 规则 / 关闭行为 / 开机启动 → 核心与系统代理接管 → 运行中退出恢复 → 单实例覆盖安装 → 旧版 schema 2 数据迁移前备份与 v2→v5 升级 → 核心异常退出崩溃记录与诊断导出脱敏 → 更新清单验签 → 运行中卸载 → 重装复用 → `/DELETEAPPDATA` 卸载 → 基线核对）；`PROJECT_SPEC.md` §12 发布验收清单 15 项逐项对照；不新增功能、不改业务代码、不重新发布 GitHub Release `v0.1.0`。
+- **验证**：端到端 **21 / 21 通过、0 控制台错误、无 FATAL**（`E:/WorkBuddy/2026-12-22-16-51-19/p5-accept/results.json` / `logs/e2e-round2.log`，截图 `01-ui-dashboard-fresh.png` / `02-ui-settings-configured.png`；2 轮，首轮失败均为脚本自身问题——卸载项引号、`StartupApproved` 断言、`waitCoreReady` 返回值、跨盘 `EXDEV`，产品代码零修改）；发布验收清单 **15 / 15** ✅（证据表见任务卡）；自动化基线 `pnpm check:version` / `typecheck` / `build` 通过、`cargo check --lib` 0 warning、`cargo test --lib` **386 passed / 0 failed**（`p5-accept/logs/baseline-*.log`）；交付包大小与 SHA-256 与 P5-006 构建一致（setup 22,897,827 B `6cb30a46…c8576f0`、MSI 33,275,904 B `a567f5d0…415f92b`）。
+- **清理与还原**：`p5-accept/cleanup-report.json` `ok:true`（`CLEANUP OK hashes=true backupCopy=true proxy=true run=true startupApproved=true userProcs=true`）；真实 Roaming 15 / 15 文件 SHA-256 一致、Local 1,036 文件数一致、系统代理 5 项回基线、无测试安装 / 注册表 / 快捷方式 / 进程 / 端口残留、用户 Clash 进程 `clash-verge:3176` / `verge-mihomo:12520` 完好；验收前 `E:\LanBridge` 已不存在，验收后保持不存在。
+- **遗留**：新增 I-044（Windows 11 未在本机实测，依 Tauri 2 / WebView2 / NSIS 同源框架说明兼容，提示）；既有 I-035、I-039 ~ I-043 为已记录边界 / 接受项；未重跑 MSI 端到端与 P5-003 应用 / 核心下载替换全链路（由 P5-002 / P5-003 证据覆盖）；GitHub Release `v0.1.0` 仍为 P5-003 构建，后续发版使用 `package/` 当前构建。决策 D-052。
+
 ## P5-006 · 2026-12-29 · 安全审查
 
 - **任务卡**：`.agent/tasks/P5-006-security-review.md`；**审查报告**：`.agent/security-review.md`（副本 `E:/WorkBuddy/2026-12-22-16-51-19/p5-006/security-review.md`）
