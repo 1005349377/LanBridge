@@ -16,6 +16,9 @@
 //!   清理 TUN 覆写残留；
 //! - **开机启动清理**：`--purge-autostart` 删除 `HKCU\...\Run\LanBridge` 与
 //!   `StartupApproved\Run\LanBridge`（升级时不带该参数，保留用户开机启动设置）；
+//! - **删除应用数据**：`--remove-app-data` 在停止实例与恢复系统代理之后删除
+//!   `%APPDATA%\com.lanbridge.desktop` 与 `%LOCALAPPDATA%\com.lanbridge.desktop`
+//!   （与 NSIS 模板「删除应用数据」/ `/DELETEAPPDATA` 范围一致；默认不删除）；
 //! - 辅助进程不初始化 Tauri / WebView，也不依赖运行中的主实例；重复执行幂等。
 //!
 //! 退出码：0 表示清理完成（无操作也算成功）；1 表示存在失败步骤（安装器钩子仍会继续兜底清理）。
@@ -32,8 +35,14 @@ use crate::system::proxy::{RecoveryOutcome, SystemProxyManager};
 pub const INSTALLER_CLEANUP_FLAG: &str = "--installer-cleanup";
 /// 同时清理开机启动项（卸载时使用；升级时保留）。
 pub const PURGE_AUTOSTART_FLAG: &str = "--purge-autostart";
+/// 卸载后同时删除应用数据目录（`%APPDATA%` 与 `%LOCALAPPDATA%` 下的应用目录；默认保留）。
+pub const REMOVE_APP_DATA_FLAG: &str = "--remove-app-data";
 /// 追加清理日志到指定文件（可选，安装器钩子写入 `%TEMP%` 便于排查）。
 pub const LOG_FILE_FLAG: &str = "--log-file";
+/// 将清理日志写入临时目录（`%TEMP%\LanBridge-installer-cleanup.log`；MSI 自定义动作使用）。
+pub const LOG_TEMP_FLAG: &str = "--log-temp";
+/// `--log-temp` 使用的默认日志文件名。
+pub const DEFAULT_LOG_FILE_NAME: &str = "LanBridge-installer-cleanup.log";
 
 /// 应用数据目录标识（与 `tauri.conf.json` 的 identifier 一致；辅助模式无 Tauri 上下文时使用）。
 pub const APP_IDENTIFIER: &str = "com.lanbridge.desktop";
@@ -57,6 +66,8 @@ const POLL_STEP: Duration = Duration::from_millis(100);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupOptions {
     pub purge_autostart: bool,
+    pub remove_app_data: bool,
+    pub log_temp: bool,
     pub log_file: Option<PathBuf>,
 }
 
@@ -68,6 +79,10 @@ pub fn parse_cleanup_args(args: &[OsString]) -> CleanupOptions {
         let text = arg.to_string_lossy();
         if text == PURGE_AUTOSTART_FLAG {
             options.purge_autostart = true;
+        } else if text == REMOVE_APP_DATA_FLAG {
+            options.remove_app_data = true;
+        } else if text == LOG_TEMP_FLAG {
+            options.log_temp = true;
         } else if text == LOG_FILE_FLAG {
             if let Some(value) = iter.next() {
                 let path = PathBuf::from(value);
@@ -101,6 +116,8 @@ pub struct CleanupReport {
     pub tun_error: Option<String>,
     /// 开机启动清理结果（未要求清理时为 None）。
     pub autostart_result: Option<Result<(), String>>,
+    /// 应用数据目录删除结果（未要求删除时为 None；`Ok` 为实际删除的目录列表）。
+    pub app_data_result: Option<Result<Vec<PathBuf>, String>>,
     /// 失败步骤列表；为空表示清理成功。
     pub errors: Vec<String>,
 }
@@ -114,6 +131,38 @@ impl CleanupReport {
 /// 默认应用数据目录：`%APPDATA%\com.lanbridge.desktop`（与 Tauri `app_data_dir()` 一致）。
 fn default_app_data_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join(APP_IDENTIFIER))
+}
+
+/// 应用数据目录全集：`%APPDATA%\com.lanbridge.desktop` 与 `%LOCALAPPDATA%\com.lanbridge.desktop`
+/// （与 NSIS 模板删除应用数据的范围一致；环境变量缺失或为空时跳过对应项）。
+fn app_data_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for key in ["APPDATA", "LOCALAPPDATA"] {
+        if let Some(base) = std::env::var_os(key) {
+            if !base.is_empty() {
+                dirs.push(PathBuf::from(base).join(APP_IDENTIFIER));
+            }
+        }
+    }
+    dirs
+}
+
+/// 删除应用数据目录：不存在视为成功；单个目录失败不阻止其余目录删除，返回实际删除的目录列表。
+fn remove_app_data_dirs(dirs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut removed = Vec::new();
+    let mut errors = Vec::new();
+    for dir in dirs {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => removed.push(dir.clone()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => errors.push(format!("{}（{err}）", dir.display())),
+        }
+    }
+    if errors.is_empty() {
+        Ok(removed)
+    } else {
+        Err(errors.join("；"))
+    }
 }
 
 /// 执行安装器清理流程（可重复调用，幂等）。
@@ -199,6 +248,17 @@ pub fn run_cleanup(options: &CleanupOptions) -> CleanupReport {
         report.autostart_result = Some(result);
     }
 
+    // 6. 卸载时删除应用数据目录（在系统代理恢复与 TUN 清理之后执行，避免读写残缺）
+    if options.remove_app_data {
+        let result = remove_app_data_dirs(&app_data_dirs());
+        if let Err(err) = &result {
+            report
+                .errors
+                .push(format!("删除应用数据失败：{err}"));
+        }
+        report.app_data_result = Some(result);
+    }
+
     report
 }
 
@@ -221,7 +281,12 @@ where
 pub fn run_cleanup_from_args(args: &[OsString]) -> i32 {
     let options = parse_cleanup_args(args);
     let report = run_cleanup(&options);
-    if let Some(path) = &options.log_file {
+    let log_path = options.log_file.clone().or_else(|| {
+        options
+            .log_temp
+            .then(|| std::env::temp_dir().join(DEFAULT_LOG_FILE_NAME))
+    });
+    if let Some(path) = &log_path {
         append_log(path, &format_report(&options, &report));
     }
     if report.ok() {
@@ -234,8 +299,8 @@ pub fn run_cleanup_from_args(args: &[OsString]) -> i32 {
 /// 将报告渲染为多行文本（仅用于可选日志文件）。
 fn format_report(options: &CleanupOptions, report: &CleanupReport) -> String {
     let mut lines = vec![format!(
-        "[lanbridge] installer-cleanup purge_autostart={} signaled={}",
-        options.purge_autostart, report.signaled
+        "[lanbridge] installer-cleanup purge_autostart={} remove_app_data={} signaled={}",
+        options.purge_autostart, options.remove_app_data, report.signaled
     )];
     if !report.waited_app_processes.is_empty() {
         lines.push(format!(
@@ -264,6 +329,18 @@ fn format_report(options: &CleanupOptions, report: &CleanupReport) -> String {
     match &report.autostart_result {
         Some(Ok(())) => lines.push("[lanbridge] autostart entries removed".to_string()),
         Some(Err(err)) => lines.push(format!("[lanbridge] autostart cleanup error: {err}")),
+        None => {}
+    }
+    match &report.app_data_result {
+        Some(Ok(removed)) => {
+            let list = removed
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!("[lanbridge] app data removed: {list}"));
+        }
+        Some(Err(err)) => lines.push(format!("[lanbridge] app data cleanup error: {err}")),
         None => {}
     }
     for err in &report.errors {
@@ -557,10 +634,12 @@ mod tests {
         let full = parse_cleanup_args(&os(&[
             INSTALLER_CLEANUP_FLAG,
             PURGE_AUTOSTART_FLAG,
+            REMOVE_APP_DATA_FLAG,
             LOG_FILE_FLAG,
             r"C:\Temp\cleanup.log",
         ]));
         assert!(full.purge_autostart);
+        assert!(full.remove_app_data);
         assert_eq!(
             full.log_file.as_deref(),
             Some(Path::new(r"C:\Temp\cleanup.log"))
@@ -571,12 +650,53 @@ mod tests {
             "--unknown",
         ]));
         assert!(inline.purge_autostart);
+        assert!(!inline.remove_app_data);
         assert_eq!(
             inline.log_file.as_deref(),
             Some(Path::new(r"C:\Temp\inline.log"))
         );
+        // 仅删除应用数据（不带 --purge-autostart）也应被识别
+        let remove_only = parse_cleanup_args(&os(&[INSTALLER_CLEANUP_FLAG, REMOVE_APP_DATA_FLAG]));
+        assert!(remove_only.remove_app_data);
+        assert!(!remove_only.purge_autostart);
+        assert!(!remove_only.log_temp);
+        assert_eq!(remove_only.log_file, None);
+        // MSI 自定义动作使用 --log-temp（不依赖 [TEMP] 属性格式化）
+        let temp_log = parse_cleanup_args(&os(&[INSTALLER_CLEANUP_FLAG, LOG_TEMP_FLAG]));
+        assert!(temp_log.log_temp);
+        assert_eq!(temp_log.log_file, None);
         // `--log-file` 缺省值时不产生日志路径
         assert_eq!(parse_cleanup_args(&os(&["--log-file"])).log_file, None);
+    }
+
+    #[test]
+    fn removes_app_data_dirs_idempotently() {
+        let root = std::env::temp_dir().join(format!(
+            "lanbridge-installer-test-{}-{}",
+            std::process::id(),
+            crate::core::time::now_ms()
+        ));
+        let roaming = root.join("roaming").join(APP_IDENTIFIER);
+        let local = root.join("local").join(APP_IDENTIFIER);
+        let unrelated = root.join("local").join("keep-me");
+        std::fs::create_dir_all(roaming.join("profiles")).expect("创建测试数据目录");
+        std::fs::write(roaming.join("profiles").join("a.yaml"), "x").expect("写入测试文件");
+        std::fs::create_dir_all(&local).expect("创建 Local 测试目录");
+        std::fs::write(local.join("cache.bin"), "y").expect("写入测试文件");
+        std::fs::create_dir_all(&unrelated).expect("创建无关目录");
+
+        let dirs = vec![roaming.clone(), local.clone()];
+        let removed = remove_app_data_dirs(&dirs).expect("删除应成功");
+        assert_eq!(removed, dirs);
+        assert!(!roaming.exists(), "Roaming 应用目录应被删除");
+        assert!(!local.exists(), "Local 应用目录应被删除");
+        assert!(unrelated.exists(), "同级其它目录不应被删除");
+
+        // 目录已不存在时视为成功且不产生删除项（幂等）
+        let again = remove_app_data_dirs(&dirs).expect("重复执行应成功");
+        assert!(again.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

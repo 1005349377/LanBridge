@@ -35,7 +35,7 @@
 - **系统要求**：Windows 10 / 11 x64；WebView2 Runtime（Windows 11 自带；Windows 10 通常已随 Edge 安装，缺失时安装器会尝试联网安装）。
 - **安装位置**：NSIS 安装包安装到 `%LOCALAPPDATA%\LanBridge`（无需管理员权限）；MSI 为系统级安装。
 - **未做代码签名**：当前安装包没有 Authenticode 签名，首次运行时 Windows SmartScreen 可能提示「Windows 已保护你的电脑 / 未知发布者」，点击「更多信息 → 仍要运行」即可继续。
-- **数据位置**：`%APPDATA%\com.lanbridge.desktop`（SQLite 数据库 `lanbridge.db` 等）；卸载默认保留应用数据。
+- **数据位置**：`%APPDATA%\com.lanbridge.desktop`（SQLite 数据库 `lanbridge.db` 等）；卸载默认保留应用数据。NSIS 卸载时可勾选删除数据或使用 `/S /DELETEAPPDATA` 静默卸载删除；MSI 默认卸载保留，可用 `msiexec /x LanBridge_0.1.1_x64_zh-CN.msi /qn REMOVEAPPDATA=1` 在卸载时一并删除应用数据（main 分支新构建的 MSI 已支持，随下一版本发布的 MSI 生效；已发布 `v0.1.1` 的 MSI 仍为旧行为，详见「已知限制」）。
 - 升级或卸载前请先退出正在运行的 LanBridge；安装器的清理钩子会尽力停止核心并恢复系统代理。
 
 ## 快速上手
@@ -108,14 +108,15 @@
 ## 验收与测试
 
 - 2026-12-29 完成 **P5 整体验收**（任务卡 [`.agent/tasks/P5-acceptance.md`](.agent/tasks/P5-acceptance.md)）：使用交付安装包（P5-006 构建）在 Windows 10 10.0.19045 上实测「全新安装 → 首次启动与安全探测 → 配置 / 规则 / 关闭行为 / 开机启动 → 核心与系统代理接管 → 退出恢复 → 覆盖安装升级 → 旧版数据迁移 → 崩溃记录与诊断导出 → 更新清单验签 → 运行中卸载 → 重装复用 → 删除数据卸载」，端到端 21 / 21 通过、0 控制台错误；`PROJECT_SPEC.md` §12 发布验收清单 15 / 15 通过；真实用户数据与系统状态已原样恢复。
-- 自动化：`cargo test --lib` 386 passed；`pnpm check:version`、`pnpm typecheck`、`pnpm build`、`cargo check --lib`（0 warning）通过；`pnpm audit` 0 漏洞。
+- 自动化：`cargo test --lib` 387 passed；`pnpm check:version`、`pnpm typecheck`、`pnpm build`、`cargo check --lib`（0 warning）通过；`pnpm audit` 0 漏洞。
+- 2026-12-29 完成 **I-035**（MSI 卸载清理与删除应用数据，任务卡 [`.agent/tasks/I-035-msi-cleanup.md`](.agent/tasks/I-035-msi-cleanup.md)）：`cargo test --lib` 387 passed；真实端到端 13 / 13 通过、0 控制台错误（MSI 运行中卸载、默认卸载、`REMOVEAPPDATA=1`、旧版 `v0.1.1` MSI → 新 MSI 升级、NSIS 回归）；新构建未发布（版本仍 0.1.1），随下一版本交付。
 - **平台实测说明**：全部端到端验收在 Windows 10 x64 上完成；Windows 11 未在本机单独实测（基于相同的 Tauri 2 / WebView2 / NSIS 框架依赖与未变更的公开接口，按说明性兼容记录，见 `.agent/issues.md` I-044）。
 
 ## 已知限制
 
 - **平台**：仅支持 Windows 10 / 11 x64；不支持 macOS、Linux、ARM64。当前版本的端到端实测在 Windows 10 10.0.19045 完成，Windows 11 为说明性兼容（I-044）。
 - **安装包签名**：未做 Authenticode 代码签名（见「下载与安装」）。
-- **MSI 与 NSIS 差异**：MSI 卸载后可能残留开机启动登记项（NSIS 安装包已完整清理）；应用内自动更新按 NSIS 安装包设计，**MSI 用户建议手工下载新版安装包覆盖安装**，不建议依赖应用内自更新。日常使用推荐 NSIS 安装包。
+- **MSI 与 NSIS 差异**：已发布 `v0.1.1` 的 MSI 卸载后可能残留开机启动登记项（NSIS 安装包已完整清理）；main 分支新构建的 MSI 已通过 WiX 生命周期动作补齐卸载清理（停止核心 / 恢复系统代理 / 清除 `Run` 与 `StartupApproved` 开机启动项、升级保留设置）并支持 `REMOVEAPPDATA=1` 删除应用数据，随下一版本发布生效。应用内自动更新按 NSIS 安装包设计，**MSI 用户建议手工下载新版安装包覆盖安装**，不建议依赖应用内自更新。日常使用推荐 NSIS 安装包。
 - **核心更新与版本绑定**：核心在线更新记录绑定当前应用版本。应用升级后若新版本随包核心与已更新核心哈希不同，会按随包核心重新判定基准；此时旧的在线更新记录不再生效，需重新执行「检查更新 → 核心更新」或使用新版本随包核心。
 - **应用操作日志**：未实现（见「页面说明」）。
 - **崩溃日志覆盖范围**：崩溃日志是尽力而为的本地诊断记录，不包含内存转储、完整原生堆栈或核心转储；访问冲突（Access Violation）、栈溢出、进程被任务管理器直接结束、WebView2 进程崩溃或系统断电等场景无法由当前机制捕获。Rust panic hook 在 panic 发生时异步写入，极端情况下（如写入时再次 panic、磁盘只读 / 已满）可能没有记录；核心退出前日志片段取决于核心当时的输出缓冲。

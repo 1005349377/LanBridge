@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <!--
+      LanBridge MSI 生命周期补充（I-035）
+
+      背景：Tauri 生成的 perMachine MSI 没有卸载生命周期钩子，卸载时不会停止运行中的
+      LanBridge 实例、不恢复被接管的系统代理、不清理开机启动项，也没有删除应用数据的选项。
+      NSIS 安装包由 nsis/installer-hooks.nsh 处理这些场景；本片段为 MSI 复用同一个无界面
+      辅助模式（lanbridge.exe 的 installer-cleanup / purge-autostart / remove-app-data 参数）。
+
+      设计：
+      - 以已安装的 lanbridge.exe（FileKey="Path"）作为自定义动作目标，deferred + impersonate，
+        在发起卸载 / 升级的当前用户上下文运行（匹配 HKCU 的系统代理与开机启动项）；
+      - 三个动作均排在 InstallInitialize 之后、RemoveFiles 之前（此时旧文件仍存在），
+        Condition 均为 REMOVE~="ALL"（仅卸载阶段触发，安装 / 修复不触发）；
+      - 真卸载（NOT UPGRADINGPRODUCTCODE）时额外清理开机启动项；
+        major upgrade 旧产品卸载带 UPGRADINGPRODUCTCODE，只停止实例 / 恢复代理，保留用户开机启动；
+      - 公开属性 REMOVEAPPDATA=1（msiexec /x 命令行传入）时额外删除
+        %APPDATA%\com.lanbridge.desktop 与 %LOCALAPPDATA%\com.lanbridge.desktop；默认保留数据；
+      - Return="ignore"：清理失败不阻断卸载（辅助模式自身已对失败步骤兜底并写日志
+        %TEMP%\LanBridge-installer-cleanup.log）；
+      - WiX 链接器只保留被引用的片段内容：本片段通过 ComponentGroup「LanBridgeMsiLifecycle」
+        在 tauri.conf.json 的 bundle.windows.wix.componentGroupRefs 中引用（组件仅写入一个
+        HKLM 组件标记值作为 KeyPath，卸载时由 MSI 清理），从而使其中的属性、自定义动作与
+        InstallExecuteSequence 行被链接进安装包。
+    -->
+    <Fragment>
+        <!-- 卸载时通过命令行传入：msiexec /x LanBridge_&lt;版本&gt;_x64_zh-CN.msi REMOVEAPPDATA=1 -->
+        <Property Id="REMOVEAPPDATA" Secure="yes" />
+
+        <!-- 卸载前：停止运行中实例（正常退出路径 → 恢复系统代理、清理 TUN 覆写、停止核心） -->
+        <CustomAction Id="LanBridgeMsiCleanup"
+                      FileKey="Path"
+                      ExeCommand="--installer-cleanup --log-temp"
+                      Execute="deferred"
+                      Impersonate="yes"
+                      Return="ignore" />
+
+        <!-- 真卸载（非 major upgrade）：删除 HKCU Run 与 StartupApproved\Run 开机启动项 -->
+        <CustomAction Id="LanBridgeMsiPurgeAutostart"
+                      FileKey="Path"
+                      ExeCommand="--installer-cleanup --purge-autostart --log-temp"
+                      Execute="deferred"
+                      Impersonate="yes"
+                      Return="ignore" />
+
+        <!-- 真卸载且 REMOVEAPPDATA=1：删除 Roaming 与 Local 应用数据目录 -->
+        <CustomAction Id="LanBridgeMsiRemoveAppData"
+                      FileKey="Path"
+                      ExeCommand="--installer-cleanup --remove-app-data --log-temp"
+                      Execute="deferred"
+                      Impersonate="yes"
+                      Return="ignore" />
+
+        <InstallExecuteSequence>
+            <Custom Action="LanBridgeMsiCleanup" After="InstallInitialize">REMOVE~="ALL"</Custom>
+            <Custom Action="LanBridgeMsiPurgeAutostart" After="LanBridgeMsiCleanup">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+            <Custom Action="LanBridgeMsiRemoveAppData" After="LanBridgeMsiPurgeAutostart">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE AND REMOVEAPPDATA="1"</Custom>
+        </InstallExecuteSequence>
+
+        <!-- 仅用于被 componentGroupRefs 引用（使片段内容被链接）；写入一个组件标记值，卸载时由 MSI 清理 -->
+        <ComponentGroup Id="LanBridgeMsiLifecycle">
+            <Component Id="LanBridgeMsiLifecycleMarker" Guid="*" Directory="INSTALLDIR" Win64="yes">
+                <RegistryKey Root="HKLM" Key="Software\LanBridge\LanBridge">
+                    <RegistryValue Name="Lifecycle Component" Type="integer" Value="1" KeyPath="yes" />
+                </RegistryKey>
+            </Component>
+        </ComponentGroup>
+    </Fragment>
+</Wix>

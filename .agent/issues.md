@@ -257,11 +257,14 @@
 - **影响**：数据真实、与 `/connections` 一致，不影响关闭指定连接 / 筛选 / 计数；仅对普通用户可能造成理解成本。
 - **后续**：如需可在后续任务评估将 `Inner` 行折叠到「显示链内部连接」开关或加注说明（本阶段不改动产品代码）。
 
-### I-035 · OPEN（低）· MSI（perMachine）卸载不清理开机启动项，且无「删除应用数据」选项
+### I-035 · CLOSED（2026-12-29）· MSI（perMachine）卸载不清理开机启动项，且无「删除应用数据」选项
 
 - **现象**：P5-002 实测（`E:/WorkBuddy/2026-12-22-16-51-19/p5-002/msi-residuals.json`）：用 `LanBridge_0.1.0_x64_zh-CN.msi` 安装到 `C:\Program Files\LanBridge` 后启用开机启动（写入 `Run\LanBridge = "C:\Program Files\LanBridge\lanbridge.exe" --autostart` 与 `StartupApproved\Run\LanBridge`），应用经辅助模式正常退出（系统代理已恢复基线），再 `msiexec /x PKG /qn` 卸载：安装目录、HKLM 卸载项、公共桌面 / 公共开始菜单快捷方式、`HKLM\Software\LanBridge` 均清理完整，用户数据保留；但 `Run\LanBridge` 与 `StartupApproved\Run\LanBridge` 残留。Tauri 生成的 WiX 模板无自定义生命周期钩子：卸载不会停止正在运行的实例、不会清理开机启动，也没有删除应用数据的选项。
 - **影响**：仅影响以 MSI 安装的用户（NSIS 为推荐分发格式，已通过钩子完整清理 Run / StartupApproved / 安装器注册表项并支持 `/DELETEAPPDATA`）；残留为一个指向已删除 exe 的登录启动项（Windows 登录时静默失败，无 UI 报错），不遗留核心进程或错误代理状态（前提：卸载前应用已正常退出；实测经辅助模式退出后代理已恢复）。
-- **后续**：如需 MSI 下同样处理，可在后续任务通过 WiX `fragmentPaths` + 自定义动作（卸载时执行 `--installer-cleanup --purge-autostart` 并清理 Run 值）实现，或在发布说明中注明「推荐 NSIS 安装包；MSI 卸载前请先退出应用并关闭开机启动」。当前作为已知边界记录，测试残留已由收尾脚本清理。
+- **关闭（2026-12-29，任务卡 `.agent/tasks/I-035-msi-cleanup.md`、D-054）**：
+  - **实现**：`src-tauri/src/system/installer.rs` 辅助模式新增 `--remove-app-data`（删除 `%APPDATA%\com.lanbridge.desktop` 与 `%LOCALAPPDATA%\com.lanbridge.desktop`，与 NSIS `/DELETEAPPDATA` 同范围，`NotFound` 幂等）与 `--log-temp`（deferred 自定义动作不展开 `[TEMP]`，改用 `std::env::temp_dir()` 写 `LanBridge-installer-cleanup.log`）；新增 `src-tauri/wix/lifecycle.wxs`（`Property REMOVEAPPDATA` + 3 个 deferred `CustomAction`：`--installer-cleanup --log-temp` / `--purge-autostart --log-temp` / `--remove-app-data --log-temp`，条件 `REMOVE~="ALL"`、`AND NOT UPGRADINGPRODUCTCODE`、`AND REMOVEAPPDATA="1"`；`ComponentGroup LanBridgeMsiLifecycle` 使 light 链接片段）并由 `tauri.conf.json` `bundle.windows.wix.fragmentPaths` + `componentGroupRefs` 接入。
+  - **验证**：`cargo test --lib` **387 passed / 0 failed**（新增 1 项、扩展 1 项；第 3 轮 4 失败为 panic hook / 回环 stub 高并发偶发，重跑通过）；`pnpm tauri build` exit 0，dark 反编译确认 3 个自定义动作（`--log-temp`）、`REMOVEAPPDATA` 属性、3 条序列与标记组件进入 MSI；真实端到端 **13 / 13 PASS、0 控制台错误、无 FATAL**（`i-035/results.json` / `logs/e2e-round3.log`）：运行中 `msiexec /x` 卸载后系统代理恢复基线、状态文件清除、`Run` / `StartupApproved` 清除、安装残留清理、数据保留；默认卸载保留数据；`REMOVEAPPDATA=1` 删除 Roaming / Local；旧版已发布 v0.1.1 MSI → 新 MSI 升级保留数据与开机启动、exe 替换为 MSI 内嵌版本；NSIS 运行中卸载与 `/DELETEAPPDATA` 回归通过；`cleanup.mjs` `CLEANUP OK`（真实 Roaming 15/15 文件哈希一致、Local 恢复、代理 / 注册表 / 进程 / 端口回基线、用户 Clash 进程未受影响）。
+  - **行为与边界**：应用运行中卸载时，Windows Installer Restart Manager 会在自定义动作前关闭应用（辅助日志 `signaled=false`），系统代理恢复依赖辅助模式步骤 4 的 `startup_recovery()`（实测生效）；RM 结束时尝试重启但 exe 已删除不产生进程；升级（major upgrade）不执行清理动作，不删除开机启动；不提供 MSI 图形卸载复选框，以公开属性 `REMOVEAPPDATA=1` 提供删除数据。本次新 MSI / NSIS 未发布（版本仍 0.1.1，`package/` 与 GitHub Release `v0.1.1` 未改动），随下一版本发布；已发布 v0.1.1 的 MSI 仍存在旧行为，建议 MSI 用户手工覆盖安装新版。
 
 ### I-036 · OPEN（低）· 核心在线更新的 override 绑定应用版本：应用升级后旧 override 失效，磁盘核心会被判 `checksum_mismatch`（不执行）
 
@@ -348,3 +351,4 @@
 | I-025 | 诊断导出日志消息内嵌换行产生续行 | FIX-001：`single_line_log_message` 将 `\r` / `\n` / `\t` 折叠为空格后再渲染，单测覆盖；端到端 13/13，详见 D-043 | 2026-12-27 |
 | I-027 | 侧边栏底部阶段标签仍显示「P2 · 基础代理」 | FIX-001：`AppInfo.phase` = `P4 · 特色功能`，侧边栏由 `useAppInfo()` 驱动（折叠显示 `P4`），仪表盘同源；端到端 13/13，详见 D-043 | 2026-12-27 |
 | I-006 | GitHub Release 直连下载极慢，核心二进制经第三方镜像获取 | P5-003：核心在线更新多镜像回退 + 清单固定 SHA-256 + 版本探测，未通过校验绝不执行；端到端 49/49（3 镜像回退、坏哈希 / 截断 / 超限拒绝），详见 D-047 | 2026-12-28 |
+| I-035 | MSI（perMachine）卸载不清开机启动项、无删除应用数据选项 | I-035：辅助模式 `--remove-app-data` / `--log-temp` + WiX 片段 `wix/lifecycle.wxs`（`REMOVEAPPDATA` 属性、卸载清理 + 真卸载清开机启动、升级跳过）+ `componentGroupRefs`；端到端 13/13、单测 387 passed、真实数据还原 `CLEANUP OK`，详见 D-054 | 2026-12-29 |
