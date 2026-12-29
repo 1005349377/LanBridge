@@ -4,9 +4,9 @@
 |---|---|
 | 编号 | RELEASE-v0.1.1 |
 | 阶段 | 发布（基于 P5 发布与稳定性整体验收） |
-| 状态 | ✅ 完成（2026-12-29；GitHub Release `v0.1.1` 已发布，匿名校验 6/6） |
+| 状态 | ✅ 完成（2026-12-29；GitHub Release `v0.1.1` 已发布，匿名校验 6/6；2026-12-29 MSI 资产刷新为含 I-035 修复的新构建，D-055，匿名校验 7/7） |
 | 依赖 | P5-004、P5-005、P5-006、P5-ACCEPT（全部 ✅） |
-| 决策 | D-053 |
+| 决策 | D-053；MSI 刷新 D-055 |
 
 ## 目标
 
@@ -59,3 +59,12 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u NO_PROXY -u http_proxy -u https
 - **匿名独立校验**（`release-0.1.1/verify-release.json` / `logs/verify-release.log`，**6 / 6**）：R1 `releases/latest` = `v0.1.1` 非草稿非预发布；R2 四资产 `state=uploaded` 且大小一致；R3 tag `v0.1.1` → `06ef50e`；R4 匿名下载 `latest.json` 与本地字节一致（`67535b25…`）；R5 `.sig` 字节一致；R6 Release 正文与 `release-notes/v0.1.1.md` 一致。首次校验 R4 偶发不一致，重跑一致且 curl 直下比对一致。
 - **提交**：`06ef50e`（版本号、Sidebar 版本号修复、release notes、README）→ 发布记录提交（已推送 `origin/main`）。
 - **后续**：0.1.0 用户默认更新端点将发现 `v0.1.1`；遗留 I-035、I-039 ~ I-044 不变；后续发版沿用同一流程（三处版本号 → `release-notes/v<版本>.md` → README 下载表 → 提交推送 → 构建 → `publish-release.mjs --publish`）。
+
+## v0.1.1 MSI 刷新（2026-12-29，D-055）
+
+- **触发**：I-035 修复完成并产出新 MSI 后，用户要求「把 v0.1.1 的 MSI 升级到最新版」。
+- **做法**：仅替换 Release `v0.1.1` 的 `LanBridge_0.1.1_x64_zh-CN.msi`（旧 33,275,904 B `bc9c4b22…9bd0b` → 新 33,284,096 B `8f0cf24c98afdd9562663eb1af2e955682e5ef710aa9a755288301f9a6d7c5f0`，资产 id `965216509`）；`LanBridge_0.1.1_x64-setup.exe`（22,904,355 B `a0b8b593…db9c9`）、`latest.json`（902 B `67535b25…`）、`latest.json.sig`（396 B `5c9fde8a…`）保持原字节与上传时间不变；Release 正文更新为新的 `release-notes/v0.1.1.md`（MSI 行、MSI 卸载清理 / `REMOVEAPPDATA=1` 说明、已知限制）。脚本 `release-0.1.1/msi-refresh/refresh.mjs`（日志 `msi-refresh/refresh.log`、结果 `msi-refresh/release-after.json`：首轮 PATCH 以命令行内联 JSON 在 Windows 下被 GitHub 判「Problems parsing JSON」→ 改为临时文件 `--data-binary @file`；MSI 上传首轮 HTTP 408、第 2 次成功）。
+- **同步**：`package/LanBridge_0.1.1_x64_zh-CN.msi` 与 `SHA256SUMS.txt`、`dist-release/v0.1.1/`（MSI、`release-meta.json`、`release-body.md`）、`release-notes/v0.1.1.md`、`README.md`、`.agent` 文档；MSI 沿用 i-035 已验证的同一构建产物字节（`8f0cf24c…c5f0`），未重新构建。
+- **标签**：轻量标签 `v0.1.1` 由 `06ef50e` 前移至包含 I-035 与刷新记录的提交（Release 源码与 MSI 一致）。
+- **匿名独立校验**（`release-0.1.1/verify-release.json` / `logs/verify-release-msi-refresh.log`，**7 / 7**）：R1 `releases/latest` = `v0.1.1` 非草稿非预发布；R2 四资产 `state=uploaded`、大小与 `digest` 全部一致（setup / `latest.json` / `.sig` 摘要不变，MSI 为新摘要）；R3 tag `v0.1.1` → 最新提交；R4 / R5 匿名下载 `latest.json` / `.sig` 与本地字节一致；R6 Release 正文与 `release-notes/v0.1.1.md` 一致；R7 匿名下载新 MSI 33,284,096 B、SHA-256 `8f0cf24c…c5f0` 且与 `package/` 字节一致。
+- **边界**：版本号仍 0.1.1（三处版本号与 `Cargo.lock` 未改）；新 NSIS 构建（22,903,599 B `913d11ae…0a2`）未发布；未重新构建 / 未重新签名 `latest.json`（离线私钥口令未使用）；旧版 v0.1.1 MSI 用户安装新版 MSI 即可升级（S3 实测）。

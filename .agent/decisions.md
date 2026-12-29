@@ -678,3 +678,16 @@
 - **理由**：用 `FileKey="Path"` 直接执行已安装的 `lanbridge.exe` 复用既有辅助模式（停止实例 / 恢复代理 / 清 TUN / 清开机启动 / 删数据），不新增二进制、不新增加固件依赖；用 `UPGRADINGPRODUCTCODE` 区分真卸载与升级，避免升级时误删用户开机启动；用 `--log-temp` 绕开 deferred 动作属性不展开的平台限制，让 MSI 与 NSIS 日志落到同一 `%TEMP%` 便于排查与验收；`ComponentGroupRef` 是让 WiX 片段进入 Tauri 构建链的最小侵入方式。
 - **影响 / 边界**：MSI 卸载 / 升级行为与 NSIS 对齐（运行中卸载经 Restart Manager 先关闭应用、辅助模式步骤 4 `startup_recovery` 恢复代理并清 TUN；此时 `signaled=false` 属正常）；日志写入 `%TEMP%\LanBridge-installer-cleanup.log`（每次调用追加，含 `purge_autostart` / `remove_app_data` / `signaled` / `result`）；新 MSI 增加一个 HKLM 注册值（卸载自动移除，不新增命令 / schema / 数据版本变更）；新行为仅在下一次发布构建中交付给用户。
 - **验证**：`cargo test --lib` **387 passed / 0 failed**（`i-035/logs/cargo-test-r4.log`；第 3 轮 4 个失败为 panic hook / 回环 stub 高并发偶发，重跑通过）；`cargo check --lib` 0 warning；`pnpm check:version` / `typecheck` / `build` 通过；`pnpm tauri build` exit 0（MSI 33,284,096 B `8f0cf24c…c5f0`、NSIS 22,903,599 B `913d11ae…0a2`，MSI 内嵌 exe `9bbb758f…1f80`）；dark 反编译核对 3 个自定义动作（`--log-temp`）、`REMOVEAPPDATA`、3 条序列与 `LanBridgeMsiLifecycleMarker`；真实端到端 **13 / 13 PASS、0 控制台错误、无 FATAL**（`i-035/results.json` / `logs/e2e-round3.log`：运行中卸载 / 默认卸载 / `REMOVEAPPDATA=1` / 旧版 v0.1.1 MSI→新 MSI 升级 / NSIS 回归 / 最终基线）；`cleanup.mjs` `CLEANUP OK`（真实 Roaming 15/15 文件哈希一致、Local 恢复、代理与注册表回基线、Clash 进程完好）。
+
+## D-055 · 2026-12-29 · 刷新 `v0.1.1` Release 的 MSI 资产为含 I-035 修复的最新构建（仅替换 MSI；setup / 更新清单 / 版本号不变；`tag v0.1.1` 前移）
+
+- **背景**：I-035 修复已提交 `f0bda10` 并产出新 MSI（33,284,096 B `8f0cf24c…c5f0`，已通过 13 / 13 真实端到端与旧版 v0.1.1 MSI → 新 MSI 升级验证），但已发布 `v0.1.1` 的 MSI 仍是不含卸载清理 / `REMOVEAPPDATA=1` 的旧构建（33,275,904 B `bc9c4b22…9bd0b`）。用户要求把 `v0.1.1` 的 MSI 升级到最新版。更新签名私钥口令不落盘（`LANBRIDGE_UPDATER_KEY_PASSWORD` 为离线口令），无法用 `publish-release.mjs --replace` 重签 `latest.json`；而 `latest.json` 指向 NSIS `setup.exe`，本不应随 MSI 变化。
+- **决策**：
+  - **仅替换 MSI 资产**：删除 GitHub Release `v0.1.1` 的旧 `LanBridge_0.1.1_x64_zh-CN.msi`，上传新构建（SHA-256 `8f0cf24c98afdd9562663eb1af2e955682e5ef710aa9a755288301f9a6d7c5f0`，33,284,096 B）；`LanBridge_0.1.1_x64-setup.exe`（22,904,355 B `a0b8b593…db9c9`）、`latest.json`（`67535b25…`）、`latest.json.sig`（`5c9fde8a…`）保持原字节与上传时间不变，应用内自动更新链路不受影响。
+  - **正文与文档同步**：更新 Release 正文（MSI 行大小 / SHA-256、MSI 卸载清理与 `REMOVEAPPDATA=1` 说明、已知限制）与 `release-notes/v0.1.1.md` 保持一致；`README.md` 下载表、数据位置、验收记录与已知限制同步更新。
+  - **交付目录同步**：`package/LanBridge_0.1.1_x64_zh-CN.msi` 与 `SHA256SUMS.txt`、`dist-release/v0.1.1/`（MSI 副本、`release-meta.json`、`release-body.md`）更新为新 MSI；`setup.exe` 与清单不变。
+  - **版本号不变**：仍为 0.1.1（三处版本号、`Cargo.lock` 均未改）；本 MSI 使用 i-035 已验证的同一构建产物字节，不重新构建。新 NSIS（22,903,599 B `913d11ae…0a2`，仅辅助模式新增参数、NSIS 行为无差异）不发布，待下一版本随发布流程统一构建。
+  - **标签**：轻量标签 `v0.1.1` 从 `06ef50e` 前移到包含 I-035 代码与本记录的提交，使 Release 标签源码与 MSI 内容一致。
+- **理由**：只替换 MSI 是满足「v0.1.1 的 MSI 升级到含 I-035 修复的最新构建」的最小改动；避免重新签名清单造成 0.1.0 → 0.1.1 自动更新的无意义字节变化，也不需要离线私钥口令；同版本 MSI 覆盖安装（major upgrade）已在 S3 实测通过。
+- **影响 / 边界**：已下载旧 `v0.1.1` MSI 的用户需重新下载（Release 的 MSI 摘要已变化，旧哈希 `bc9c4b22…` 失效）；`v0.1.1` 新 MSI 覆盖安装旧版会保留数据与开机启动并替换为含生命周期动作的版本；本记录之后 `v0.1.1` 的 MSI 与 NSIS 构建来源不同（MSI = `f0bda10` 代码构建，NSIS = `06ef50e` 代码构建），下一版本发布将恢复一致。
+- **验证**：Release 线上 `LanBridge_0.1.1_x64_zh-CN.msi` 为 33,284,096 B、`sha256:8f0cf24c…c5f0`、`state=uploaded`；setup / `latest.json` / `.sig` 大小与摘要不变；匿名下载新 MSI 完整比对 SHA-256 与大小一致；`releases/latest` 仍为 `v0.1.1`；Release 正文与 `release-notes/v0.1.1.md` 一致；`tag v0.1.1` 指向最新提交；`package/` 与线上摘要一致；`release-0.1.1/verify-release.json` **7 / 7**。

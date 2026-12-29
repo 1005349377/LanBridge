@@ -4,12 +4,19 @@
 
 ---
 
+## v0.1.1 MSI 资产刷新（I-035 构建） · 2026-12-29 · 仅替换 Release MSI 并更新正文 / 交付包 / 文档
+
+- **任务卡 / 决策 / 问题**：`.agent/tasks/RELEASE-v0.1.1.md`「v0.1.1 MSI 刷新」、`.agent/tasks/I-035-msi-cleanup.md`、D-055；I-035 仍 CLOSED。
+- **范围**：GitHub Release `v0.1.1` 仅替换 `LanBridge_0.1.1_x64_zh-CN.msi` 为新构建（33,284,096 B `8f0cf24c98afdd9562663eb1af2e955682e5ef710aa9a755288301f9a6d7c5f0`，资产 id `965216509`），PATCH Release 正文为更新的 `release-notes/v0.1.1.md`；setup / `latest.json` / `.sig` 原样不动；`package/`（MSI + `SHA256SUMS.txt`）、`dist-release/v0.1.1/`、`README.md`、`release-notes/v0.1.1.md`、`.agent` 文档同步；`tag v0.1.1` 前移至最新提交（D-055）；版本仍 0.1.1，未改代码、未重新构建。
+- **验证**：Release 回读 4 资产 `state=uploaded`、大小与摘要一致；匿名独立校验 **7 / 7**（`release-0.1.1/verify-release.json`：`releases/latest`、四资产摘要、tag → 最新提交、`latest.json` / `.sig` 字节一致、Release 正文一致、匿名下载新 MSI 哈希与 `package/` 字节一致）；沿用 i-035 新 MSI 的 13 / 13 端到端证据（含旧版 v0.1.1 MSI → 新 MSI 升级）。
+- **遗留 / 边界**：新 NSIS（22,903,599 B `913d11ae…0a2`）未发布；`latest.json` 未重签（离线口令未使用、自动更新链路不变）；已下载旧 MSI 的用户需重新下载。
+
 ## I-035 · 2026-12-29 · MSI（perMachine）卸载清理开机启动项与「删除应用数据」
 
 - **任务卡**：`.agent/tasks/I-035-msi-cleanup.md`；**决策**：D-054；**问题**：I-035 → CLOSED。
 - **范围**：`src-tauri/src/system/installer.rs` 辅助模式新增 `--remove-app-data`（删除 `%APPDATA%\com.lanbridge.desktop` 与 `%LOCALAPPDATA%\com.lanbridge.desktop`，与 NSIS `/DELETEAPPDATA` 同范围，`NotFound` 幂等、单项失败不阻断其余）与 `--log-temp`（`%TEMP%\LanBridge-installer-cleanup.log`，deferred 动作不展开 `[TEMP]`）；新增 `src-tauri/wix/lifecycle.wxs`（`Property REMOVEAPPDATA`、3 个 deferred `CustomAction`：`--installer-cleanup --log-temp` / `--purge-autostart --log-temp` / `--remove-app-data --log-temp`、`InstallExecuteSequence` 条件 `REMOVE~="ALL"` / `AND NOT UPGRADINGPRODUCTCODE` / `AND REMOVEAPPDATA="1"`、`ComponentGroup LanBridgeMsiLifecycle` 标记组件）；`src-tauri/tauri.conf.json` `bundle.windows.wix` 增加 `fragmentPaths` 与 `componentGroupRefs`；`README.md` MSI 说明更新。
 - **验证**：`pnpm check:version` / `typecheck` / `build` 通过；`cargo check --lib` 0 warning；`cargo test --lib` **387 passed / 0 failed**（第 3 轮 4 失败为 panic hook / 回环 stub 高并发偶发，重跑通过；新增 1、扩展 1）；`pnpm tauri build` exit 0；dark 反编译核对 MSI 内 3 个自定义动作（`--log-temp`）、`REMOVEAPPDATA` 属性、3 条序列与标记组件；真实端到端 **13 / 13 PASS、0 控制台错误、无 FATAL**（`i-035/results.json` / `logs/e2e-round3.log`，3 轮迭代）：运行中卸载 / 默认卸载 / `REMOVEAPPDATA=1` / 已发布 v0.1.1 MSI→新 MSI 升级 / NSIS 回归 / 最终基线；`cleanup.mjs` `CLEANUP OK`（真实 Roaming 15/15 文件哈希一致、Local 恢复、代理与注册表回基线、Clash 进程完好）。
-- **产物**：新 MSI 33,284,096 B SHA-256 `8f0cf24c2fcd956c5bd20aa2644254f74e9868cd78df698648dcf0eee79c5f0`、新 NSIS 22,903,599 B SHA-256 `913d11ae7b6de04b2122efd8b5e16bedd4802bad8ed26deb9d5c4c7872efd0a2`（MSI 内嵌 exe `9bbb758f…1f80`）；**未发布**：版本仍 0.1.1，`package/` 与 GitHub Release `v0.1.1` 未改动，新构建随下一版本发布。
+- **产物**：新 MSI 33,284,096 B SHA-256 `8f0cf24c98afdd9562663eb1af2e955682e5ef710aa9a755288301f9a6d7c5f0`、新 NSIS 22,903,599 B SHA-256 `913d11ae7b6de04b2122efd8b5e16bedd4802bad8ed26deb9d5c4c7872efd0a2`（MSI 内嵌 exe `9bbb758f…1f80`）；**发布状态（2026-12-29 更新，D-055）**：MSI 已刷新到 GitHub Release `v0.1.1` 与 `package/`（见上条），NSIS 新构建未发布，版本仍 0.1.1。
 - **遗留 / 边界**：应用运行中卸载时 Restart Manager 先关闭应用（辅助日志 `signaled=false`），系统代理由辅助模式步骤 4 `startup_recovery()` 恢复（实测生效）；升级不执行清理动作、保留开机启动；不提供 MSI 图形卸载复选框，删除数据通过 `REMOVEAPPDATA=1`；I-039 ~ I-044 不变。
 
 ## 版本发布 v0.1.1 · 2026-12-29 · 发布构建（崩溃诊断 / 配置迁移 / 安全加固 + 侧边栏版本号修正）

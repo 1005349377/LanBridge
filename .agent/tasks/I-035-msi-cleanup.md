@@ -84,11 +84,11 @@ node prep.mjs && node embedded-sha.mjs && node e2e.mjs && node cleanup.mjs
 - `cargo test --lib` 全量：**387 passed / 0 failed**（`logs/cargo-test-r4.log`，40.90 s，含新增单测）。第 3 轮（`logs/cargo-test-r3.log`）出现 4 个失败（`crash::tests::installed_panic_hook_records_a_sanitized_panic` 与 `profiles::remote::tests::rejects_oversized_content_by_header_and_streaming`、`profiles::service::tests::refresh_of_enabled_profile_updates_runtime_config_and_backs_up`、`profiles::service::tests::remote_import_failure_leaves_no_trace`，后三者为本机回环 stub 请求 `error sending request`），均为高并发下既有偶发（与 I-019 同类测试环境时序问题），未改产品代码，重跑全量通过。
 - `pnpm tauri build`（NSIS + MSI）exit 0（`logs/tauri-build-r4-full.log`：release 4m 38s，candle 编译 `src-tauri/wix/lifecycle.wxs`，light 产出 MSI，makensis 产出 NSIS；stderr 中 `wmic.exe` 沙箱黑名单提示非失败）。
 - 新构建产物：
-  - `LanBridge_0.1.1_x64_zh-CN.msi` 33,284,096 B SHA-256 `8f0cf24c2fcd956c5bd20aa2644254f74e9868cd78df698648dcf0eee79c5f0`；
+  - `LanBridge_0.1.1_x64_zh-CN.msi` 33,284,096 B SHA-256 `8f0cf24c98afdd9562663eb1af2e955682e5ef710aa9a755288301f9a6d7c5f0`；
   - `LanBridge_0.1.1_x64-setup.exe` 22,903,599 B SHA-256 `913d11ae7b6de04b2122efd8b5e16bedd4802bad8ed26deb9d5c4c7872efd0a2`；
   - MSI 内嵌 `lanbridge.exe`（dark 提取）：23,785,984 B SHA-256 `9bbb758f4418a9836982e602e1fe607eef99f9a365d4c4e87f7e2aca047b1f80`；内嵌核心 `mihomo.exe` SHA-256 `ae3ac5ffb692123e0ab06a0a2620a73381d945a5222ed9c3a843038e0c203db0`（`logs/msi-embedded.json`）。
 - dark 反编译核对（`logs/dark-current/decompiled.wxs`）：3 个 `LanBridgeMsi*` 自定义动作 `ExeCommand` 均含 `--log-temp`、`REMOVEAPPDATA` 属性（Secure）、3 条 `<Custom>` 序列与条件、`LanBridgeMsiLifecycleMarker` 组件及 `ComponentRef` 均在 MSI 内。
-- 上述新产物仅作本次验证与下一版本发布候选，**未替换** `E:/WorkBuddy/2026-12-22-16-51-19/package/`（仍为已发布 v0.1.1 交付包），未改动 GitHub Release `v0.1.1`。
+- 产物归属更新（2026-12-29，D-055，任务卡 `.agent/tasks/RELEASE-v0.1.1.md`「v0.1.1 MSI 刷新」）：新 MSI（33,284,096 B `8f0cf24c…c5f0`）已替换 GitHub Release `v0.1.1` 的 MSI 资产并与 `package/`（含 `SHA256SUMS.txt`）、`dist-release/v0.1.1/`、`release-notes/v0.1.1.md`、`README.md` 同步；`tag v0.1.1` 前移至包含 I-035 代码与文档的提交；版本号仍 0.1.1。新 NSIS（22,903,599 B `913d11ae…0a2`）未发布，Release 的 `setup.exe` / `latest.json` / `latest.json.sig` 保持原字节不变（应用内自动更新链路不受影响）。
 
 ### 6.3 MSI / NSIS 端到端（`E:/WorkBuddy/2026-12-22-16-51-19/i-035/`）
 
@@ -119,5 +119,5 @@ node prep.mjs && node embedded-sha.mjs && node e2e.mjs && node cleanup.mjs
   - 应用已退出时卸载（S2a / S2b / S3-3）或非运行状态：`--purge-autostart` / `--remove-app-data` 直接生效。
 - `--log-temp` 仅用于 MSI 自定义动作（deferred 动作不展开 `[TEMP]`）；NSIS 钩子保持 `--log-file "$TEMP\…"`。
 - 不提供 MSI 图形卸载界面复选框（WixUI 默认无该选项，Tauri 生成模板未启用自定义 UI）；通过公开属性 `msiexec /x <msi> /qn REMOVEAPPDATA=1` 或命令行 `msiexec /x <msi> REMOVEAPPDATA=1` 删除应用数据；默认卸载保留数据。
-- 升级安装（major upgrade）不执行清理动作，数据与开机启动保留；本次新 MSI 尚未发布（0.1.1 版本号不变），旧版 v0.1.1 已发布包升级到下一版本时即可获得该行为。
-- 文档更新与提交：见 `.agent/decisions.md` D-054、`.agent/issues.md` I-035（CLOSED）、`README.md`、`.agent/current-task.md`、`.agent/completed.md`、`AGENTS.md`、`.agent/project.md`、`.agent/architecture.md`。
+- 升级安装（major upgrade）不执行清理动作，数据与开机启动保留；`v0.1.1` 的 MSI 资产已更新为包含修复的构建（版本号不变，见 D-055），旧版 v0.1.1 MSI 用户安装新版 v0.1.1 MSI 即可升级到该构建（S3 实测 exe 替换为内嵌版本、数据与开机启动保留）。
+- 文档更新与提交：见 `.agent/decisions.md` D-054 / D-055、`.agent/issues.md` I-035（CLOSED）、`.agent/tasks/RELEASE-v0.1.1.md`、`README.md`、`release-notes/v0.1.1.md`、`.agent/current-task.md`、`.agent/completed.md`、`AGENTS.md`、`.agent/project.md`、`.agent/architecture.md`。
