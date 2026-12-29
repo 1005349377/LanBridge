@@ -14,6 +14,8 @@ export function Sidebar() {
   // 阶段标签由真实应用信息驱动，避免侧边栏 / 仪表盘文案滞后（I-027）
   const phase = appInfo.data?.phase ?? FALLBACK_PHASE;
   const phaseCode = phase.split("·")[0]?.trim() || "P4";
+  // 版本号取自后端应用信息，避免硬编码在版本升级后滞后
+  const version = appInfo.data?.version;
 
   return (
     <aside
@@ -111,7 +113,7 @@ export function Sidebar() {
                 阶段 {phase}
               </span>
             </span>
-            <span className="font-mono">v0.1.0</span>
+            <span className="font-mono">{version ? `v${version}` : "—"}</span>
           </>
         )}
       </div>

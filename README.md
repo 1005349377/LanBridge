@@ -2,7 +2,7 @@
 
 面向 Windows 10/11 x64 的网络代理桌面客户端，基于 **Tauri 2 + React 19 + Rust** 构建，内置代理核心为 [Mihomo](https://github.com/MetaCubeX/mihomo)。
 
-> 当前版本 **v0.1.0（抢先体验）**。功能范围与已知限制见下文，使用前请阅读「已知限制」与「免责声明」。
+> 当前版本 **v0.1.1（抢先体验）**。功能范围与已知限制见下文，使用前请阅读「已知限制」与「免责声明」；本版本更新内容见 [`release-notes/v0.1.1.md`](./release-notes/v0.1.1.md)。
 >
 > 产品需求与技术规范见 [`PROJECT_SPEC.md`](./PROJECT_SPEC.md)；参与开发见 [`AGENTS.md`](./AGENTS.md)。
 
@@ -27,10 +27,10 @@
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `LanBridge_0.1.0_x64-setup.exe`（NSIS，当前用户安装，推荐） | 22,866,767 B | `3ee8cbbb5b05056e45b952fb27d0c62eb4a3a9e67015f016bef637853ddb19b4` |
-| `LanBridge_0.1.0_x64_zh-CN.msi`（MSI，简体中文） | 33,222,656 B | `eb1e5383a269c17ce6d1f564353badd7ddef36b03a0a4cd1062c3322f739220f` |
+| `LanBridge_0.1.1_x64-setup.exe`（NSIS，当前用户安装，推荐） | 22,904,355 B | `a0b8b59364d3bccad265b65e2f906ff4e96644dd9a3920e7fd196127555db9c9` |
+| `LanBridge_0.1.1_x64_zh-CN.msi`（MSI，简体中文） | 33,275,904 B | `bc9c4b22fb68f19a60f483573fb5ccac28db2f02d0c1403c3242aa98259cbd0b` |
 
-> 上表为当前已发布 Release（`v0.1.0`）安装包的校验值；仓库 `main` 分支的最终构建已完成 P5 整体验收（P5-006 安全审查构建，SHA-256 见 `.agent/tasks/P5-acceptance.md`），包含 P5-004 崩溃日志与稳定诊断、P5-005 配置迁移与升级兼容、P5-006 安全加固等尚未随 GitHub Release 发布的改进，将在后续版本随安装包发布。
+> 上表为当前已发布 Release（`v0.1.1`）安装包的校验值；`v0.1.1` 相对 `v0.1.0` 包含崩溃日志与稳定诊断、配置迁移与升级兼容、安全加固及侧边栏版本号修正（见 [`release-notes/v0.1.1.md`](./release-notes/v0.1.1.md)）。旧版本 `v0.1.0` 的安装包与校验值保留在对应 Release 页面。
 
 - **系统要求**：Windows 10 / 11 x64；WebView2 Runtime（Windows 11 自带；Windows 10 通常已随 Edge 安装，缺失时安装器会尝试联网安装）。
 - **安装位置**：NSIS 安装包安装到 `%LOCALAPPDATA%\LanBridge`（无需管理员权限）；MSI 为系统级安装。
